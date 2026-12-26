@@ -1,3 +1,5 @@
+package io.github.mangi.eta.agent.model.provider.gemini
+
 import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.SignedToolContext
 import io.github.mangi.eta.agent.model.provider.AgentModelClient

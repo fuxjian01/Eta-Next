@@ -1,3 +1,5 @@
+package io.github.mangi.eta.ui.components.chat
+
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
