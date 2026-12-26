@@ -33,6 +33,7 @@ jobs:
 
       - name: Lint 与单元测试
         run: >-
+          chmod +x gradlew &&
           ./gradlew --no-daemon --no-configuration-cache --continue
           :app:lintDebug :app:testDebugUnitTest
 
@@ -94,6 +95,7 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
             metadata_arg=("-Peta.buildMetadata=${GITHUB_SHA::7}")
           fi
+          chmod +x gradlew
           tasks=(:app:assembleDebug)
           if [[ "${{ steps.keystore.outputs.available }}" == "true" ]]; then
             tasks+=(:app:assembleRelease)
