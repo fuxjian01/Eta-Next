@@ -164,9 +164,7 @@ class ConversationPanePanelTest {
                 }
             }
 
-            // PaneWorkbenchSection 固定用「模型供应商」作为模型卡标题（非字符串资源），
-            // 与资源里的 conversation_dock_models 文案不同，故直接按实际渲染文案断言。
-            val modelsLabel = "模型供应商"
+            val modelsLabel = activity.getString(R.string.conversation_dock_models)
             for (theme in listOf(AppearanceThemeMode.LIGHT, AppearanceThemeMode.DARK)) {
                 appearance = AppearanceSettings(themeMode = theme)
                 pumpFrames(activity, frameClock)

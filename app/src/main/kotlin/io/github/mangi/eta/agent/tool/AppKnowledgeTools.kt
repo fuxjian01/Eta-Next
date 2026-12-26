@@ -279,7 +279,10 @@ internal class AppKnowledgeTools(
         val diagnostics = activeDiagnostics ?: mutableListOf<String>().also {
             activeDiagnostics = it
         }
-        diagnostics += "直达异常后自动手动回退：${specificDirectError(cause)}"
+        // 深链异常发生时的环节必须在复跑前定格：复跑会把 activeStage 推到
+        // 路径步骤，事后再算会把深链环节丢成路径环节。
+        val causeReason = specificDirectError(cause)
+        diagnostics += "直达异常后自动手动回退：$causeReason"
         val replayed = try {
             replayRoute(
                 entry, route, params,
@@ -303,7 +306,7 @@ internal class AppKnowledgeTools(
                 .put("method", method)
                 .put("canvas", "virtual")
                 .put("self_healed", true)
-                .put("direct_error_reason", specificDirectError(cause))
+                .put("direct_error_reason", causeReason)
                 .apply {
                     if (diagnostics.isNotEmpty()) {
                         put("step_diagnostics", JSONArray(diagnostics))
@@ -328,7 +331,7 @@ internal class AppKnowledgeTools(
         }
         val result = runCatching { JSONObject(replayed) }.getOrNull() ?: return replayed
         result.put("self_healed", true)
-        result.put("direct_error_reason", specificDirectError(cause))
+        result.put("direct_error_reason", causeReason)
         // 深链诊断不许在手动回退合并时丢失（1.6.9 真机一条没有）。
         if (!result.has("step_diagnostics") && diagnostics.isNotEmpty()) {
             result.put("step_diagnostics", JSONArray(diagnostics))
