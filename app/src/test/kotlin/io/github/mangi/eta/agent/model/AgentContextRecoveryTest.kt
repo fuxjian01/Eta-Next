@@ -144,7 +144,7 @@ class AgentContextRecoveryTest {
 
         // 持续瞬态错误耗尽 2 次重试（共 3 次尝试）后失败并保留原始历史。
         val exhaustedMessages = messages()
-        val exhaustedOriginal = exhaustedMessages.toList()
+        val exhaustedOriginal = exhaustedMessages.toString()
         var exhaustedAttempts = 0
         val exhaustedSession = AgentContextSession(
             config,
@@ -158,20 +158,19 @@ class AgentContextRecoveryTest {
             AgentRunController(),
             { emptySet() },
             {},
-            {},
             { fail("失败摘要不能提交") },
             summaryRetry = noWaitRetry,
         )
         val failure = assertThrows(AgentModelFailure::class.java) { exhaustedSession.compact(force = true) }
         assertEquals("MODEL_TIMEOUT", failure.code)
         assertEquals(3, exhaustedAttempts)
-        assertEquals(exhaustedOriginal, exhaustedMessages)
+        assertEquals(exhaustedOriginal, exhaustedMessages.toString())
         assertNull(exhaustedSession.snapshot())
 
         // 非瞬态错误（如 CONTEXT_OVERFLOW / HTTP_401）绝不重试。
         for (code in listOf("CONTEXT_OVERFLOW", "HTTP_401")) {
             val nonRetryMessages = messages()
-            val nonRetryOriginal = nonRetryMessages.toList()
+            val nonRetryOriginal = nonRetryMessages.toString()
             var attempts = 0
             val session = AgentContextSession(
                 config,
@@ -185,14 +184,13 @@ class AgentContextRecoveryTest {
                 AgentRunController(),
                 { emptySet() },
                 {},
-                {},
                 { fail("失败摘要不能提交") },
                 summaryRetry = noWaitRetry,
             )
             val err = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
             assertEquals(code, err.code)
             assertEquals(1, attempts)
-            assertEquals(nonRetryOriginal, nonRetryMessages)
+            assertEquals(nonRetryOriginal, nonRetryMessages.toString())
             assertNull(session.snapshot())
         }
     }
