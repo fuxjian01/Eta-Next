@@ -260,7 +260,7 @@ class AgentContextCompactionTest {
             config,
             provider { _, _ -> response("此前任务已完成。") },
             AgentRunController(),
-        ).compact(messages, 1, retainRecentTail = false)
+        ).compact(messages, 1, emptySet(), retainRecentTail = false)
         assertFalse(fullCompacted.toString().contains("STALE_SIGNATURE"))
         assertTrue(fullCompacted.toString().contains("新的问题"))
         assertFalse(fullCompacted.toString().contains("toolu_old"))
@@ -680,10 +680,10 @@ class AgentContextCompactionTest {
             provider = provider { request, _ ->
                 attempts++
                 if (attempts == 1) {
-                    assertTrue(request.tools.isNotEmpty())
+                    assertTrue(request.tools.length() > 0)
                     throw AgentModelFailure("CONTEXT_OVERFLOW", false, "模型上下文超过容量限制。")
                 }
-                assertTrue(request.tools.isEmpty())
+                assertTrue(request.tools.length() == 0)
                 isolatedPromptText = request.messages.getJSONObject(1).getString("content")
                 response("### 当前目标\n- 已完成日志检查。")
             },

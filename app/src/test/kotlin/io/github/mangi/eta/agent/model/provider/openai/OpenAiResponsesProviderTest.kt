@@ -694,7 +694,11 @@ class OpenAiResponsesProviderTest {
         withSseServer(body) { baseUrl ->
             val events = mutableListOf<ProviderEvent>()
             val result = OpenAiResponsesProvider.complete(
-                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("查询"))),
+                ProviderRequest(
+                    config(baseUrl),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "查询")),
+                    JSONArray(),
+                ),
                 AgentRunController(),
                 events::add,
             )
@@ -709,8 +713,8 @@ class OpenAiResponsesProviderTest {
                 ),
                 events.mapNotNull(::timelineLabel),
             )
-            assertEquals(reasoningText, result.assistantMessage.reasoningContent)
-            assertEquals("call_1", result.assistantMessage.toolCalls.single().id)
+            assertEquals(reasoningText, result.assistantMessage.getString("reasoning_content"))
+            assertEquals("call_1", result.assistantMessage.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
         }
     }
 
@@ -764,7 +768,11 @@ class OpenAiResponsesProviderTest {
         withSseServer(body) { baseUrl ->
             val events = mutableListOf<ProviderEvent>()
             OpenAiResponsesProvider.complete(
-                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("查询"))),
+                ProviderRequest(
+                    config(baseUrl),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "查询")),
+                    JSONArray(),
+                ),
                 AgentRunController(),
                 events::add,
             )
@@ -797,13 +805,17 @@ class OpenAiResponsesProviderTest {
         withSseServer(blankCompletedBody) { baseUrl ->
             val events = mutableListOf<ProviderEvent>()
             val result = OpenAiResponsesProvider.complete(
-                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("你好"))),
+                ProviderRequest(
+                    config(baseUrl),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+                    JSONArray(),
+                ),
                 AgentRunController(),
                 events::add,
             )
             assertTrue(events.filterIsInstance<ProviderEvent.BlockStart>().none { it.kind == AssistantBlockKind.THINKING })
-            assertTrue(result.assistantMessage.reasoningContent.isEmpty())
-            assertEquals("回答", result.assistantMessage.textContent)
+            assertTrue(result.assistantMessage.getString("reasoning_content").isEmpty())
+            assertEquals("回答", result.assistantMessage.getString("content"))
         }
 
         val multilineBody = buildString {
@@ -826,7 +838,11 @@ class OpenAiResponsesProviderTest {
         withSseServer(multilineBody) { baseUrl ->
             val events = mutableListOf<ProviderEvent>()
             val result = OpenAiResponsesProvider.complete(
-                ProviderRequest(config(baseUrl), listOf(AgentMessage.userText("你好"))),
+                ProviderRequest(
+                    config(baseUrl),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+                    JSONArray(),
+                ),
                 AgentRunController(),
                 events::add,
             )
@@ -839,7 +855,7 @@ class OpenAiResponsesProviderTest {
                     .filter { it.kind == AssistantBlockKind.THINKING }
                     .map { it.delta },
             )
-            assertEquals("\n第一行\n第二行", result.assistantMessage.reasoningContent)
+            assertEquals("\n第一行\n第二行", result.assistantMessage.getString("reasoning_content"))
         }
     }
 

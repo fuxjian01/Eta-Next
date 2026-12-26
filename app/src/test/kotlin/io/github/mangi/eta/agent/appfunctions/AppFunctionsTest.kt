@@ -465,8 +465,12 @@ class AppFunctionsTest {
             skillContext = SkillContext.EMPTY,
             memoryContext = AgentMemoryContext.DISABLED,
             rootAvailable = true,
-            visibleToolNames = zeroNames.toSet(),
-        ).joinToString("\n") { it.content }
+        ).let { messages ->
+            (0 until messages.length())
+                .map(messages::getJSONObject)
+                .filter { it.getString("role") == "system" }
+                .joinToString("\n") { it.getString("content") }
+        }
         assertFalse(promptWithoutTool.contains("app_functions"))
 
         // 权限门控：仅开 deviceDirectTools 时 action enum 仅保留 list；两者都关时完全移除

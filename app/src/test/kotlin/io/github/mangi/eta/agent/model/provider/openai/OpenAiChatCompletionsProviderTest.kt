@@ -608,6 +608,7 @@ class OpenAiChatCompletionsProviderTest {
                 .put(JSONObject().put("role", "tool").put("tool_call_id", "call_openai_long_1").put("content", "{\"ok\":true}"))
                 .put(foreignAssistant)
                 .put(JSONObject().put("role", "user").put("content", "第二轮")),
+            tools = JSONArray(),
         )
 
         assertTrue(!request.has("stream_options"))
@@ -645,12 +646,7 @@ class OpenAiChatCompletionsProviderTest {
                     JSONObject().put(
                         "content",
                         JSONArray()
-                            .put(
-                                JSONObject()
-                                    .put("type", "thinking")
-                                    .put("thinking", JSONArray().put(JSONObject().put("type", "text").put("text", "再调用工具"))),
-                            )
-                            .put(JSONObject().put("type", "text").put("text", "马上查询"))),
+                            .put(JSONObject().put("type", "text").put("text", "马上查询")),
                     ),
                 ),
             )
@@ -698,6 +694,7 @@ class OpenAiChatCompletionsProviderTest {
                 .put(JSONObject().put("role", "user").put("content", "查一下"))
                 .put(assistant)
                 .put(JSONObject().put("role", "tool").put("tool_call_id", "AbC123xYz").put("content", "{\"ok\":true}")),
+            tools = JSONArray(),
         )
         val replayedAssistant = sameOriginFollowUp.getJSONArray("messages").getJSONObject(1)
         assertTrue(!replayedAssistant.has("reasoning_content"))
@@ -723,6 +720,7 @@ class OpenAiChatCompletionsProviderTest {
                 .put(JSONObject().put("role", "user").put("content", "查一下"))
                 .put(assistant)
                 .put(JSONObject().put("role", "tool").put("tool_call_id", "AbC123xYz").put("content", "{\"ok\":true}")),
+            tools = JSONArray(),
         )
         val strippedAssistant = crossOriginFollowUp.getJSONArray("messages").getJSONObject(1)
         assertEquals("马上查询", strippedAssistant.getString("content"))
@@ -926,8 +924,8 @@ class OpenAiChatCompletionsProviderTest {
             val response = OpenAiChatCompletionsProvider.complete(providerRequest(baseUrl), AgentRunController(), events::add)
             assertTrue(events.filterIsInstance<ProviderEvent.BlockStart>().none { it.kind == AssistantBlockKind.THINKING })
             assertEquals(1, events.filterIsInstance<ProviderEvent.BlockStart>().count { it.kind == AssistantBlockKind.TEXT })
-            assertTrue(response.assistantMessage.reasoningContent.isEmpty())
-            assertEquals("正文前段正文后段", response.assistantMessage.textContent)
+            assertTrue(response.assistantMessage.getString("reasoning_content").isEmpty())
+            assertEquals("正文前段正文后段", response.assistantMessage.getString("content"))
         }
 
         val withInternalWhitespace = buildString {

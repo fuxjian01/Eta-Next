@@ -133,7 +133,7 @@ class AgentContextRecoveryTest {
                 response("重试后生成的有效摘要。")
             },
             AgentRunController(),
-            {},
+            { emptySet() },
             {},
             summaryRetry = noWaitRetry,
         )
@@ -155,6 +155,7 @@ class AgentContextRecoveryTest {
                 throw AgentModelFailure("MODEL_TIMEOUT", true, "fixture")
             },
             AgentRunController(),
+            { emptySet() },
             {},
             { fail("失败摘要不能提交") },
             summaryRetry = noWaitRetry,
@@ -180,6 +181,7 @@ class AgentContextRecoveryTest {
                     throw AgentModelFailure(code, false, "fixture")
                 },
                 AgentRunController(),
+                { emptySet() },
                 {},
                 { fail("失败摘要不能提交") },
                 summaryRetry = noWaitRetry,
@@ -222,7 +224,7 @@ class AgentContextRecoveryTest {
             "operation",
             provider { _, _ -> response("摘".repeat(15_000), "stop") },
             AgentRunController(),
-            {},
+            { emptySet() },
             {},
         )
         longAcceptedSession.compact(force = true)

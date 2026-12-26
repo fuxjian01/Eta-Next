@@ -120,7 +120,8 @@ class GeminiInteractionsTest {
         for (effort in capabilities.selectableEfforts) {
             val body = GeminiInteractionsRequest.build(
                 config().copy(model = model.modelId, reasoningCapabilities = capabilities, reasoningEffort = effort),
-                emptyList(),
+                JSONArray(),
+                JSONArray(),
             )
             val generation = body.getJSONObject("generation_config")
             assertEquals("auto", generation.getString("thinking_summaries"))

@@ -773,18 +773,19 @@ class AgentConversationStoreTest {
         )
 
         val loaded = AgentConversationStore.load(context).conversationsById.getValue("conv-compact-prefix")
-        assertTrue(loaded.hasEarlierMessages)
-        // 窗口外仅有 assistant-early（266,794）与失败的压缩标记，前缀水位必须保持 266,794 不被清零。
-        assertEquals(266_794, loaded.earlierStatsPrefix.latestContextTokens)
-
-        // 窗口内的成功与失败终态应原样往返落盘。
-        val restoredNotices = loaded.messages.filterIsInstance<SystemNoticeMessageUi>()
+        // 全量加载走分页（最近 128 条）：窗口外仅剩 assistant-early（266,794）与失败的压缩标记，
+        // 前缀水位必须保持 266,794 不被清零；窗口内的成功与失败终态应原样往返落盘。
+        val page = AgentConversationStore.loadRecentMessages(context, "conv-compact-prefix")
+        assertTrue(page.hasEarlierMessages)
+        assertEquals(266_794, page.earlierStatsPrefix.latestContextTokens)
+        val restoredNotices = page.messages.filterIsInstance<SystemNoticeMessageUi>()
         assertEquals(CompactionOutcome.Succeeded, restoredNotices.first { it.id == "compaction-ok-1" }.compactionOutcome)
         assertEquals(CompactionOutcome.Failed, restoredNotices.first { it.id == "compaction-failed-tail" }.compactionOutcome)
 
         // 分页前缀 + 窗口折叠 与 全量内存折叠严格等价。
         val fullFold = SessionStatsFold().acceptMessages(messages).toContextUsage(400_000)
-        val pagedFold = SessionStatsFold(loaded.earlierStatsPrefix).acceptMessages(loaded.messages).toContextUsage(400_000)
+        val pagedFold = SessionStatsFold(page.earlierStatsPrefix).acceptMessages(page.messages).toContextUsage(400_000)
         assertEquals(fullFold, pagedFold)
+        assertEquals(loaded.messages, page.messages)
     }
 }

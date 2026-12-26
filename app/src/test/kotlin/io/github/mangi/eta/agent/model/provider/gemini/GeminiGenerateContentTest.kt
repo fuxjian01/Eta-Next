@@ -11,8 +11,8 @@ import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
-import io.github.mangi.eta.data.provider.GeminiProviderSetting
-import io.github.mangi.eta.data.provider.GeminiEndpointMode
+import io.github.mangi.eta.data.model.GeminiProviderSetting
+import io.github.mangi.eta.data.model.GeminiEndpointMode
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
