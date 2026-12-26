@@ -1,11 +1,9 @@
 package io.github.mangi.eta.ui.state
 
 import android.content.Context
-import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.ConversationTitleGenerator
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
-import io.github.mangi.eta.agent.model.provider.AssistantStopReason
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
@@ -437,13 +435,11 @@ class AgentAppStateConversationTitleTest {
                     ): ProviderResponse {
                         calls.incrementAndGet()
                         val title = nextTitle()
-                        val stop = if (title == null) "length" else "stop"
                         return ProviderResponse(
-                            AgentMessage.assistant(
-                                content = title.orEmpty(),
-                                stopReason = AssistantStopReason.fromWireValue(stop),
-                                rawStopReason = stop,
-                            ),
+                            JSONObject()
+                                .put("role", "assistant")
+                                .put("content", title.orEmpty())
+                                .put("finish_reason", if (title == null) "length" else "stop"),
                         )
                     }
                 }

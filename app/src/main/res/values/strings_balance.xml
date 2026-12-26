@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="balance_capsule_title">Balance Capsule</string>
+    <string name="balance_capsule_summary">Floating capsule in chat showing provider balance (in ¥) and token usage; drag to dock</string>
+    <string name="balance_capsule_refresh_interval">Balance refresh interval</string>
+    <string name="balance_capsule_refresh_manual">Manual</string>
+    <string name="balance_capsule_refresh_1m">1 minute</string>
+    <string name="balance_capsule_refresh_5m">5 minutes</string>
+    <string name="balance_capsule_display_content">Capsule content</string>
+    <string name="balance_capsule_display_balance">Balance only</string>
+    <string name="balance_capsule_display_token">Tokens only</string>
+    <string name="balance_capsule_display_both">Balance + Tokens</string>
+    <string name="balance_capsule_rate_title">USD exchange rate (USD → CNY)</string>
+    <string name="balance_capsule_rate_summary">Currently 1 USD = ¥%1$s, set manually, never fetched online</string>
+    <string name="balance_capsule_rate_dialog_title">Set USD exchange rate</string>
+    <string name="balance_capsule_rate_dialog_summary">Enter how many CNY one USD converts to. USD balances are shown in ¥ using this rate.</string>
+    <string name="balance_capsule_rate_hint">e.g. 7.20</string>
+    <string name="balance_capsule_official_unsupported">No official balance API</string>
+    <string name="balance_capsule_official_unsupported_summary">This provider offers no balance API; showing token usage only</string>
+    <string name="balance_capsule_no_api_key">No API key configured</string>
+    <string name="balance_capsule_fetch_failed">Failed to fetch balance</string>
+    <string name="balance_capsule_cached_at">Last updated %1$s (cached)</string>
+    <string name="balance_capsule_updated_at">Updated %1$s</string>
+    <string name="balance_capsule_loading">Loading…</string>
+    <string name="balance_capsule_unlimited">Unlimited</string>
+    <string name="balance_capsule_refresh">Refresh balance</string>
+    <string name="balance_capsule_expand">Expand balance capsule</string>
+    <string name="balance_capsule_collapse">Collapse balance capsule</string>
+    <string name="balance_capsule_conversation_usage">This chat</string>
+    <string name="balance_capsule_today_usage">Today</string>
+    <string name="balance_capsule_token_in_out">In %1$s · Out %2$s</string>
+    <string name="balance_capsule_token_total">Total %1$s tok</string>
+    <string name="balance_capsule_source_relay_self">Relay · account API</string>
+    <string name="balance_capsule_source_relay_billing">Relay · billing API</string>
+    <string name="balance_capsule_source_custom">Custom endpoint</string>
+    <string name="balance_capsule_original_rate">%1$s × %2$s</string>
+    <string name="balance_custom_endpoint_title">Custom balance endpoint</string>
+    <string name="balance_custom_endpoint_summary">Endpoint URL and field path; empty = auto</string>
+    <string name="balance_custom_endpoint_url">Endpoint URL</string>
+    <string name="balance_custom_endpoint_url_hint">https://example.com/api/balance or /api/balance</string>
+    <string name="balance_custom_endpoint_field">JSON field path</string>
+    <string name="balance_custom_endpoint_field_hint">e.g. data.balance or data.items.0.remain</string>
+    <string name="balance_custom_endpoint_currency">Field currency</string>
+    <string name="balance_custom_endpoint_saved_hint">Auto-saved; custom endpoint preferred</string>
+    <string name="balance_capsule_appearance_preview">Preview</string>
+    <string name="balance_capsule_size">Capsule size</string>
+    <string name="balance_capsule_color">Capsule color</string>
+    <string name="balance_capsule_color_follow_theme">Follow theme</string>
+    <string name="balance_capsule_opacity">Opacity</string>
+    <string name="balance_capsule_shadow">Shadow</string>
+    <string name="balance_capsule_shadow_elevation">Shadow depth</string>
+</resources>

@@ -92,7 +92,8 @@ internal object BrowserSessionRegistry {
     private fun entry(sessionKey: String): Entry {
         require(sessionKey.isNotBlank())
         return entries.getOrPut(sessionKey) {
-            val isolatedProfile = if (sessionKey.startsWith("subagent:")) "eta_subagent" else null
+            // Next：子代理会话键为 parent:subagent:id，上游 startsWith("subagent:") 匹配不到，改为包含判断。
+            val isolatedProfile = if (sessionKey.startsWith("subagent:") || ":subagent:" in sessionKey) "next_subagent" else null
             Entry(
                 AgentBrowserSession(
                     onIdle = ::collectRemovedPages,

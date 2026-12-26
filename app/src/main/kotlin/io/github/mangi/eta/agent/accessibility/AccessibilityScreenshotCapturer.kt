@@ -90,6 +90,11 @@ internal class AccessibilityScreenshotCapturer(
         if (Looper.myLooper() == Looper.getMainLooper()) {
             return AgentAccessibilityService.ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
         }
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // takeScreenshotOfWindow 为 API 34 引入；Android 13 无按窗口截图，
+            // 返回不可用由调用方回落整屏截图。
+            return AgentAccessibilityService.ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
+        }
         val startedAt = SystemClock.elapsedRealtime()
         val allWindows = service.windows
             ?: return AgentAccessibilityService.ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }

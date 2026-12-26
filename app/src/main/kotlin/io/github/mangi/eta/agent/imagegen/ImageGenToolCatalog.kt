@@ -7,7 +7,8 @@ import org.json.JSONObject
 /**
  * AI 生图与图像编辑统一工具 Schema。
  *
- * 仅在用户在「设置 → AI 生图」启用后注入模型工具列表，避免未配置时占用上下文 Token。
+ * 未启用/未配置也注入（与 generate_video 一致）：模型被要求生图时能拿到明确缺失项，
+ * 而不是误判工具不存在或假装能画；启用与 Key 状态在执行时判定。
  */
 internal object ImageGenToolCatalog {
     const val TOOL_NAME = "generate_image"
@@ -60,7 +61,8 @@ internal object ImageGenToolCatalog {
         target.put(
             AgentToolSchema.function(
                 name = TOOL_NAME,
-                description = "使用用户已配置的 AI 生图模型根据提示词生成新图片，或基于参考图进行图像编辑与风格迁移。生成的图片会直接展示在聊天界面中，无需在回复中伪造图片链接。",
+                description = "使用用户已配置的 AI 生图模型根据提示词生成新图片，或基于参考图进行图像编辑与风格迁移。生成的图片会直接展示在聊天界面中，无需在回复中伪造图片链接。" +
+                    "需要用户事先在「设置 → 多模态 → AI 生图」启用并配置供应商 Key；未启用/未配置时会返回明确的缺失项，不要假装已生成。",
                 parameters = JSONObject()
                     .put("type", "object")
                     .put("properties", properties)

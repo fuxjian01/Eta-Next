@@ -175,7 +175,7 @@ private class BuiltinSkillAssetStore(
             if (!isSafeBuiltinSkillInstallation(targetDir)) {
                 installBuiltinInternal(builtin)
             } else {
-                syncBuiltinSkillFileIfChanged(builtin, targetDir)
+                syncBuiltinSkillDirectoryIfChanged(context.assets, builtin.assetPath, targetDir)
             }
             if (entry?.source == BUILTIN_SOURCE && entry.installState == INSTALL_STATE_INSTALLED) {
                 return@forEach
@@ -190,14 +190,28 @@ private class BuiltinSkillAssetStore(
         if (changed) registryStore.write(registry)
     }
 
-    private fun syncBuiltinSkillFileIfChanged(builtin: BuiltinSkillAsset, targetDir: File) {
-        val assetBytes = runCatching {
-            context.assets.open("${builtin.assetPath}/SKILL.md").use { it.readBytes() }
-        }.getOrNull() ?: return
-        val localFile = File(targetDir, "SKILL.md")
-        val localBytes = runCatching { localFile.readBytes() }.getOrNull()
-        if (localBytes == null || !localBytes.contentEquals(assetBytes)) {
-            localFile.writeBytes(assetBytes)
+    private fun syncBuiltinSkillDirectoryIfChanged(
+        assetManager: AssetManager,
+        assetPath: String,
+        target: File,
+    ) {
+        val children = runCatching { assetManager.list(assetPath).orEmpty() }.getOrNull().orEmpty()
+        if (children.isEmpty()) {
+            val assetBytes = runCatching {
+                assetManager.open(assetPath).use { it.readBytes() }
+            }.getOrNull() ?: return
+            if (Files.isSymbolicLink(target.toPath())) return
+            val localBytes = runCatching { target.readBytes() }.getOrNull()
+            if (localBytes == null || !localBytes.contentEquals(assetBytes)) {
+                target.parentFile?.mkdirs()
+                target.writeBytes(assetBytes)
+            }
+            return
+        }
+        if (Files.isSymbolicLink(target.toPath())) return
+        if (!target.exists()) target.mkdirs()
+        children.forEach { child ->
+            syncBuiltinSkillDirectoryIfChanged(assetManager, "$assetPath/$child", File(target, child))
         }
     }
 
@@ -424,6 +438,55 @@ class SkillIndexService(
                 registryStore.write(registry)
                 invalidateIndexLocked()
             }
+        }
+    }
+
+    /**
+     * 自动生成技能落盘：写入 skills/<id>/SKILL.md 并登记为用户技能，
+     * 之后技能列表可见、可开关、可删除（source=user 走既有删除链路）。
+     * 内置 id 永不覆盖；已存在同 id 时仅 replaceExisting=true 且为用户技能才更新（即编辑回放）。
+     * 返回落盘条目；冲突/不安全路径返回 null 并由调用方报 SKILL_CONFLICT。
+     */
+    fun installGeneratedSkill(
+        skillId: String,
+        markdown: String,
+        replaceExisting: Boolean,
+    ): SkillIndexEntry? = withMutationLock {
+        synchronized(indexLock) {
+            if (builtinStore.findBuiltin(skillId) != null) return@synchronized null
+            seedBuiltinSkillsLocked()
+            val existing = listSkillsForManagement().firstOrNull { it.id == skillId && it.installed }
+            if (existing != null && (!replaceExisting || existing.source == BUILTIN_SOURCE)) {
+                return@synchronized null
+            }
+            if (!skillsRoot.exists() && !skillsRoot.mkdirs()) return@synchronized null
+            val targetDir = File(skillsRoot, skillId)
+            if (Files.isSymbolicLink(targetDir.toPath())) return@synchronized null
+            val canonicalRoot = skillsRoot.canonicalFile.toPath()
+            val canonicalTarget = targetDir.canonicalFile.toPath()
+            if (!canonicalTarget.startsWith(canonicalRoot) || canonicalTarget == canonicalRoot) {
+                return@synchronized null
+            }
+            if (!targetDir.exists() && !targetDir.mkdirs()) return@synchronized null
+            val skillFile = File(targetDir, "SKILL.md")
+            if (Files.isSymbolicLink(skillFile.toPath())) return@synchronized null
+            // 先写临时文件再改名，避免半截 SKILL.md 被索引读到。
+            val tempFile = File(targetDir, "SKILL.md.tmp")
+            tempFile.writeText(markdown)
+            if (!tempFile.renameTo(skillFile)) {
+                skillFile.writeText(markdown)
+                tempFile.delete()
+            }
+            registryStore.set(
+                skillId,
+                SkillRegistryEntry(
+                    enabled = true,
+                    source = USER_SOURCE,
+                    installState = INSTALL_STATE_INSTALLED,
+                ),
+            )
+            invalidateIndexLocked()
+            findInstalledSkill(skillId)
         }
     }
 

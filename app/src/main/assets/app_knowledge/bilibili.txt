@@ -1,0 +1,28 @@
+# Next 内置应用知识：纯文本，可被用户知识文件整体覆盖。深链为候选，失败降级路径复跑。
+id: bilibili
+name: B站
+package: tv.danmaku.bili
+aliases: bilibili, 哔哩哔哩, Bilibili
+keywords: 视频, UP主, 番剧, 直播, 弹幕
+notes: UP 主主页需 mid 数字 id；视频需 BV 号 id；只有名字时走搜索路径。
+
+route: space
+title: UP主主页
+keywords: UP主, 主页, 作者, 空间
+deeplink: bilibili://space/{id}
+path: 搜索 > 输入:{query} > UP主 > {query}
+verify: 关注, 粉丝, 投稿
+
+route: video
+title: 视频详情
+keywords: 视频, BV, 播放
+deeplink: bilibili://video/{id}
+path: 搜索 > 输入:{query}
+verify: 弹幕, 投币, 收藏
+
+route: search
+title: 搜索
+keywords: 搜索, 搜, 找视频
+deeplink: bilibili://search?keyword={query}
+path: 搜索 > 输入:{query}
+verify: 综合, 视频, 番剧

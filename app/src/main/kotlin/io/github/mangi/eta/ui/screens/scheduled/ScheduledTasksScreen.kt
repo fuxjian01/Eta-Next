@@ -48,16 +48,16 @@ import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.basic.Switch
+import io.github.mangi.eta.ui.components.coui.Card
+import io.github.mangi.eta.ui.components.coui.SmallTitle
+import io.github.mangi.eta.ui.components.coui.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.icon.glass.Add
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -68,8 +68,12 @@ internal fun ScheduledTasksScreen(
     val context = LocalContext.current
     val resources = LocalResources.current
     val scope = rememberCoroutineScope()
-    val tasks by remember(context) { ScheduledTaskRepository.observeTasks(context) }
+    val allTasks by remember(context) { ScheduledTaskRepository.observeTasks(context) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
+    // 条件工作流在专属页管理，不在定时任务列表重复出现。
+    val tasks = allTasks.filterNot {
+        it.schedule.isConditionalWorkflow || it.schedule.kind.isEventTrigger
+    }
     val activeTaskIds by ScheduledTaskRunner.activeTaskIds.collectAsStateWithLifecycle()
     var health by remember(context) { mutableStateOf(ScheduledTaskHealthChecker.inspect(context)) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -114,7 +118,7 @@ internal fun ScheduledTasksScreen(
         onBack = onBack,
         actions = {
             TopBarActionButton(
-                icon = MiuixIcons.Symbol.Add,
+                icon = MiuixIcons.Glass.Add,
                 contentDescription = createLabel,
                 onClick = { onNavigate(AppRoute.ScheduledTaskEditor()) },
             )
@@ -136,7 +140,7 @@ internal fun ScheduledTasksScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 16.dp)
                         .padding(bottom = 12.dp),
                 ) {
                     ScheduledTaskPresets.all.forEach { preset ->
@@ -187,7 +191,7 @@ private fun HealthBannerCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 16.dp)
             .padding(top = 8.dp, bottom = 12.dp),
     ) {
         Column(

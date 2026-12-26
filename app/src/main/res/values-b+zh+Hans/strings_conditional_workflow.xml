@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 条件工作流（充电 / 到点 / 指定通知触发） -->
+    <string name="conditional_workflow_title">条件工作流</string>
+    <string name="conditional_workflow_add">新建工作流</string>
+    <string name="conditional_workflow_empty">还没有工作流，点右上角新建</string>
+    <string name="conditional_workflow_section_list">我的工作流</string>
+    <string name="conditional_workflow_section_edit">编辑工作流</string>
+    <string name="conditional_workflow_name_label">名称（如：充电后整理通知）</string>
+    <string name="conditional_workflow_prompt_label">要做的事（写清任务内容）</string>
+    <string name="conditional_workflow_trigger_label">触发条件</string>
+    <string name="conditional_trigger_time">到点</string>
+    <string name="conditional_trigger_charging_connected">开始充电</string>
+    <string name="conditional_trigger_charging_disconnected">断开充电</string>
+    <string name="conditional_trigger_notification">指定通知</string>
+    <string name="conditional_workflow_time_label">每天触发时间</string>
+    <string name="conditional_workflow_package_label">应用包名，如 com.tencent.mm（可留空）</string>
+    <string name="conditional_workflow_keyword_label">关键词，匹配标题或正文（可留空）</string>
+    <string name="conditional_workflow_cooldown_label">冷却时间（防重复触发）</string>
+    <string name="conditional_workflow_cooldown_minutes">%1$d 分钟</string>
+    <string name="conditional_workflow_cooldown_hours">%1$d 小时</string>
+    <string name="conditional_workflow_error_name">请先填名称</string>
+    <string name="conditional_workflow_error_prompt">请先写要做的事</string>
+    <string name="conditional_workflow_saved">已保存</string>
+    <string name="conditional_workflow_deleted">已删除</string>
+    <string name="conditional_workflow_save_failed">保存失败，请重试</string>
+    <string name="conditional_workflow_delete_failed">删除失败，请重试</string>
+    <string name="conditional_workflow_toggle_failed">操作失败，请重试</string>
+    <string name="conditional_workflow_listener_off">通知读取还没开启，指定通知触发不会生效</string>
+    <string name="conditional_workflow_listener_open">去开启</string>
+    <string name="conditional_workflow_editor_note">条件触发，在「条件工作流」页修改触发条件</string>
+
+    <string name="scheduled_schedule_charging_connected">开始充电时</string>
+    <string name="scheduled_schedule_charging_disconnected">断开充电时</string>
+    <string name="scheduled_schedule_notification">收到指定通知时</string>
+    <string name="scheduled_schedule_notification_keyword">通知含「%1$s」时</string>
+    <string name="scheduled_error_notification_target_required">应用包名和关键词至少填一个</string>
+    <string name="scheduled_trigger_source_event">条件触发</string>
+</resources>

@@ -49,6 +49,27 @@ class AgentRunStoreTest {
     }
 
     @Test
+    fun repeatedStopRequestsStillAllowResendingCancel() {
+        store.register("a", "conversation-a")
+
+        // 首次取消 IPC 可能被吞/在 Runtime 登记前被丢弃，重复点击必须仍能重发，
+        // 不能被一次性闩锁吞掉导致任务永远停不下来。
+        assertTrue(store.requestStop("a"))
+        assertTrue(store.requestStop("a"))
+        assertTrue(store.isStopRequested("a"))
+        assertFalse(store.wasStoppedByUser("a"))
+
+        // 后续用户点击仍可把停止来源升级为用户主动停止（队列不自动续跑的依据）。
+        assertTrue(store.requestStop("a", byUser = true))
+        assertTrue(store.wasStoppedByUser("a"))
+
+        // 本地无记录时返回 false，调用方据此走直发取消兜底。
+        assertFalse(store.requestStop("missing", byUser = true))
+        store.remove("a")
+        assertFalse(store.requestStop("a", byUser = true))
+    }
+
+    @Test
     fun interleavedDeltasAndTerminalBoundariesFlushOnlyTheirOwnRun() {
         store.register("a", "conversation-a")
         store.register("b", "conversation-b")

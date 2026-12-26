@@ -19,6 +19,36 @@
       "hasReferences": false,
       "hasAssets": false,
       "hasEvals": false
+    },
+    {
+      "id": "plugin-builder",
+      "name": "plugin-builder",
+      "description": "创建、修复 Next 原生插件，或将外部插件包（dsh-Go / Operit ToolPkg）移植适配为 .etaplugin 格式。在用户要求新建插件、修改插件、移植外部插件或修复报错插件时使用。",
+      "assetPath": "builtin_skills/plugin-builder",
+      "hasScripts": false,
+      "hasReferences": false,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "next-doctor",
+      "name": "next-doctor",
+      "description": "Next 与 Next 官方自助诊断与疑难杂症排障专家。当用户询问闪退、权限失效、无障碍被杀、悬浮窗遮挡、模型报错或传入 $next-doctor 诊断请求时使用。",
+      "assetPath": "builtin_skills/next-doctor",
+      "hasScripts": false,
+      "hasReferences": true,
+      "hasAssets": false,
+      "hasEvals": false
+    },
+    {
+      "id": "ui-design",
+      "name": "ui-design",
+      "description": "UI 设计系统与界面验收规则：做软件/App/网页界面、新建或修改 UI、改布局配色字体动画、做设置页/弹窗/悬浮窗，或用户说界面丑/不对齐/参照某图改时，先加载本技能再动手；含素材先行、设计取舍、逐屏逐状态自检清单与丑法黑名单。",
+      "assetPath": "builtin_skills/ui-design",
+      "hasScripts": false,
+      "hasReferences": true,
+      "hasAssets": false,
+      "hasEvals": false
     }
   ]
 }

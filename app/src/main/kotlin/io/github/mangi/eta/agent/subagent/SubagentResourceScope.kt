@@ -1,43 +1,28 @@
 package io.github.mangi.eta.agent.subagent
 
-import io.github.mangi.eta.agent.browser.AgentBrowserSession
-import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.core.AndroidAgentLogger
-import java.util.concurrent.Semaphore
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 /**
- * 单个子分身激活周期的独占与池化 Android 资源容器。
+ * 单个子代理激活周期的资源容器（Eta SubagentResourceScope 的 Next 适配版）。
  *
- * - 离屏浏览器（`browser_use`）采用懒分配：不调用网页交互的子分身不创建 WebView，
- *   调用时绑定独立 `sessionKey` 并通过全局 WebView 并发信号量避免撑爆主线程与 Native 内存，
- *   子分身结束时自动请求销毁回收离屏页面；
- * - 记录当前子分身自身提交的后台命令（`terminal_job`），以便在交接报告中向主 Agent 提示未结束的后台任务。
+ * Next 子代理禁止 GUI 与 browser_use（虚拟屏由主 Agent 亲自操作），因此不移植 Eta 的
+ * 离屏浏览器隔离/并发信号量；保留与 Next 调度互补的两件：记录本子代理提交的后台命令
+ * （terminal_job start/stop），结束时随结果回报主 Agent；以及 attachCloseable 的统一回收。
  */
 internal class SubagentResourceScope(
-    private val parentBrowserKey: String,
-    private val parentRunId: String,
     private val subagentId: String,
     private val isCancelled: () -> Boolean,
 ) : AutoCloseable {
-    val browserRunId: String = "$parentRunId:$subagentId"
-    val browserSessionKey: String = "$parentBrowserKey:subagent:$subagentId"
-
     private val closed = AtomicBoolean(false)
-    private val browserLock = Any()
-    private var browserBinding: AutoCloseable? = null
+    private val lock = Any()
     private val startedJobIds = LinkedHashSet<String>()
     private val delegatesToClose = mutableListOf<AutoCloseable>()
 
     fun attachCloseable(resource: AutoCloseable) {
-        if (closed.get()) {
-            closeResource(resource)
-            return
-        }
-        synchronized(browserLock) {
+        synchronized(lock) {
             if (closed.get()) {
                 closeResource(resource)
             } else {
@@ -46,25 +31,11 @@ internal class SubagentResourceScope(
         }
     }
 
-    fun acquireIsolatedBrowserSession(): AgentBrowserSession {
-        synchronized(browserLock) {
-            check(!closed.get()) { "Subagent resource scope already closed" }
-            if (browserBinding == null) {
-                browserBinding = BrowserSessionRegistry.acquireRun(browserSessionKey, browserRunId)
-            }
-            return BrowserSessionRegistry.get(browserSessionKey)
-        }
-    }
-
     fun executeWithResourceGuards(
         call: AgentModelClient.ToolCall,
         delegate: AgentModelClient.ToolExecutor,
     ): AgentModelClient.ToolResult {
-        if (call.name == "browser_use") {
-            return withBrowserPermit {
-                delegate.execute(call)
-            }
-        }
+        check(!closed.get() && !isCancelled()) { "Subagent resource scope already closed: $subagentId" }
         val result = delegate.execute(call)
         if (call.name == "terminal_job") {
             trackBackgroundTerminalJob(result.content)
@@ -74,26 +45,6 @@ internal class SubagentResourceScope(
 
     fun startedTerminalJobIds(): List<String> = synchronized(startedJobIds) {
         startedJobIds.toList()
-    }
-
-    private fun withBrowserPermit(block: () -> AgentModelClient.ToolResult): AgentModelClient.ToolResult {
-        var acquired = false
-        try {
-            while (!acquired) {
-                if (closed.get() || isCancelled()) {
-                    throw io.github.mangi.eta.agent.runtime.AgentRunCancelledException()
-                }
-                acquired = BROWSER_CONCURRENCY_SEMAPHORE.tryAcquire(150L, TimeUnit.MILLISECONDS)
-            }
-            return block()
-        } catch (_: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw io.github.mangi.eta.agent.runtime.AgentRunCancelledException()
-        } finally {
-            if (acquired) {
-                BROWSER_CONCURRENCY_SEMAPHORE.release()
-            }
-        }
     }
 
     private fun trackBackgroundTerminalJob(resultJson: String) {
@@ -113,31 +64,16 @@ internal class SubagentResourceScope(
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         val toClose: List<AutoCloseable>
-        val binding: AutoCloseable?
-        synchronized(browserLock) {
+        synchronized(lock) {
             toClose = delegatesToClose.toList()
             delegatesToClose.clear()
-            binding = browserBinding
-            browserBinding = null
         }
         toClose.forEach(::closeResource)
-        if (binding != null) {
-            closeResource(binding)
-            runCatching { BrowserSessionRegistry.requestRemove(browserSessionKey) }.onFailure { err ->
-                AndroidAgentLogger.warn("Subagent browser session removal failed: type=${err.javaClass.simpleName}")
-            }
-        }
     }
 
     private fun closeResource(resource: AutoCloseable) {
         runCatching { resource.close() }.onFailure { err ->
             AndroidAgentLogger.warn("Subagent attached resource close failed: type=${err.javaClass.simpleName}")
         }
-    }
-
-    companion object {
-        /** 限制子分身并发驱动离屏 WebView 的同时活跃数，保护 Android 主线程与 Chromium Native 内存。 */
-        private const val MAX_CONCURRENT_SUBAGENT_BROWSERS = 2
-        private val BROWSER_CONCURRENCY_SEMAPHORE = Semaphore(MAX_CONCURRENT_SUBAGENT_BROWSERS, true)
     }
 }

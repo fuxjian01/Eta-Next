@@ -9,23 +9,16 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONArray
 import org.json.JSONObject
-import io.github.mangi.eta.agent.model.AgentAssistantBlock
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.ProviderReplayOrigin
-import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.AssistantStopReason
-import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.readProviderSse
 
 /** 按 step index 构建完整回放步骤，完成事件只决定终态，不能代替流内累积。 */
 internal class GeminiInteractionsStream(
     private val onEvent: (ProviderEvent) -> Unit,
-    private val origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.GEMINI_INTERACTIONS),
 ) {
     private data class StepState(
         val index: Int,
@@ -47,10 +40,10 @@ internal class GeminiInteractionsStream(
     private val searchCalls = mutableSetOf<String>()
     private val searchResults = mutableSetOf<String>()
     private var usage = AgentTokenUsage()
-    private var assistant: AgentMessage.Assistant? = null
+    private var assistant: JSONObject? = null
     private var receivedChars = 0L
 
-    fun read(stream: InputStream, controller: AgentRunController): AgentMessage.Assistant {
+    fun read(stream: InputStream, controller: AgentRunController): JSONObject {
         readProviderSse(stream, controller, onEvent = ::accept)
         return assistant ?: throw AgentModelFailure.incompleteStream(
             AppStrings.get(R.string.provider_err_gemini_incomplete, "Gemini 响应提前结束，未收到完整终态。"),
@@ -278,45 +271,29 @@ internal class GeminiInteractionsStream(
             "requires_action" -> "tool_calls"
             else -> "stop"
         }
-        val rawSteps = mutableListOf<String>()
+        val rawSteps = JSONArray()
         val texts = mutableListOf<String>()
         val thoughts = mutableListOf<String>()
         for (state in steps.values) {
-            rawSteps += state.step.toString()
+            rawSteps.put(state.step)
             when (state.type) {
                 "model_output" -> texts += plainText(state.step.getJSONArray("content"))
                 "thought" -> thoughts += plainText(state.step.getJSONArray("summary"))
             }
         }
-        val joinedText = texts.joinToString("\n")
-        val joinedThought = thoughts.joinToString("\n").takeIf { thoughts.any(String::isNotEmpty) }.orEmpty()
-        val blocks = buildList {
-            if (joinedThought.isNotEmpty()) {
-                add(AgentAssistantBlock.Thinking(thinking = joinedThought))
-            }
-            if (joinedText.isNotEmpty()) {
-                add(AgentAssistantBlock.Text(text = joinedText))
-            }
-            calls.forEach { call ->
-                add(
-                    AgentAssistantBlock.ToolCall(
-                        id = call.step.getString("id"),
-                        name = call.step.getString("name"),
-                        argumentsJson = call.step.getJSONObject("arguments").toString(),
-                    ),
-                )
-            }
+        val result = JSONObject().put("role", "assistant").put("content", texts.joinToString("\n"))
+            .put("finish_reason", reason)
+        if (thoughts.any(String::isNotEmpty)) result.put("reasoning_content", thoughts.joinToString("\n"))
+        if (calls.isNotEmpty()) {
+            result.put("tool_calls", JSONArray().also { target ->
+                calls.forEach { call -> target.put(JSONObject()
+                    .put("id", call.step.getString("id")).put("type", "function")
+                    .put("function", JSONObject().put("name", call.step.getString("name"))
+                        .put("arguments", call.step.getJSONObject("arguments").toString()))) }
+            })
         }
-        assistant = AgentMessage.Assistant(
-            blocks = blocks,
-            stopReason = AssistantStopReason.fromWireValue(reason),
-            rawStopReason = reason,
-            replayState = ProviderReplayState.GeminiInteractions(
-                stepsJson = rawSteps,
-                hasFunctionCall = calls.isNotEmpty(),
-                origin = origin,
-            ),
-        )
+        GeminiEphemeralState.attachSteps(result, rawSteps)
+        assistant = result
     }
 
     private fun mergeUsage(raw: JSONObject) {

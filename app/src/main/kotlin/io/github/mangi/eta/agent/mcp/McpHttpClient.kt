@@ -24,7 +24,7 @@ internal class McpHttpClient(
     private val server: McpServerSetting,
     bearerToken: String?,
     private val onUnauthorizedRefresh: ((rejectedToken: String) -> String?)? = null,
-) : AutoCloseable {
+) : McpClient {
     data class Discovery(
         val protocolVersion: String,
         val tools: List<McpToolDefinition>,
@@ -56,7 +56,7 @@ internal class McpHttpClient(
     @Volatile
     private var legacySessionId: String? = null
 
-    fun discoverTools(): Discovery {
+    override fun discoverTools(): Discovery {
         val requestedMode = server.protocolMode
         if (requestedMode == McpProtocolMode.LEGACY) return discoverLegacy()
         if (requestedMode == McpProtocolMode.LATEST) return discoverLatest()
@@ -67,7 +67,7 @@ internal class McpHttpClient(
         }
     }
 
-    fun callTool(tool: McpToolDefinition, arguments: JSONObject): JSONObject {
+    override fun callTool(tool: McpToolDefinition, arguments: JSONObject): JSONObject {
         val version = negotiatedVersion ?: when (
             server.lastProtocolVersion ?: server.protocolMode
         ) {
@@ -180,7 +180,7 @@ internal class McpHttpClient(
                 .put("capabilities", JSONObject())
                 .put(
                     "clientInfo",
-                    JSONObject().put("name", "Eta").put("version", CLIENT_VERSION),
+                    JSONObject().put("name", "Next").put("version", CLIENT_VERSION),
                 ),
             protocolVersion = McpProtocolMode.LEGACY,
             sessionId = null,
@@ -275,23 +275,7 @@ internal class McpHttpClient(
     private fun estimatedToolChars(tool: McpToolDefinition): Int =
         tool.name.length + tool.title.length + tool.description.length + tool.inputSchemaJson.length + 128
 
-    private fun parseTool(source: JSONObject): McpToolDefinition {
-        val name = source.optString("name").trim()
-        val schema = source.optJSONObject("inputSchema")
-        val annotations = source.optJSONObject("annotations")
-        return McpToolDefinition(
-            name = name,
-            title = source.optString("title").ifBlank {
-                annotations?.optString("title").orEmpty()
-            }.take(MAX_TITLE_CHARS),
-            description = source.optString("description").take(MAX_DESCRIPTION_CHARS),
-            inputSchemaJson = (schema ?: JSONObject()).toString(),
-            readOnlyHint = annotations?.nullableBoolean("readOnlyHint"),
-            destructiveHint = annotations?.nullableBoolean("destructiveHint"),
-            idempotentHint = annotations?.nullableBoolean("idempotentHint"),
-            openWorldHint = annotations?.nullableBoolean("openWorldHint"),
-        )
-    }
+    private fun parseTool(source: JSONObject): McpToolDefinition = parseToolDefinition(source)
 
     private fun request(
         method: String,
@@ -310,7 +294,7 @@ internal class McpHttpClient(
                     .put("io.modelcontextprotocol/protocolVersion", protocolVersion)
                     .put(
                         "io.modelcontextprotocol/clientInfo",
-                        JSONObject().put("name", "Eta").put("version", CLIENT_VERSION),
+                        JSONObject().put("name", "Next").put("version", CLIENT_VERSION),
                     )
                     .put("io.modelcontextprotocol/clientCapabilities", JSONObject()),
             )
@@ -392,6 +376,7 @@ internal class McpHttpClient(
                     runCatching { response.readWireJson(expectedId) }.getOrNull()
                 }
                 if (!response.isSuccessful) {
+                    // OAuth access_token 被拒时单飞刷新一次并重发原请求；工具调用只重发这一次，不循环重试
                     if (response.code == 401 && allowAuthRetry && onUnauthorizedRefresh != null) {
                         val refreshed = onUnauthorizedRefresh.invoke(sentToken.orEmpty())
                             ?.trim()
@@ -566,6 +551,33 @@ internal class McpHttpClient(
             McpProtocolMode.LEGACY,
         )
         val MODERN_JSON_RPC_ERRORS = setOf(-32601, -32020, -32021, -32022)
+
+        /** 供 stdio 传输与 REA 内置目录复用的工具定义解析。 */
+        fun parseToolDefinition(source: JSONObject): McpToolDefinition {
+            val name = source.optString("name").trim()
+            val schema = source.optJSONObject("inputSchema")
+            val annotations = source.optJSONObject("annotations")
+            fun JSONObject.optionalBoolean(key: String): Boolean? = if (has(key) && !isNull(key)) optBoolean(key) else null
+            return McpToolDefinition(
+                name = name,
+                title = source.optString("title").ifBlank {
+                    annotations?.optString("title").orEmpty()
+                }.take(MAX_TITLE_CHARS),
+                description = source.optString("description").take(MAX_DESCRIPTION_CHARS),
+                inputSchemaJson = (schema ?: JSONObject()).toString(),
+                readOnlyHint = annotations?.optionalBoolean("readOnlyHint"),
+                destructiveHint = annotations?.optionalBoolean("destructiveHint"),
+                idempotentHint = annotations?.optionalBoolean("idempotentHint"),
+                openWorldHint = annotations?.optionalBoolean("openWorldHint"),
+            )
+        }
+
+        const val MAX_TRANSIENT_RETRIES = 3
+        const val BASE_RETRY_DELAY_MS = 1_000L
+        const val MAX_RETRY_AFTER_MS = 60_000L
+
+        fun estimatedToolChars(tool: McpToolDefinition): Int =
+            tool.name.length + tool.title.length + tool.description.length + tool.inputSchemaJson.length + 128
     }
 }
 
@@ -579,7 +591,11 @@ internal class McpHttpStatusException(
 internal class McpJsonRpcException(
     val code: Int,
     safeMessage: String,
-) : IOException(AppStrings.get(R.string.mcp_err_protocol_code, "MCP 协议错误：code=%1\$d %2\$s", code, safeMessage.take(200)))
+) : IOException(AppStrings.get(R.string.mcp_err_protocol_code, "MCP 协议错误：code=%1\$d %2\$s", code, safeMessage.take(200))) {
+    val serverMessage: String = safeMessage.take(200)
+}
+
+internal class McpResponseException(message: String) : IOException(message)
 
 private class McpProtocolCompatibilityException(cause: Throwable) : IOException(cause.message, cause)
 

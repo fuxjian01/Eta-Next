@@ -82,6 +82,26 @@ class ConversationTimeLabelsTest {
         )
     }
 
+    @Test
+    fun sectionLabelUsesNaturalDayWithoutClockTime() {
+        val now = millis(2026, Calendar.JULY, 4, 19, 32)
+        // 同日不同时分的对话分组头必须一致，一天只出现一个分组头（2.1.3）。
+        assertEquals("昨天", sectionLabel(millis(2026, Calendar.JULY, 3, 23, 36), now))
+        assertEquals("昨天", sectionLabel(millis(2026, Calendar.JULY, 3, 9, 5), now))
+        assertEquals("6月20日", sectionLabel(millis(2026, Calendar.JUNE, 20, 8, 0), now))
+        assertEquals("6月20日", sectionLabel(millis(2026, Calendar.JUNE, 20, 22, 15), now))
+    }
+
+    private fun sectionLabel(timestamp: Long, now: Long): String =
+        ConversationTimeLabels.sectionLabel(
+            timestampMillis = timestamp,
+            nowMillis = now,
+            locale = locale,
+            timeZone = timeZone,
+            yesterdayLabel = "昨天",
+            recentLabel = "最近",
+        )
+
     private fun label(timestamp: Long, now: Long): String =
         ConversationTimeLabels.label(
             timestampMillis = timestamp,

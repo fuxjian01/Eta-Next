@@ -40,7 +40,7 @@ class AgentRunControllerTest {
     }
 
     @Test
-    fun steeringIsQueuedOneAtATimeWithoutCancellingResources() {
+    fun steeringIsQueuedInOrderWithoutCancellingResources() {
         val controller = AgentRunController()
         val cancellations = AtomicInteger(0)
         controller.register { cancellations.incrementAndGet() }
@@ -56,10 +56,25 @@ class AgentRunControllerTest {
     }
 
     @Test
-    fun finalPollAtomicallySealsSteering() {
+    fun drainSteeringReturnsAllInSubmissionOrderAndEmptiesQueue() {
+        val controller = AgentRunController()
+        controller.steer("第一条")
+        controller.steer("第二条")
+        controller.steer("第三条")
+
+        assertEquals(listOf("第一条", "第二条", "第三条"), controller.drainSteeringMessages())
+        assertFalse(controller.hasPendingSteering)
+        assertEquals(emptyList<String>(), controller.drainSteeringMessages())
+        // drain 后仍可继续接收新插话（未封口）。
+        assertTrue(controller.steer("第四条"))
+        assertEquals(listOf("第四条"), controller.drainSteeringOrSeal())
+    }
+
+    @Test
+    fun finalDrainAtomicallySealsSteering() {
         val controller = AgentRunController()
 
-        assertNull(controller.pollSteeringOrSeal())
+        assertEquals(emptyList<String>(), controller.drainSteeringOrSeal())
         assertFalse(controller.steer("too late"))
     }
 

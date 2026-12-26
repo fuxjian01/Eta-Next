@@ -76,8 +76,6 @@
   <string name="skill_i18n_github_invalid_json">GitHub 返回了无效 JSON</string>
   <string name="skill_i18n_github_redirect_rejected">GitHub 下载发生重定向，已拒绝访问其他主机</string>
   <string name="skill_i18n_github_rate_limited">GitHub 请求受限，请稍后重试</string>
-  <string name="skill_i18n_github_rate_limited_minutes">GitHub 请求受限，请约 %1$d 分钟后重试，或直接通过 ZIP 导入</string>
-  <string name="skill_i18n_github_rate_limited_seconds">GitHub 请求受限，请约 %1$d 秒后重试，或直接通过 ZIP 导入</string>
   <string name="skill_i18n_github_not_found">未找到公开 GitHub 仓库、ref 或路径</string>
   <string name="skill_i18n_github_request_failed">GitHub 请求失败（HTTP %1$d）</string>
   <string name="skill_i18n_github_request_cancelled">GitHub 请求已取消</string>
@@ -106,8 +104,8 @@
   <string name="backup_err_checkpoint_missing_conversation">备份中的上下文检查点缺少所属会话</string>
   <string name="backup_err_duplicate_checkpoint">备份中的上下文检查点重复</string>
   <string name="backup_err_invalid_records_or_characters">备份中的记录或角色数据无效</string>
-  <string name="backup_err_not_eta_backup">这不是 Eta 备份文件</string>
-  <string name="backup_err_unsupported_version">不支持的 Eta 备份版本：%1$d</string>
+  <string name="backup_err_not_eta_backup">这不是 Next 备份文件</string>
+  <string name="backup_err_unsupported_version">不支持的 Next 备份版本：%1$d</string>
   <string name="backup_err_invalid_catalog_revision">备份中的模型目录版本无效</string>
   <string name="backup_err_invalid_provider_id">备份中的模型提供商存在重复或无效 ID</string>
   <string name="backup_err_unsupported_provider_auth">备份中的服务商认证方式不受支持</string>
@@ -117,6 +115,11 @@
   <string name="backup_err_selected_provider_missing">备份中的当前提供商不存在</string>
   <string name="backup_err_selected_model_missing">备份中的当前模型不存在</string>
   <string name="backup_err_selected_model_provider_mismatch">备份中的当前模型与提供商不匹配</string>
+  <string name="backup_err_invalid_settings">备份中的设置数据无效</string>
+  <string name="backup_err_invalid_mcp">备份中的 MCP 配置无效</string>
+  <string name="backup_err_invalid_skills">备份中的技能数据无效</string>
+  <string name="backup_err_invalid_scope">备份范围与内容不一致</string>
+  <string name="backup_err_import_mcp_cleanup_incomplete">数据已导入，但 MCP 凭据清理未完成，请重新填写 MCP 凭据后再使用。</string>
   <string name="backup_err_invalid_conversation_state">备份中的会话状态无效</string>
   <string name="backup_err_memory_too_large">MEMORY.md 超过 1 MiB 限制</string>
 
@@ -160,7 +163,7 @@
   <string name="repo_err_provider_connection_changed">服务商连接已变更，请重新拉取模型</string>
   <string name="repo_err_oauth_session_changed_refetch">登录状态已变更，请重新拉取模型</string>
   <string name="repo_err_apikey_catalog_no_account_binding">API Key 模型目录不能携带账号绑定</string>
-  <string name="repo_err_auth_service_not_ready">登录服务尚未就绪，请重新打开 Eta</string>
+  <string name="repo_err_auth_service_not_ready">登录服务尚未就绪，请重新打开 Next</string>
   <string name="repo_err_provider_copy_name">%1$s 副本</string>
   <string name="repo_err_connection_test_cancelled">连接测试已取消</string>
   <string name="repo_err_oauth_account_changed_refetch">登录账号已变更，请重新拉取模型</string>

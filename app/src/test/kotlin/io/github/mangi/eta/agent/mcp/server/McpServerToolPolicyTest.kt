@@ -22,6 +22,9 @@ class McpServerToolPolicyTest {
             "memory_get", "memory_write", "character_memory_get", "character_memory_write",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github", "generate_image",
+            // Next 独有工具保守不对外：插件安装、交付物、向用户提问、任务清单与图片搜索均未归入分级
+            "plugin_list", "plugin_validate", "plugin_stage_install",
+            "create_deliverable", "ask_user_question", "update_task_list", "image_search",
         )
         val unclassified = AgentToolRequirements.toolNames - McpServerToolPolicy.classifiedToolNames - excluded
         assertEquals(emptySet<String>(), unclassified)

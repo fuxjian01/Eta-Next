@@ -6,6 +6,7 @@ import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.core.ModuleLogger
 import io.github.mangi.eta.hook.system.CircleToSearchInvoker
 
+/** 已废弃：「手势条长按触发一圈即搜」已删除，Prefs.isEnabled 恒为 false，trigger 永不触发。 */
 internal object HyperOsSearchTrigger {
     fun isEnabled(): Boolean = Prefs.isEnabled(Prefs.Keys.GESTURE_BAR_CIRCLE_TO_SEARCH)
 

@@ -62,11 +62,11 @@
     <string name="trace_arg_read_personal_item">读取检索详情</string>
     <string name="trace_arg_summarize_bills">汇总账单</string>
     <string name="trace_arg_preparing">准备执行</string>
-    <string name="trace_arg_subagent_save">保存 Subagent</string>
-    <string name="trace_arg_subagent_delete">删除 Subagent</string>
-    <string name="trace_arg_subagent_get">读取 Subagent</string>
-    <string name="trace_arg_subagent_list">查看 Subagent 列表</string>
-    <string name="trace_arg_subagent_manage">管理 Subagent</string>
+    <string name="trace_arg_subagent_save">保存子代理</string>
+    <string name="trace_arg_subagent_delete">删除子代理</string>
+    <string name="trace_arg_subagent_get">读取子代理</string>
+    <string name="trace_arg_subagent_list">查看子代理列表</string>
+    <string name="trace_arg_subagent_manage">管理子代理</string>
 
     <plurals name="trace_arg_char_count">
         <item quantity="other">%1$d 字符</item>
@@ -121,50 +121,32 @@
 
     <!-- AgentTraceFormatter: browser, directions, keys, terminal -->
     <string name="trace_browser_act_navigate">打开网页</string>
-    <string name="trace_browser_act_snapshot">扫描页面元素</string>
     <string name="trace_browser_act_get_readable">提取正文</string>
     <string name="trace_browser_act_get_text">读取文本</string>
     <string name="trace_browser_act_find_elements">查找元素</string>
     <string name="trace_browser_act_click">点击网页</string>
-    <string name="trace_browser_act_fill">填写表单</string>
     <string name="trace_browser_act_type">输入内容</string>
-    <string name="trace_browser_act_select_option">选择下拉项</string>
-    <string name="trace_browser_act_set_checked">切换勾选项</string>
-    <string name="trace_browser_act_press_key">发送按键</string>
     <string name="trace_browser_act_scroll">滚动网页</string>
-    <string name="trace_browser_act_swipe">滑动网页</string>
     <string name="trace_browser_act_screenshot">网页截图</string>
     <string name="trace_browser_act_get_page_info">查看网页信息</string>
     <string name="trace_browser_act_go_back">网页后退</string>
     <string name="trace_browser_act_go_forward">网页前进</string>
     <string name="trace_browser_act_reload">刷新网页</string>
-    <string name="trace_browser_act_wait_for">等待页面就绪</string>
     <string name="trace_browser_act_wait_for_selector">等待网页元素</string>
-    <string name="trace_browser_act_handle_dialog">处理网页弹窗</string>
-    <string name="trace_browser_act_set_viewport_mode">切换浏览视口</string>
 
     <string name="trace_browser_res_navigate">已打开</string>
-    <string name="trace_browser_res_snapshot">已扫描页面</string>
     <string name="trace_browser_res_get_readable">已提取正文</string>
     <string name="trace_browser_res_get_text">已读取文本</string>
     <string name="trace_browser_res_find_elements">已找到元素</string>
     <string name="trace_browser_res_click">已点击网页</string>
-    <string name="trace_browser_res_fill">已填写表单</string>
     <string name="trace_browser_res_type">已输入内容</string>
-    <string name="trace_browser_res_select_option">已选择选项</string>
-    <string name="trace_browser_res_set_checked">已切换状态</string>
-    <string name="trace_browser_res_press_key">已发送按键</string>
     <string name="trace_browser_res_scroll">已滚动网页</string>
-    <string name="trace_browser_res_swipe">已滑动网页</string>
     <string name="trace_browser_res_screenshot">已截图</string>
     <string name="trace_browser_res_get_page_info">已读取页面信息</string>
     <string name="trace_browser_res_go_back">已后退</string>
     <string name="trace_browser_res_go_forward">已前进</string>
     <string name="trace_browser_res_reload">已刷新</string>
-    <string name="trace_browser_res_wait_for">条件已满足</string>
     <string name="trace_browser_res_wait_for_selector">已等到目标元素</string>
-    <string name="trace_browser_res_handle_dialog">已处理弹窗</string>
-    <string name="trace_browser_res_set_viewport_mode">已切换视口</string>
 
     <string name="trace_browser_title">《%1$s》</string>
     <string name="trace_browser_approx_chars">约 %1$s</string>
@@ -221,6 +203,7 @@
     </plurals>
     <string name="trace_res_image_gen_done">图片生成完成</string>
     <string name="trace_res_done">完成</string>
+    <string name="trace_res_skipped_by_steering">已因插话跳过</string>
     <string name="trace_res_failed">失败</string>
     <string name="trace_res_saved">已保存</string>
     <string name="trace_res_deleted">已删除</string>
@@ -254,7 +237,7 @@
         <item quantity="other">完成 · %1$d 次工具调用</item>
     </plurals>
     <plurals name="trace_res_subagent_count">
-        <item quantity="other">%1$d 个 Subagent</item>
+        <item quantity="other">%1$d 个子代理</item>
     </plurals>
     <plurals name="trace_res_skills_installed">
         <item quantity="other">已安装 %1$d 个技能</item>
@@ -702,6 +685,8 @@
     <string name="model_err_context_overflow">模型上下文超过容量限制。</string>
     <string name="model_err_http_400_details">模型请求参数无效（HTTP 400；%1$s），请检查模型配置。</string>
     <string name="model_err_http_quota">模型接口额度或计费受限（HTTP %1$d），请检查服务商账户。</string>
+    <string name="model_err_http_402">模型接口余额或额度不足（HTTP 402），请检查服务商账户余额，或切换有余额的供应商/Key。</string>
+    <string name="model_err_http_402_details">模型接口余额或额度不足（HTTP 402；服务商返回：%1$s），请检查服务商账户余额，或切换有余额的供应商/Key。</string>
     <string name="model_err_http_400">模型请求参数无效（HTTP 400），请检查模型配置。</string>
     <string name="model_err_http_401">模型接口认证失败（HTTP 401），请检查 API Key。</string>
     <string name="model_err_http_403">模型接口拒绝访问（HTTP 403），请检查账户与模型权限。</string>
@@ -727,10 +712,10 @@
     <string name="runtime_err_missing_input">Agent Runtime 请求缺少 runId 或用户输入</string>
     <string name="runtime_err_full_result_unavailable">完整运行结果不可用</string>
     <string name="runtime_err_read_image_failed">Agent Runtime 无法读取图片</string>
-    <string name="runtime_err_no_model_configured">请先在 Eta 中配置可用的模型</string>
+    <string name="runtime_err_no_model_configured">请先在 Next 中配置可用的模型</string>
     <string name="runtime_err_prepare_failed">Agent Runtime 无法准备请求</string>
     <string name="runtime_err_finished_recover">任务已结束，请恢复完整结果</string>
-    <string name="runtime_err_fgs_start_failed">无法启动后台执行服务，请返回 Eta 后重试</string>
+    <string name="runtime_err_fgs_start_failed">无法启动后台执行服务，请返回 Next 后重试</string>
     <string name="runtime_err_result_transfer_failed">完整结果传输失败，已保存的历史未删除。请重新打开会话恢复。</string>
     <string name="runtime_detail_gui_paused">手机操作已暂停</string>
     <string name="runtime_err_rewrite_roleplay_only">只有角色会话可以改写角色回复</string>
@@ -755,4 +740,28 @@
     <string name="runtime_err_image_open_local">无法打开本地图片</string>
     <string name="runtime_err_image_ref_unreadable">图片引用不可读</string>
     <string name="runtime_err_image_inline_unsupported">不支持的内联图片格式</string>
+    <string name="trace_arg_image_search">搜索图片</string>
+    <string name="trace_res_image_search_failed">图片搜索失败</string>
+    <plurals name="trace_res_image_search_found">
+        <item quantity="one">找到 %1$d 张图片</item>
+        <item quantity="other">找到 %1$d 张图片</item>
+    </plurals>
+    <string name="trace_browser_act_snapshot">扫描页面元素</string>
+    <string name="trace_browser_act_fill">填写表单</string>
+    <string name="trace_browser_act_select_option">选择下拉项</string>
+    <string name="trace_browser_act_set_checked">切换勾选项</string>
+    <string name="trace_browser_act_press_key">发送按键</string>
+    <string name="trace_browser_act_swipe">滑动网页</string>
+    <string name="trace_browser_act_wait_for">等待页面就绪</string>
+    <string name="trace_browser_act_handle_dialog">处理网页弹窗</string>
+    <string name="trace_browser_act_set_viewport_mode">切换浏览视口</string>
+    <string name="trace_browser_res_snapshot">已扫描页面</string>
+    <string name="trace_browser_res_fill">已填写表单</string>
+    <string name="trace_browser_res_select_option">已选择选项</string>
+    <string name="trace_browser_res_set_checked">已切换状态</string>
+    <string name="trace_browser_res_press_key">已发送按键</string>
+    <string name="trace_browser_res_swipe">已滑动网页</string>
+    <string name="trace_browser_res_wait_for">条件已满足</string>
+    <string name="trace_browser_res_handle_dialog">已处理弹窗</string>
+    <string name="trace_browser_res_set_viewport_mode">已切换视口</string>
 </resources>

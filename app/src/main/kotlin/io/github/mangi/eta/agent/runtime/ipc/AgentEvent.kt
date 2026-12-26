@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.runtime.ipc
 
 import io.github.mangi.eta.core.toSafeLogToken
+import io.github.mangi.eta.agent.model.ToolCallDetail
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.agent.runtime.GuiControlStatus
@@ -84,12 +85,20 @@ internal sealed interface AgentEvent {
         val maxAttempts: Int,
         val delayMs: Int,
         val reasonCode: String,
+        /** 多 Key 轮换时切到的 Key 序号（1-based）与总数；0 表示普通重试。 */
+        val keyIndex: Int = 0,
+        val keyCount: Int = 0,
     ) : AgentEvent {
         val displayMessage: String
-            get() = "模型请求暂时中断，${delayMs / 1000} 秒后重试（$attempt/$maxAttempts）；此前工具结果已保留。"
+            get() = if (keyIndex > 0 && keyCount > 1) {
+                "当前 API Key 不可用，已自动切换到第 $keyIndex/$keyCount 个 Key 重试；此前工具结果已保留。"
+            } else {
+                "模型请求暂时中断，${delayMs / 1000} 秒后重试（$attempt/$maxAttempts）；此前工具结果已保留。"
+            }
 
         override fun toLogLine(): String =
-            "model_retry_scheduled round=$round, attempt=$attempt, delay_ms=$delayMs, code=${reasonCode.toSafeLogToken()}"
+            "model_retry_scheduled round=$round, attempt=$attempt, delay_ms=$delayMs, " +
+                "code=${reasonCode.toSafeLogToken()}, key=$keyIndex/$keyCount"
     }
 
     data class ProviderRequestStarted(
@@ -184,6 +193,8 @@ internal sealed interface AgentEvent {
         val name: String,
         val argsPreview: String,
         val command: String? = null,
+        /** 脱敏限长后的输入参数详情；旧版本 Runtime 不发送。 */
+        val detail: ToolCallDetail? = null,
     ) : AgentEvent {
         override fun toLogLine(): String =
             "tool_started round=$round, name=${name.toSafeLogToken()}, " +
@@ -199,7 +210,11 @@ internal sealed interface AgentEvent {
         val imageBytes: Int,
         /** 可选：旧版本 Runtime 不发送，消费端缺省时回退到摘要文本判断。 */
         val success: Boolean? = null,
+        /** 因插话跳过未执行（SKIPPED_BY_STEERING）：与失败分开，UI 灰色展示。 */
+        val skipped: Boolean = false,
         val command: String? = null,
+        /** 脱敏限长后的输出/错误/耗时详情；旧版本 Runtime 不发送。 */
+        val detail: ToolCallDetail? = null,
     ) : AgentEvent {
         override fun toLogLine(): String =
             "tool_finished round=$round, name=${name.toSafeLogToken()}, " +
@@ -232,6 +247,7 @@ internal sealed interface AgentEvent {
         val toolCallId: String,
         val name: String,
         val success: Boolean,
+        val durationMs: Long? = null,
     ) : AgentEvent {
         override fun toLogLine(): String =
             "hosted_tool_finished round=$round, name=${name.toSafeLogToken()}, success=$success"

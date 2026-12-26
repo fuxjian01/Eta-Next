@@ -1,45 +1,72 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.AgentAssistantBlock
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.ProviderReplayOrigin
-import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.format.CitationFormatter
 import io.github.mangi.eta.agent.model.format.CitationSource
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.AssistantStopReason
-import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.readProviderSse
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
+import android.util.Base64
+import io.github.mangi.eta.agent.imagegen.GeneratedImageStore
 import io.github.mangi.eta.core.AppStrings
-import java.io.InputStream
 import org.json.JSONArray
 import org.json.JSONObject
 
 internal object OpenAiResponsesStream {
     private const val MAX_ERROR_CHARS = 600
-    private const val RESPONSE_TEXT_FAMILY = "output_text"
-    private const val RESPONSE_REASONING_SUMMARY_FAMILY = "reasoning_summary"
-    private const val RESPONSE_REASONING_FAMILY = "reasoning"
 
     fun read(
-        stream: InputStream?,
+        stream: java.io.InputStream?,
         runController: AgentRunController,
-        origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.RESPONSES),
         onEvent: (ProviderEvent) -> Unit,
-    ): AgentMessage.Assistant {
+    ): JSONObject {
         if (stream == null) error(AppStrings.get(R.string.provider_err_no_response_stream, "模型接口未返回响应流"))
         val streamedText = StringBuilder()
         val streamedReasoning = StringBuilder()
         val toolCalls = linkedMapOf<String, StreamingFunctionCall>()
         val hostedTools = linkedMapOf<String, Boolean>()
+        val savedHostedImageIds = mutableSetOf<String>()
+        val hostedImageMarkdown = mutableListOf<String>()
+        var nextBlockIndex = 0
+
+        // Responses 内置生图（GPT-6.2 Astra 等）：结果 base64 落盘到生成图库，正文附本地图片引用。
+        fun saveHostedImage(item: JSONObject) {
+            val itemId = item.optString("id")
+            if (itemId.isNotEmpty() && !savedHostedImageIds.add(itemId)) return
+            val result = item.optString("result")
+            if (result.isBlank()) return
+            val context = AppStrings.contextOrNull() ?: return
+            runCatching {
+                val bytes = Base64.decode(result, Base64.DEFAULT)
+                val record = GeneratedImageStore.saveGeneratedImage(
+                    context = context,
+                    bytes = bytes,
+                    mimeType = "image/png",
+                    prompt = item.optString("revised_prompt"),
+                    model = item.optString("model").ifBlank { "gpt-image" },
+                    backend = "responses_hosted",
+                )
+                val markdown = "\n\n![生成图片](${record.filePath})\n"
+                streamedText.append(markdown)
+                hostedImageMarkdown += markdown
+                val index = nextBlockIndex++
+                onEvent(ProviderEvent.BlockStart(AssistantBlockKind.TEXT, index, "hosted_image_$itemId"))
+                onEvent(ProviderEvent.BlockDelta(AssistantBlockKind.TEXT, index, markdown))
+                onEvent(
+                    ProviderEvent.BlockEnd(
+                        kind = AssistantBlockKind.TEXT,
+                        index = index,
+                        blockId = "hosted_image_$itemId",
+                        content = markdown,
+                    ),
+                )
+            }
+        }
         val contentBlocks = mutableListOf<StreamingContentBlock>()
         var activeVisibleBlock: StreamingContentBlock? = null
-        var nextBlockIndex = 0
         var terminal: JSONObject? = null
         var terminalType: String? = null
         var sawEvent = false
@@ -59,7 +86,7 @@ internal object OpenAiResponsesStream {
                     content = content,
                     replaceContent = force && content != block.content.toString(),
                     sources = sources,
-                ),
+                )
             )
             block.ended = true
             if (activeVisibleBlock === block) activeVisibleBlock = null
@@ -93,7 +120,7 @@ internal object OpenAiResponsesStream {
                             kind = kind,
                             index = created.contentIndex,
                             blockId = identity.itemId.ifBlank { null },
-                        ),
+                        )
                     )
                 }
             }
@@ -256,12 +283,15 @@ internal object OpenAiResponsesStream {
                                 onEvent(call.endEvent())
                             }
                         }
-                        else -> itemType.hostedToolDisplayName()?.let { name ->
-                            finishHostedTool(
-                                itemId,
-                                name,
-                                item.optString("status") != "failed",
-                            )
+                        else -> {
+                            if (itemType == "image_generation_call") saveHostedImage(item)
+                            itemType.hostedToolDisplayName()?.let { name ->
+                                finishHostedTool(
+                                    itemId,
+                                    name,
+                                    item.optString("status") != "failed",
+                                )
+                            }
                         }
                     }
                 }
@@ -304,6 +334,13 @@ internal object OpenAiResponsesStream {
         )
         if (terminalType == "response.failed") throwResponseFailure(finalResponse)
 
+        // 终态兜底：流式未收到 output_item.done 时从终态 output 补存生图（按 id 去重）。
+        finalResponse.optJSONArray("output")?.let { out ->
+            for (i in 0 until out.length()) {
+                val item = out.optJSONObject(i) ?: continue
+                if (item.optString("type") == "image_generation_call") saveHostedImage(item)
+            }
+        }
         val terminalOutput = finalResponse.optJSONArray("output")
         val hasTerminalOutput = terminalOutput != null && terminalOutput.length() > 0
         val output = terminalOutput ?: JSONArray()
@@ -352,7 +389,7 @@ internal object OpenAiResponsesStream {
                     kind = part.kind,
                     index = block.contentIndex,
                     blockId = part.identity.itemId.ifBlank { null },
-                ),
+                )
             )
             if (part.content.isNotEmpty()) {
                 block.content.append(part.content)
@@ -394,33 +431,29 @@ internal object OpenAiResponsesStream {
 
         parseUsage(finalResponse.optJSONObject("usage"))?.let { onEvent(ProviderEvent.Usage(it)) }
         val finishReason = finishReason(terminalType, finalResponse, finalResult.toolCalls.isNotEmpty())
-        val blocks = buildList {
-            if (finalResult.reasoning.isNotEmpty()) {
-                add(AgentAssistantBlock.Thinking(thinking = finalResult.reasoning))
-            }
-            if (finalResult.text.isNotEmpty()) {
-                add(AgentAssistantBlock.Text(text = finalResult.text))
-            }
-            finalResult.toolCalls.forEach { call ->
-                add(call.toBlock())
+        val assistantText = buildString {
+            append(finalResult.text)
+            hostedImageMarkdown.forEach { md ->
+                if (!contains(md.trim())) append(md)
             }
         }
-        val replayState = if (hasTerminalOutput) {
-            ProviderReplayState.OpenAiResponses(
-                outputItemsJson = (0 until output.length()).mapNotNull { index ->
-                    output.optJSONObject(index)?.toString()
+        val assistant = JSONObject()
+            .put("role", "assistant")
+            .put("content", assistantText)
+            .put("reasoning_content", finalResult.reasoning)
+            .put("finish_reason", finishReason)
+        if (finalResult.toolCalls.isNotEmpty()) {
+            assistant.put(
+                "tool_calls",
+                JSONArray().also { calls ->
+                    finalResult.toolCalls.forEach { call -> calls.put(call.toChatToolCall()) }
                 },
-                origin = origin,
             )
-        } else {
-            null
         }
-        return AgentMessage.Assistant(
-            blocks = blocks,
-            stopReason = AssistantStopReason.fromWireValue(finishReason),
-            rawStopReason = finishReason,
-            replayState = replayState,
-        )
+        if (hasTerminalOutput) {
+            ResponsesEphemeralState.attachOutputItems(assistant, output)
+        }
+        return assistant
     }
 
     private fun finalOutputFromStream(
@@ -565,7 +598,13 @@ internal object OpenAiResponsesStream {
             contextTokens = usage.intValue("total_tokens"),
             inputTokens = usage.intValue("input_tokens", "prompt_tokens"),
             outputTokens = usage.intValue("output_tokens", "completion_tokens"),
-            cachedTokens = inputDetails?.intValue("cached_tokens"),
+            cachedTokens = inputDetails?.intValue("cached_tokens")
+                ?: usage.intValue("prompt_cache_hit_tokens", "cache_read_input_tokens", "cached_tokens")
+                ?: run {
+                    val miss = usage.intValue("prompt_cache_miss_tokens")
+                    val input = usage.intValue("input_tokens", "prompt_tokens")
+                    if (miss != null && input != null) (input - miss).coerceAtLeast(0) else null
+                },
             cacheWriteTokens = inputDetails?.intValue("cache_write_tokens"),
             reasoningTokens = usage.optJSONObject("output_tokens_details")?.intValue("reasoning_tokens")
                 ?: usage.optJSONObject("completion_tokens_details")?.intValue("reasoning_tokens"),
@@ -714,11 +753,13 @@ internal object OpenAiResponsesStream {
         val name: String,
         val arguments: String,
     ) {
-        fun toBlock(): AgentAssistantBlock.ToolCall = AgentAssistantBlock.ToolCall(
-            id = callId,
-            name = name,
-            argumentsJson = arguments.ifBlank { "{}" },
-        )
+        fun toChatToolCall(): JSONObject = JSONObject()
+            .put("id", callId)
+            .put("type", "function")
+            .put(
+                "function",
+                JSONObject().put("name", name).put("arguments", arguments.ifBlank { "{}" }),
+            )
     }
 
     private data class FinalOutput(
@@ -728,4 +769,8 @@ internal object OpenAiResponsesStream {
         val toolCalls: List<FinalFunctionCall>,
         val contentParts: List<FinalContentPart>,
     )
+
+    private const val RESPONSE_TEXT_FAMILY = "output_text"
+    private const val RESPONSE_REASONING_SUMMARY_FAMILY = "reasoning_summary"
+    private const val RESPONSE_REASONING_FAMILY = "reasoning"
 }

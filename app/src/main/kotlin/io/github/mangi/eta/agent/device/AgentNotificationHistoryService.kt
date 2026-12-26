@@ -5,6 +5,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import io.github.mangi.eta.agent.scheduler.ConditionalWorkflowDispatcher
+import io.github.mangi.eta.agent.virtualdisplay.RealtimeObservation
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 
 class AgentNotificationHistoryService : NotificationListenerService() {
@@ -12,6 +14,21 @@ class AgentNotificationHistoryService : NotificationListenerService() {
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         record(sbn)
+        RealtimeObservation.signal("notification", sbn.packageName)
+        // 条件工作流「指定通知」触发；onListenerConnected 的存量回放只记录不触发，避免重连误发。
+        val extras = sbn.notification.extras
+        ConditionalWorkflowDispatcher.onNotificationPosted(
+            context = this,
+            packageName = sbn.packageName,
+            title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+            text = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
+                ?: extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+            subText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
+            notificationKey = sbn.key,
+            postedAtMs = sbn.postTime,
+            isOngoing = sbn.isOngoing,
+            isGroupSummary = sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0,
+        )
     }
 
     override fun onListenerConnected() {

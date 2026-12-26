@@ -1,5 +1,16 @@
 package io.github.mangi.eta.ui.components.browser
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Computer
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Refresh
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,26 +48,15 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Back
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.Computer
-import top.yukonga.miuix.kmp.icon.symbol.FullScreen
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
-import top.yukonga.miuix.kmp.icon.symbol.Lock
-import top.yukonga.miuix.kmp.icon.symbol.MyDevice
-import top.yukonga.miuix.kmp.icon.symbol.NextForward
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * 平板与折叠屏展开态（>= 840dp）右侧伴随浏览器工作台。
  *
  * 与左侧聊天流并行呈现实时活体网页与 120fps AI 操作轨迹；
- * 支持手指直接在右侧网页原位滑动/点击接管，完成后一键交还 Eta 继续执行。
+ * 支持手指直接在右侧网页原位滑动/点击接管，完成后一键交还 Next 继续执行。
  */
 @Composable
 internal fun BrowserCompanionPane(
@@ -100,7 +100,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Back),
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = stringResource(R.string.browser_back),
                         modifier = Modifier.size(16.dp),
                         tint = if (snapshot.canGoBack) colors.onSurface else colors.disabledOnSecondaryVariant,
@@ -113,7 +113,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.NextForward),
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                         contentDescription = stringResource(R.string.browser_forward),
                         modifier = Modifier.size(16.dp),
                         tint = if (snapshot.canGoForward) colors.onSurface else colors.disabledOnSecondaryVariant,
@@ -128,9 +128,7 @@ internal fun BrowserCompanionPane(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(
-                            if (snapshot.url.startsWith("https://")) MiuixIcons.Symbol.Lock else MiuixIcons.Symbol.GlobalVpn,
-                        ),
+                        imageVector = if (snapshot.url.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Language,
                         contentDescription = null,
                         modifier = Modifier.size(13.dp),
                         tint = colors.onSurfaceVariantSummary,
@@ -154,7 +152,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(if (snapshot.isLoading) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.Refresh),
+                        imageVector = if (snapshot.isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
                         contentDescription = stringResource(if (snapshot.isLoading) R.string.browser_stop_loading else R.string.browser_refresh),
                         modifier = Modifier.size(16.dp),
                         tint = colors.onSurface,
@@ -171,7 +169,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(if (isDesktop) MiuixIcons.Symbol.Computer else MiuixIcons.Symbol.MyDevice),
+                        imageVector = if (isDesktop) Icons.Rounded.Computer else Icons.Rounded.Smartphone,
                         contentDescription = stringResource(
                             if (isDesktop) R.string.browser_stage_mobile_mode else R.string.browser_stage_desktop_mode,
                         ),
@@ -185,7 +183,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.FullScreen),
+                        imageVector = Icons.Rounded.Fullscreen,
                         contentDescription = stringResource(R.string.browser_stage_fullscreen),
                         modifier = Modifier.size(16.dp),
                         tint = colors.onSurfaceVariantActions,
@@ -197,7 +195,7 @@ internal fun BrowserCompanionPane(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.browser_stage_dismiss),
                         modifier = Modifier.size(15.dp),
                         tint = colors.onSurfaceVariantActions,
@@ -240,7 +238,7 @@ internal fun BrowserCompanionPane(
                 )
             }
 
-            // 底部控制状态栏：展示当前语义动作与一键「接管 / 交还 Eta」切换
+            // 底部控制状态栏：展示当前语义动作与一键「接管 / 交还 Next」切换
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

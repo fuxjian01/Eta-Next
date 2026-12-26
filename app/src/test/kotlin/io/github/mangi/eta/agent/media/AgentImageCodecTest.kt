@@ -60,6 +60,30 @@ class AgentImageCodecTest {
     }
 
     @Test
+    fun observeScreenBitmapShrinksLongEdgeAndCompressesJpeg() {
+        val bitmap = patternedBitmap(width = 1_272, height = 2_772)
+        try {
+            val image = AgentImageCodec.fromObserveScreenBitmap(
+                bitmap, source = "screen", maxLongEdge = 1_600, quality = 82,
+            )
+            assertEquals("image/jpeg", image.mimeType)
+            assertTrue(image.reference.startsWith("data:image/jpeg;base64,"))
+            // 已按观察合同编码，勿二次转码；长边压到 1600、宽高比不变。
+            assertTrue(image.preserveOriginal)
+            assertEquals(1_600, image.height)
+            val width = image.width ?: error("缺少图片宽度")
+            assertTrue(width in 730..738)
+            val fullPng = AgentImageCodec.fromScreenBitmap(bitmap, source = "screen")
+            assertTrue(
+                "缩小压缩后应显著小于原尺寸 PNG: fast=${image.bytes} png=${fullPng.bytes}",
+                image.bytes < fullPng.bytes / 2,
+            )
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    @Test
     fun assistantScreenContextPreservesFullResolutionAndPixels() {
         val bitmap = patternedBitmap(width = 1_440, height = 3_200)
         try {
@@ -373,6 +397,58 @@ class AgentImageCodecTest {
             assertTrue(image.bytes <= ModelImageBudget.ANTHROPIC.maxEncodedBytes)
         } finally {
             sourceFile.delete()
+        }
+    }
+
+    @Test
+    fun supportedMagicAcceptsBmpAndExtendedHeifBrands() {
+        val bmpHeader = ByteArray(16).apply {
+            this[0] = 'B'.code.toByte()
+            this[1] = 'M'.code.toByte()
+        }
+        assertTrue(bmpHeader.hasSupportedImageMagic())
+
+        for (brand in listOf("heif", "heim", "heis", "miaf")) {
+            val ftyp = ByteArray(16).apply {
+                this[4] = 'f'.code.toByte()
+                this[5] = 't'.code.toByte()
+                this[6] = 'y'.code.toByte()
+                this[7] = 'p'.code.toByte()
+                brand.toByteArray(Charsets.US_ASCII).copyInto(this, destinationOffset = 8)
+            }
+            assertTrue("expected $brand to be supported", ftyp.hasSupportedImageMagic())
+        }
+    }
+
+    @Test
+    fun stageAttachmentRecoversWhenStagingPathIsBlockedByPlainFile() {
+        val context = RuntimeEnvironment.getApplication()
+        val stagingPath = File(context.filesDir, "agent-attachments/images")
+        stagingPath.deleteRecursively()
+        stagingPath.parentFile?.mkdirs()
+        stagingPath.writeText("corrupted placeholder file")
+
+        val sourceFile = File.createTempFile("eta-stage-recover-", ".png", context.cacheDir)
+        val bitmap = patternedBitmap(width = 320, height = 240)
+        try {
+            FileOutputStream(sourceFile).use { out ->
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out))
+            }
+            val result = AgentImageCodec.stageAttachment(
+                context = context,
+                value = sourceFile.absolutePath,
+                source = "user_attach",
+            )
+            assertTrue(result is AgentImageCodec.StageResult.Success)
+            val staged = (result as AgentImageCodec.StageResult.Success).image
+            assertTrue(File(staged.reference).isFile)
+            assertEquals(320, staged.width)
+            assertEquals(240, staged.height)
+            File(staged.reference).delete()
+        } finally {
+            bitmap.recycle()
+            sourceFile.delete()
+            stagingPath.deleteRecursively()
         }
     }
 

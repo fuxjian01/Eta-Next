@@ -28,6 +28,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -60,6 +61,11 @@ internal class ImageGenSettingsStore(
 
     private var activeTestController: AgentRunController? = null
     private var activeTestJob: Job? = null
+
+    // 开关落盘不能挂页面 scope：拨完立刻返回时页面 scope 会被取消，写入随之丢失。
+    // 单线程串行，保证快速连拨时按拨动顺序落盘，最后一次为准。
+    private val persistScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
 
     init {
         reload()
@@ -102,6 +108,32 @@ internal class ImageGenSettingsStore(
         settings = next
         statusMessage = null
         errorMessage = null
+    }
+
+    /**
+     * 启用开关即时持久化：只写 enabled 一个字段，不连带未保存的表单草稿，
+     * 也不等「保存配置」；写失败回滚开关并报错，不假装已保存。
+     * 未配 Key 时仍可开启，运行时工具会给出缺 Key 的人话提示。
+     */
+    fun setEnabled(enabled: Boolean) {
+        val previous = settings.enabled
+        if (previous == enabled) return
+        settings = settings.copy(enabled = enabled)
+        statusMessage = null
+        errorMessage = null
+        persistScope.launch {
+            try {
+                ImageGenSettingsRepository.setEnabled(enabled)
+            } catch (_: Throwable) {
+                withContext(Dispatchers.Main) {
+                    // 期间用户又拨过开关则以最新状态为准，不回滚覆盖。
+                    if (settings.enabled == enabled) {
+                        settings = settings.copy(enabled = previous)
+                        errorMessage = context.getString(R.string.imagegen_error_save_failed)
+                    }
+                }
+            }
+        }
     }
 
     fun editCredentials(next: ImageGenCredentials) {

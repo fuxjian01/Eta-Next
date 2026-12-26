@@ -58,7 +58,7 @@
 
     <!-- Settings screen -->
     <string name="imagegen_enable_title">启用 AI 生图</string>
-    <string name="imagegen_enable_summary">开启后任何对话模型都能自动调用生图与改图工具，生成的图片直接显示在聊天流中</string>
+    <string name="imagegen_enable_summary">对话中自动生图改图</string>
     <string name="imagegen_section_service">生图服务</string>
     <string name="imagegen_provider_channel">提供商</string>
     <string name="imagegen_credential_source">密钥来源</string>
@@ -144,7 +144,7 @@
     </plurals>
     <string name="imagegen_gallery_nothing_to_clear">没有可清理的图片</string>
     <string name="imagegen_gallery_empty_title">还没有生成的图片</string>
-    <string name="imagegen_gallery_empty_summary">开启 AI 生图后，在聊天里让 Eta 画图即可自动保存到这里</string>
+    <string name="imagegen_gallery_empty_summary">开启 AI 生图后，在聊天里让 Next 画图即可自动保存到这里</string>
     <plurals name="imagegen_gallery_header_summary">
         <item quantity="other">共 %1$d 张 · 占用 %2$s（点击大图可保存或分享）</item>
     </plurals>
@@ -163,7 +163,7 @@
     <string name="imagegen_card_please_wait">请稍候…</string>
     <string name="imagegen_card_saving">保存中</string>
     <string name="imagegen_card_save_all">全部保存</string>
-    <string name="imagegen_card_saved_single">已保存到相册 Pictures/Eta</string>
+    <string name="imagegen_card_saved_single">已保存到相册 Pictures/Next</string>
     <string name="imagegen_card_saved_multiple">已保存 %1$d 张图片到相册</string>
     <string name="imagegen_card_save_failed">保存失败，请重试</string>
     <string name="imagegen_card_action_share">分享</string>
@@ -227,4 +227,11 @@
     <string name="imagegen_http_error_summary">%1$s请求失败（HTTP %2$d）：%3$s</string>
     <string name="imagegen_http_error_summary_with_code">%1$s请求失败（HTTP %2$d / %3$s）：%4$s</string>
     <string name="imagegen_deprecation_gpt_image_1">OpenAI 官方已下线 gpt-image-1，请改用 gpt-image-2.6-flare / gpt-image-2.5-flare 或 gpt-image-1.5</string>
+    <string name="imagegen_preset_note_gpt_image_2">OpenAI 主力生图 · 文生图与编辑</string>
+    <string name="imagegen_preset_note_xai_grok_2_image">xAI 经典生图模型</string>
+    <string name="imagegen_preset_note_qwen_max">通义旗舰 · 写实与文字渲染</string>
+    <string name="imagegen_preset_note_qwen_plus">通义均衡版 · 速度质量兼顾</string>
+    <string name="imagegen_preset_note_sf_flux_dev">硅基流动 · FLUX 高质量文生图</string>
+    <string name="imagegen_preset_note_sf_flux_kontext">硅基流动 · FLUX 图像编辑</string>
+    <string name="imagegen_preset_note_sf_qwen_edit2">硅基流动 · 通义图像编辑</string>
 </resources>

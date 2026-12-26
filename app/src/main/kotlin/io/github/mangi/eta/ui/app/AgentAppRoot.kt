@@ -2,30 +2,25 @@ package io.github.mangi.eta.ui.app
 
 import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.Context
-import android.content.ContextWrapper
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.consumeWindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -39,10 +34,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
@@ -53,42 +45,59 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastRoundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.EtaApp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.data.update.AppUpdateManager
 import io.github.mangi.eta.agent.device.BoundedRootCommandExecutor
 import io.github.mangi.eta.agent.device.DeviceLocationProvider
 import io.github.mangi.eta.agent.device.RootAccess
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskDetailScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskEditorScreen
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTasksScreen
+import io.github.mangi.eta.ui.screens.scheduled.ConditionalWorkflowScreen
+import io.github.mangi.eta.ui.screens.patrol.PatrolSettingsScreen
+import io.github.mangi.eta.ui.screens.allin.AllInSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.AppInspectSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.VirtualDisplaySettingsScreen
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.CrashReportStore
+import io.github.mangi.eta.core.CrashReportSummary
+import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.model.Project
+import kotlinx.coroutines.withContext
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
+import io.github.mangi.eta.ui.screens.settings.AppIconSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.FeatureOverviewScreen
+import io.github.mangi.eta.ui.screens.settings.MultimodalSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.RoleplaySettingsScreen
+import io.github.mangi.eta.ui.screens.settings.SelfHelpDoctorScreen
+import io.github.mangi.eta.ui.screens.settings.TokenUsageScreen
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
+import io.github.mangi.eta.ui.screens.settings.OverlaySettingsScreen
+import io.github.mangi.eta.ui.screens.armor.CommanderModeScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
+import io.github.mangi.eta.ui.components.chat.ConversationReferencePreviewSheet
+import io.github.mangi.eta.ui.components.chat.LocalChatInputChanged
+import io.github.mangi.eta.ui.components.chat.LocalConversationReferenceIndex
+import io.github.mangi.eta.ui.components.chat.LocalConversationReferencePreview
+import io.github.mangi.eta.ui.components.chat.LocalOpenModelSettings
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
+import io.github.mangi.eta.ui.components.SafeUriHandlerHost
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import io.github.mangi.eta.ui.components.pane.rememberConversationPaneState
-import io.github.mangi.eta.ui.layout.DockedConversationPaneMinWidth
-import io.github.mangi.eta.ui.layout.DualPaneDividerWidth
-import io.github.mangi.eta.ui.layout.DualPaneMinWidth
-import io.github.mangi.eta.ui.layout.calculateDualPaneMasterWidth
-import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
-import io.github.mangi.eta.ui.layout.rememberHorizontalSafeInsets
-import io.github.mangi.eta.ui.layout.rememberWindowWidthDp
 import io.github.mangi.eta.ui.model.AgentHomeAction
+import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentSkillsAction
 import io.github.mangi.eta.ui.model.AgentSystemEnhanceAction
-import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.ConversationSummaryUi
 import io.github.mangi.eta.ui.model.LOCAL_NETWORK_PERMISSION_ITEM_ID
@@ -101,7 +110,6 @@ import io.github.mangi.eta.ui.screens.providers.CommunityCatalogProviderScreen
 import io.github.mangi.eta.ui.screens.providers.CommunityCatalogScreen
 import io.github.mangi.eta.ui.screens.providers.ModelProviderDetailScreen
 import io.github.mangi.eta.ui.screens.providers.ModelProviderListScreen
-import io.github.mangi.eta.ui.screens.providers.ProviderModelEditScreen
 import io.github.mangi.eta.ui.screens.backup.DataBackupScreen
 import io.github.mangi.eta.ui.screens.browser.AgentBrowserActivity
 import io.github.mangi.eta.agent.browser.BrowserSessionRegistry
@@ -110,21 +118,31 @@ import io.github.mangi.eta.ui.screens.characters.CharacterEditorScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterLibraryScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterMemoryScreen
 import io.github.mangi.eta.ui.screens.characters.CharacterPersonaScreen
+import io.github.mangi.eta.ui.screens.lore.LoreBookDetailScreen
+import io.github.mangi.eta.ui.screens.lore.LoreBooksScreen
+import io.github.mangi.eta.ui.screens.lore.LoreEntryEditorScreen
+import io.github.mangi.eta.ui.screens.lore.QuickMessagesScreen
+import io.github.mangi.eta.ui.screens.lore.RegexRulesScreen
 import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.home.AgentHomeScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServerDetailScreen
-import io.github.mangi.eta.ui.screens.mcp.McpServerCallsScreen
-import io.github.mangi.eta.ui.screens.mcp.McpServerHostScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
+import io.github.mangi.eta.agent.memory.MemoryMapGraph
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
 import io.github.mangi.eta.ui.screens.projects.MoveToProjectSheet
 import io.github.mangi.eta.ui.screens.projects.ProjectEditorSheet
 import io.github.mangi.eta.ui.screens.projects.ProjectEmptyChatState
-import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
+import io.github.mangi.eta.ui.screens.plugins.AgentPluginsScreen
+import io.github.mangi.eta.ui.screens.plugins.CloudDrivesScreen
+import io.github.mangi.eta.ui.screens.plugins.QuarkDriveScreen
+import io.github.mangi.eta.ui.screens.plugins.PluginDetailScreen
+import io.github.mangi.eta.ui.screens.plugins.PluginPanelScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
+import io.github.mangi.eta.ui.screens.terminal.CustomLinuxToolsScreen
+import io.github.mangi.eta.ui.screens.terminal.InstallLogScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxEnvironmentScreen
 import io.github.mangi.eta.ui.screens.terminal.LinuxFilesScreen
 import io.github.mangi.eta.ui.screens.terminal.SharedFoldersScreen
@@ -140,34 +158,30 @@ import io.github.mangi.eta.ui.screens.voice.SpeechSettingsScreen
 import io.github.mangi.eta.ui.screens.voice.SpeechSynthesisScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
-import top.yukonga.miuix.kmp.nav.core.NavEntryBuilder
-import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
-import top.yukonga.miuix.kmp.nav.transition.NavMotion
-import top.yukonga.miuix.kmp.nav.transition.NavSettleSpec
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
-import top.yukonga.miuix.kmp.nav.transition.NavTransition
-import top.yukonga.miuix.kmp.nav.transition.NavTransitions
-import top.yukonga.miuix.kmp.nav.transition.navGraphicsTransition
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
-import io.github.mangi.eta.ui.state.TerminalProjectTarget
 import io.github.mangi.eta.ui.state.AgentAppState
 import io.github.mangi.eta.ui.state.ArchivedConversationRequest
 import io.github.mangi.eta.ui.state.CharacterLibraryViewModel
 import io.github.mangi.eta.ui.state.CommunityCatalogViewModel
 import io.github.mangi.eta.ui.state.ConversationMarkdownExporter
+import io.github.mangi.eta.ui.state.TerminalProjectTarget
 import io.github.mangi.eta.ui.state.buildToolsState
 
 /**
@@ -186,104 +200,27 @@ fun AgentAppRoot(
     onSharedContentAccepted: () -> Unit = {},
     openSpeechSettings: Boolean = false,
     openTerminal: Boolean = false,
-    openMcpServerHost: Boolean = false,
     onTerminalOpened: () -> Unit = {},
     onSpeechSettingsOpened: () -> Unit = {},
-    onMcpServerHostOpened: () -> Unit = {},
     onAssistantConversationOpened: (Boolean) -> Unit = {},
 ) {
     val context = LocalContext.current
     val resources = LocalResources.current
     val uiScope = rememberCoroutineScope()
     val backStack = rememberNavBackStack<AppRoute>(AppRoute.Home)
-    val settingsDetailStack = rememberNavBackStack<AppRoute>()
-    val navigator = remember(backStack) { AgentNavigator(backStack) }
-    val detailNavigator = remember(settingsDetailStack) { AgentNavigator(settingsDetailStack) }
-    val windowWidthDp = rememberWindowWidthDp()
-    val isHomeDockedMode = windowWidthDp >= DockedConversationPaneMinWidth
-    val safeInsets = rememberHorizontalSafeInsets()
-    val isSettingsDualPane = (windowWidthDp - safeInsets.start - safeInsets.end) >= DualPaneMinWidth
-    var suppressNavTransition by remember { mutableStateOf(false) }
-    var suppressDetailTransition by remember { mutableStateOf(false) }
-    LaunchedEffect(suppressNavTransition) {
-        if (suppressNavTransition) {
-            withFrameNanos { }
-            withFrameNanos { }
-            suppressNavTransition = false
-        }
-    }
-    LaunchedEffect(suppressDetailTransition) {
-        if (suppressDetailTransition) {
-            withFrameNanos { }
-            withFrameNanos { }
-            suppressDetailTransition = false
-        }
-    }
-    // 窗口宽度跨越设置双栏阈值时，在根栈与右栏栈之间无闪烁双向迁移详情路径。
-    LaunchedEffect(isSettingsDualPane, backStack.size, backStack.lastOrNull()) {
-        val settingsIndex = backStack.indexOfLast { it == AppRoute.Settings }
-        if (isSettingsDualPane) {
-            if (settingsIndex >= 0 && settingsIndex < backStack.lastIndex) {
-                val trailing = backStack.subList(settingsIndex + 1, backStack.size)
-                    .mapNotNull { it as? AppRoute }
-                val trailingCount = backStack.size - settingsIndex - 1
-                if (trailing.size == trailingCount && trailing.all(AppRoute::isSettingsDetailRoute)) {
-                    suppressNavTransition = true
-                    suppressDetailTransition = true
-                    settingsDetailStack.clear()
-                    settingsDetailStack.addAll(trailing)
-                    while (backStack.lastIndex > settingsIndex) {
-                        backStack.removeLastOrNull()
-                    }
-                }
-            }
-        } else if (settingsIndex >= 0 && settingsDetailStack.isNotEmpty()) {
-            val detailRoutes = settingsDetailStack.mapNotNull { it as? AppRoute }
-                .filterNot { it in backStack }
-            suppressNavTransition = true
-            settingsDetailStack.clear()
-            if (detailRoutes.isNotEmpty()) {
-                backStack.addAll(settingsIndex + 1, detailRoutes)
-            }
-        }
-    }
+
     LaunchedEffect(openSpeechSettings) {
         if (openSpeechSettings) {
-            if (isSettingsDualPane && backStack.lastOrNull() == AppRoute.Settings) {
-                suppressDetailTransition = false
-                detailNavigator.push(AppRoute.SpeechSettings)
-            } else if (backStack.lastOrNull() != AppRoute.SpeechSettings) {
-                suppressNavTransition = false
-                backStack.add(AppRoute.SpeechSettings)
-            }
+            if (backStack.lastOrNull() != AppRoute.SpeechSettings) backStack.add(AppRoute.SpeechSettings)
             onSpeechSettingsOpened()
         }
     }
-    LaunchedEffect(openTerminal) {
-        if (openTerminal) {
-            if (backStack.lastOrNull() != AppRoute.Terminal) {
-                suppressNavTransition = false
-                backStack.add(AppRoute.Terminal)
-            }
-            onTerminalOpened()
-        }
-    }
-    LaunchedEffect(openMcpServerHost) {
-        if (openMcpServerHost) {
-            if (isSettingsDualPane && backStack.lastOrNull() == AppRoute.Settings) {
-                suppressDetailTransition = false
-                detailNavigator.push(AppRoute.McpServerHost)
-            } else if (backStack.lastOrNull() != AppRoute.McpServerHost) {
-                suppressNavTransition = false
-                backStack.add(AppRoute.McpServerHost)
-            }
-            onMcpServerHostOpened()
-        }
-    }
+    val navigator = remember(backStack) { AgentNavigator(backStack) }
     var navigationResetKey by rememberSaveable { mutableIntStateOf(0) }
-    val appViewModel = viewModel<AgentAppViewModel>(factory = AgentAppViewModel.Factory)
+    val appViewModel = viewModel<AgentAppViewModel>()
     val agentState = appViewModel.state
     val skills = appViewModel.skills
+    val plugins = appViewModel.plugins
     val memory = appViewModel.memory
     val permissionHealth = appViewModel.permissionHealth
     val configuration = LocalConfiguration.current
@@ -292,35 +229,10 @@ fun AgentAppRoot(
     val communityCatalogStore = viewModel<CommunityCatalogViewModel>().store
     val requestExecutionNotifications = rememberExecutionNotificationRequest()
     val requestLocalNetworkPermission = rememberLocalNetworkPermissionRequest(permissionHealth::refreshPermissionHealth)
-    var runtimePermissionAttempt by remember { mutableStateOf<Pair<List<String>, Boolean>?>(null) }
-    val runtimePermissionLauncher = rememberLauncherForActivityResult(
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { results ->
-        val attempt = runtimePermissionAttempt
-        runtimePermissionAttempt = null
+    ) {
         permissionHealth.refreshPermissionHealth()
-        if (attempt != null) {
-            val (requested, hadRationaleBefore) = attempt
-            val stillDenied = requested.any { results[it] != true }
-            val activity = context.findActivity()
-            val hasRationaleAfter = activity != null &&
-                requested.any { activity.shouldShowRequestPermissionRationale(it) }
-            // 系统未弹出授权框（已勾选“不再询问”/永久拒绝）时直接跳转应用详情页。
-            if (stillDenied && !hadRationaleBefore && !hasRationaleAfter) {
-                openAppDetailsSettings(context)
-            }
-        }
-    }
-    val requestOrOpenRuntimePermissions: (Array<String>, Boolean) -> Unit = { permissions, alreadyGranted ->
-        if (alreadyGranted) {
-            openAppDetailsSettings(context)
-        } else {
-            val activity = context.findActivity()
-            val hadRationaleBefore = activity != null &&
-                permissions.any { activity.shouldShowRequestPermissionRationale(it) }
-            runtimePermissionAttempt = permissions.toList() to hadRationaleBefore
-            runtimePermissionLauncher.launch(permissions)
-        }
     }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -335,17 +247,42 @@ fun AgentAppRoot(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val conversationPaneController = rememberConversationPaneState()
-    var dockedPaneExpanded by rememberSaveable { mutableStateOf(true) }
+    var conversationPaneOpen by rememberSaveable { mutableStateOf(false) }
     var conversationRenameTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
+    // 引用对话预览：(conversationId, 标记内嵌标题)；关闭时保留数据供抽屉退场动画。
+    val conversationRefPreviewState = remember { mutableStateOf<Pair<String, String>?>(null) }
+    val conversationRefPreviewVisibleState = remember { mutableStateOf(false) }
+    val openConversationRefPreview = remember {
+        { conversationId: String, embeddedTitle: String ->
+            conversationRefPreviewState.value = conversationId to embeddedTitle
+            conversationRefPreviewVisibleState.value = true
+        }
+    }
     var conversationDeleteTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
-    var conversationBatchDeleteTarget by remember { mutableStateOf<BatchConversationDeleteRequest?>(null) }
     var conversationExportTarget by remember { mutableStateOf<ConversationSummaryUi?>(null) }
     var projectEditorRequest by remember { mutableStateOf<ProjectEditorRequest?>(null) }
     var moveToProjectRequest by remember { mutableStateOf<MoveToProjectRequest?>(null) }
     var projectDeleteTarget by remember { mutableStateOf<Project?>(null) }
     var messageDeleteTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
     var messageRegenerateTarget by remember { mutableStateOf<MessageMutationTarget?>(null) }
+    // 长错误/长提示（如插件动作回执）改走可复制对话框，避免 Toast 截断且无法复制。
+    var copyableMessage by remember { mutableStateOf<String?>(null) }
+    var unreadCrash by remember { mutableStateOf<CrashReportSummary?>(null) }
+    var retainedCrash by remember { mutableStateOf<CrashReportSummary?>(null) }
+    if (unreadCrash != null) retainedCrash = unreadCrash
+    val currentRoute = backStack.lastOrNull()
+    LaunchedEffect(currentRoute) {
+        currentRoute?.let { CrashReportStore.recordRoute(it::class.simpleName.orEmpty()) }
+    }
+    LaunchedEffect(Unit) {
+        unreadCrash = withContext(Dispatchers.IO) { CrashReportStore.peekUnreadCrash(context) }
+    }
+    // 检查更新入口已删除：静默检查同步停用，不再联网请求版本信息，
+    // 首页更新角标随之永不出现。AppUpdateManager 本体保留待后续清理。
+    LaunchedEffect(context) {
+        AppUpdateManager.init(context)
+    }
+    val updateBadgeState by AppUpdateManager.stateFlow.collectAsStateWithLifecycle()
     val conversationExportLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("text/markdown"),
     ) { uri ->
@@ -383,22 +320,19 @@ fun AgentAppRoot(
         RuntimeConfigRepository.ensureDefaults(EtaApp.serviceInstance)
     }
 
-    fun closeConversationPane(animate: Boolean = false) {
-        uiScope.launch {
-            if (animate && !isHomeDockedMode) {
-                conversationPaneController.close()
-            } else {
-                conversationPaneController.snapTo(false)
-            }
-        }
+    LaunchedEffect(requestedConversationId) {
+        val conversationId = requestedConversationId ?: return@LaunchedEffect
+        agentState.selectConversation(conversationId)
+        conversationPaneOpen = false
+        navigator.popToHome()
+        onRequestedConversationOpened()
     }
 
     LaunchedEffect(requestedArchivedConversation) {
         val request = requestedArchivedConversation ?: return@LaunchedEffect
         // 外部入口的结果要先导入归档才有会话；找不到时停在当前界面，不切到无关的会话。
         if (agentState.openArchivedConversation(request.source, request.conversationKey)) {
-            closeConversationPane(animate = false)
-            settingsDetailStack.clear()
+            conversationPaneOpen = false
             navigator.popToHome()
         }
         onArchivedConversationOpened()
@@ -406,14 +340,8 @@ fun AgentAppRoot(
 
     LaunchedEffect(requestedScheduledTaskId) {
         val taskId = requestedScheduledTaskId ?: return@LaunchedEffect
-        closeConversationPane(animate = false)
-        if (isSettingsDualPane && backStack.lastOrNull() == AppRoute.Settings) {
-            suppressDetailTransition = false
-            detailNavigator.push(AppRoute.ScheduledTaskDetail(taskId))
-        } else {
-            suppressNavTransition = false
-            navigator.push(AppRoute.ScheduledTaskDetail(taskId))
-        }
+        conversationPaneOpen = false
+        navigator.push(AppRoute.ScheduledTaskDetail(taskId))
         onScheduledTaskOpened()
     }
 
@@ -421,8 +349,7 @@ fun AgentAppRoot(
         val conversationKey = assistantConversationKey ?: return@LaunchedEffect
         val opened = agentState.openAssistantConversation(conversationKey)
         if (opened) {
-            closeConversationPane(animate = false)
-            settingsDetailStack.clear()
+            conversationPaneOpen = false
             // 接管落到主聊天舞台：与主界面同一页面、同一侧边对话列表，不再开独立对话页。
             navigator.popToHome()
         }
@@ -432,8 +359,7 @@ fun AgentAppRoot(
     LaunchedEffect(sharedContent) {
         val request = sharedContent ?: return@LaunchedEffect
         focusManager.clearFocus()
-        closeConversationPane(animate = false)
-        settingsDetailStack.clear()
+        conversationPaneOpen = false
         if (backStack.lastOrNull() != AppRoute.Home) {
             navigator.popToHome()
             navigationResetKey++
@@ -442,15 +368,20 @@ fun AgentAppRoot(
         onSharedContentAccepted()
     }
 
-    fun pushRoute(route: AppRoute) {
-        suppressNavTransition = false
-        if (route == AppRoute.Settings && AppRoute.Settings !in backStack) {
-            settingsDetailStack.clear()
-        }
+    fun pushRoute(
+        route: AppRoute,
+        restoreConversationPaneOnBack: Boolean = conversationPaneOpen,
+    ) {
+        conversationPaneOpen = restoreConversationPaneOnBack
         navigator.push(route)
     }
 
-    /** 从项目进入终端时新会话落在项目目录并复用该项目的会话；无项目入口只清除项目上下文。 */
+    fun popRoute() {
+        if (!navigator.pop()) {
+            (context as? Activity)?.finish()
+        }
+    }
+
     fun openTerminal(project: Project?) {
         val target = project?.let { TerminalProjectTarget.of(context, it) }
         appViewModel.terminalStore.focusProject(target)
@@ -458,35 +389,33 @@ fun AgentAppRoot(
         pushRoute(AppRoute.Terminal)
     }
 
-    fun popRoute() {
-        suppressNavTransition = false
-        if (!navigator.pop()) {
-            (context as? Activity)?.finish()
+    LaunchedEffect(openTerminal) {
+        if (openTerminal) {
+            appViewModel.terminalStore.focusProject(null)
+            appViewModel.consoleStore.focusProject(null)
+            if (backStack.lastOrNull() != AppRoute.Terminal) backStack.add(AppRoute.Terminal)
+            onTerminalOpened()
         }
     }
 
     fun selectConversation(conversationId: String) {
-        val onHome = backStack.lastOrNull() == AppRoute.Home
         focusManager.clearFocus()
         agentState.selectConversation(conversationId)
-        settingsDetailStack.clear()
         navigator.popToHome()
-        closeConversationPane(animate = onHome)
+        conversationPaneOpen = false
     }
 
-    LaunchedEffect(requestedConversationId) {
-        val conversationId = requestedConversationId ?: return@LaunchedEffect
-        selectConversation(conversationId)
-        onRequestedConversationOpened()
+    LaunchedEffect(Unit) {
+        io.github.mangi.eta.ui.components.chat.ConversationOpenBus.events.collect { conversationId ->
+            selectConversation(conversationId)
+        }
     }
 
     fun createConversation(projectId: String? = null) {
-        val onHome = backStack.lastOrNull() == AppRoute.Home
         focusManager.clearFocus()
         agentState.createConversation(projectId = projectId)
-        settingsDetailStack.clear()
         navigator.popToHome()
-        closeConversationPane(animate = onHome)
+        conversationPaneOpen = false
     }
 
     fun removeConversationFromProject(conversation: ConversationSummaryUi) {
@@ -521,8 +450,10 @@ fun AgentAppRoot(
             currentRoute = route,
             isCurrentRoute = backStack.lastOrNull() == route,
             conversationPaneState = agentState.conversationPaneState,
-            conversationPaneController = conversationPaneController,
+            isConversationPaneOpen = conversationPaneOpen,
             onBack = { popRoute() },
+            onOpenConversationPane = { conversationPaneOpen = true },
+            onDismissConversationPane = { conversationPaneOpen = false },
             onSearchConversations = { query -> agentState.updateSearchQuery(query) },
             onNewConversation = { createConversation() },
             onOpenTerminal = { openTerminal(currentProject) },
@@ -546,12 +477,23 @@ fun AgentAppRoot(
             onConversationDelete = { conversation ->
                 conversationDeleteTarget = conversation
             },
-            onConversationsDelete = { conversations, onConfirmed ->
-                if (conversations.isNotEmpty()) {
-                    conversationBatchDeleteTarget = BatchConversationDeleteRequest(
-                        conversations = conversations,
-                        onConfirmed = onConfirmed,
-                    )
+            onConversationsBatchDelete = { ids ->
+                val browserKey = (backStack.lastOrNull() as? AppRoute.Browser)?.sessionKey
+                val res = agentState.deleteConversations(ids)
+                if (browserKey != null && browserKey in ids) {
+                    navigator.popToHome()
+                }
+                val msg = when {
+                    res.deletedCount > 0 && res.skippedActiveCount > 0 ->
+                        resources.getString(R.string.conversation_batch_deleted_with_skipped, res.deletedCount, res.skippedActiveCount)
+                    res.deletedCount > 0 ->
+                        resources.getString(R.string.conversation_batch_deleted, res.deletedCount)
+                    res.skippedActiveCount > 0 ->
+                        resources.getString(R.string.conversation_batch_all_skipped)
+                    else -> null
+                }
+                if (msg != null) {
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 }
             },
             onCreateProject = {
@@ -574,7 +516,6 @@ fun AgentAppRoot(
                     projectDeleteTarget = project
                 }
             },
-            onOpenWorkspaceFiles = { pushRoute(AppRoute.Workspace) },
             onConversationMoveToProject = { conversation ->
                 moveToProjectRequest = MoveToProjectRequest(
                     conversations = listOf(conversation),
@@ -592,15 +533,26 @@ fun AgentAppRoot(
                     )
                 }
             },
+            onOpenTools = { pushRoute(AppRoute.Tools) },
+            onOpenSkills = { pushRoute(AppRoute.Skills) },
             onOpenScheduledTasks = { pushRoute(AppRoute.ScheduledTasks) },
+            onOpenCharacters = { pushRoute(AppRoute.Characters) },
             onOpenPermissions = { pushRoute(AppRoute.Permissions) },
             onOpenSettings = { pushRoute(AppRoute.Settings) },
             onOpenModelProviders = { pushRoute(AppRoute.ModelProviders) },
+            onOpenQuickCard = { id ->
+                io.github.mangi.eta.ui.components.pane.PaneQuickCards.option(id)
+                    ?.let { pushRoute(it.route) }
+            },
             homeTitle = if (isHome) agentState.currentConversationTitle else null,
             homeCharacter = if (isHome) agentState.homeState.roleplayChatUi() else null,
             homeModelPickerState = if (isHome) agentState.modelPickerState else null,
+            homeReasoningEffort = agentState.homeState.reasoningEffort,
+            homeAvailableReasoningEfforts = agentState.homeState.availableReasoningEfforts,
+            onHomeReasoningEffortChange = agentState::updateReasoningEffort,
             isHomeStreaming = isHome && agentState.homeState.isStreaming,
             hasPermissionAttention = isHome && hasPermissionAttention,
+            hasUpdateAttention = isHome && updateBadgeState.showBadge,
             onHomeModelSelected = agentState::selectModel,
             onOpenCharacter = {
                 agentState.homeState.roleplay?.let { pushRoute(AppRoute.CharacterDetail(it.characterId)) }
@@ -616,490 +568,14 @@ fun AgentAppRoot(
                     )
                 }
             },
-            isDockedPaneExpanded = dockedPaneExpanded,
-            onToggleDockedPane = { dockedPaneExpanded = !dockedPaneExpanded },
         ) { padding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(
-                        if (applyShellPadding) {
-                            Modifier
-                                .padding(padding)
-                                .consumeWindowInsets(padding)
-                        } else {
-                            Modifier
-                        },
-                    )
+                    .then(if (applyShellPadding) Modifier.padding(padding) else Modifier)
             ) {
                 content(padding)
             }
-        }
-    }
-
-    fun NavEntryBuilder.registerSecondaryEntries(
-        swipeDismiss: NavSwipeDirection?,
-        currentRoute: () -> NavKey?,
-        onPush: (AppRoute) -> Unit,
-        onPop: () -> Unit,
-        onReplace: (AppRoute) -> Unit,
-        showTopBarBackButton: (AppRoute) -> Boolean = { true },
-    ) {
-        secondaryEntry<AppRoute.Tools>(swipeDismiss, showTopBarBackButton) {
-            AgentToolsScreen(
-                state = toolsState,
-                onAction = { action ->
-                    when (action) {
-                        AgentToolsAction.NavigateBack -> onPop()
-                        AgentToolsAction.OpenBrowser -> openConversationBrowser()
-                        AgentToolsAction.OpenWebToolsSettings -> onPush(AppRoute.WebToolsSettings)
-                        AgentToolsAction.OpenImageGenSettings -> onPush(AppRoute.ImageGenSettings)
-                        AgentToolsAction.OpenEnhancements -> onPush(AppRoute.SystemEnhance)
-                        AgentToolsAction.OpenPermissions -> onPush(AppRoute.Permissions)
-                    }
-                },
-            )
-        }
-        secondaryEntry<AppRoute.WebToolsSettings>(swipeDismiss, showTopBarBackButton) {
-            WebToolsSettingsScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.ImageGenSettings>(swipeDismiss, showTopBarBackButton) {
-            ImageGenSettingsScreen(
-                onBack = onPop,
-                onOpenGallery = { onPush(AppRoute.ImageGenGallery) },
-            )
-        }
-        secondaryEntry<AppRoute.ImageGenGallery>(swipeDismiss, showTopBarBackButton) {
-            ImageGenGalleryScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.Subagents>(swipeDismiss, showTopBarBackButton) {
-            SubagentSettingsScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.ConversationTitleSettings>(swipeDismiss, showTopBarBackButton) {
-            ConversationTitleSettingsScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.AssistantOverlaySettings>(swipeDismiss, showTopBarBackButton) {
-            AssistantOverlaySettingsScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.Skills>(swipeDismiss, showTopBarBackButton) {
-            LaunchedEffect(Unit) {
-                skills.refreshSkills()
-            }
-            AgentSkillsScreen(
-                state = skills.skillsState,
-                onAction = { action ->
-                    when (action) {
-                        AgentSkillsAction.NavigateBack -> onPop()
-                        is AgentSkillsAction.ImportZip -> skills.importSkillZip(action.uri)
-                        AgentSkillsAction.ConfirmZipReplacement -> skills.confirmSkillZipReplacement()
-                        AgentSkillsAction.CancelZipReplacement -> skills.cancelSkillZipReplacement()
-                        AgentSkillsAction.DismissNotice -> skills.dismissSkillNotice()
-                        is AgentSkillsAction.ToggleSkill -> skills.toggleSkill(action.skillId, action.enabled)
-                        is AgentSkillsAction.DeleteSkill -> skills.deleteSkill(action.skillId)
-                        is AgentSkillsAction.ReinstallBuiltin -> skills.reinstallBuiltin(action.skillId)
-                    }
-                },
-            )
-        }
-        secondaryEntry<AppRoute.Characters>(swipeDismiss, showTopBarBackButton) {
-            LaunchedEffect(Unit) {
-                characterStore.loadLibrary()
-            }
-            CharacterLibraryScreen(
-                characterStore,
-                { if (currentRoute() == AppRoute.Characters) onPush(it) },
-                onPop,
-            )
-        }
-        secondaryEntry<AppRoute.CharacterDetail>(swipeDismiss, showTopBarBackButton) { route ->
-            LaunchedEffect(route.characterId) {
-                characterStore.loadDetail(route.characterId)
-            }
-            CharacterDetailScreen(
-                route.characterId,
-                characterStore,
-                { if (currentRoute() == route) onPush(it) },
-                onPop,
-            ) { binding, greeting ->
-                if (currentRoute() == route) {
-                    agentState.startCharacterConversation(binding, greeting)
-                    closeConversationPane(animate = false)
-                    settingsDetailStack.clear()
-                    navigator.popToHome()
-                    // 开始新故事直接呈现首页；重置导航呈现态，避免多层退栈扫过角色列表。
-                    navigationResetKey++
-                }
-            }
-        }
-        secondaryEntry<AppRoute.CharacterEditor>(swipeDismiss, showTopBarBackButton) { route ->
-            LaunchedEffect(route.characterId) {
-                characterStore.loadEditor(route.characterId)
-            }
-            CharacterEditorScreen(route.characterId, characterStore, onPop) { id ->
-                if (currentRoute() == route) onReplace(AppRoute.CharacterDetail(id))
-            }
-        }
-        secondaryEntry<AppRoute.CharacterPersona>(swipeDismiss, showTopBarBackButton) {
-            LaunchedEffect(Unit) {
-                characterStore.loadPersona()
-            }
-            CharacterPersonaScreen(characterStore) {
-                if (currentRoute() == AppRoute.CharacterPersona) onPop()
-            }
-        }
-        secondaryEntry<AppRoute.CharacterMemory>(swipeDismiss, showTopBarBackButton) { route ->
-            LaunchedEffect(route.characterId) {
-                characterStore.loadMemory(route.characterId)
-            }
-            CharacterMemoryScreen(route.characterId, characterStore, onPop)
-        }
-        secondaryEntry<AppRoute.Permissions>(swipeDismiss, showTopBarBackButton) {
-            LaunchedEffect(Unit) {
-                permissionHealth.refreshPermissionHealth()
-            }
-            PermissionHealthScreen(
-                state = permissionHealth.permissionHealthState,
-                onAction = { action ->
-                    when (action) {
-                        PermissionHealthAction.NavigateBack -> onPop()
-                        is PermissionHealthAction.OpenItemAction -> {
-                            when (action.itemId) {
-                                LOCAL_NETWORK_PERMISSION_ITEM_ID -> requestLocalNetworkPermission()
-                                "all_files" -> {
-                                    val opened = startActivityIfAvailable(
-                                        context,
-                                        Intent(
-                                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                            Uri.parse("package:${context.packageName}"),
-                                        ),
-                                    )
-                                    if (!opened && !startActivityIfAvailable(
-                                            context,
-                                            Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
-                                        )
-                                    ) {
-                                        openAppDetailsSettings(context)
-                                    }
-                                }
-                                "exact_alarm" -> {
-                                    if (!startActivityIfAvailable(
-                                            context,
-                                            Intent(
-                                                Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
-                                                Uri.parse("package:${context.packageName}"),
-                                            ),
-                                        )
-                                    ) {
-                                        openAppDetailsSettings(context)
-                                    }
-                                }
-                                "microphone" -> {
-                                    val granted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-                                        PackageManager.PERMISSION_GRANTED
-                                    requestOrOpenRuntimePermissions(
-                                        arrayOf(Manifest.permission.RECORD_AUDIO),
-                                        granted,
-                                    )
-                                }
-                                "calendar" -> {
-                                    val granted = io.github.mangi.eta.agent.device.CalendarPermissions.granted(context, true)
-                                    requestOrOpenRuntimePermissions(
-                                        io.github.mangi.eta.agent.device.CalendarPermissions.requested,
-                                        granted,
-                                    )
-                                }
-                                "notification_policy" -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
-                                "accessibility" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                                    }
-                                }
-                                "overlay" -> {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                                Uri.parse("package:${context.packageName}")
-                                            )
-                                        )
-                                    }
-                                }
-                                "background" -> {
-                                    if (RootAccess.isGranted && Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")) {
-                                        uiScope.launch(Dispatchers.IO) {
-                                            BoundedRootCommandExecutor(AndroidAgentLogger).use {
-                                                it.execute(
-                                                    "am start --user current -n " +
-                                                        "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
-                                                        "--es title Eta --es pkgName io.github.mangi.eta --es drainType APP",
-                                                )
-                                            }
-                                        }
-                                    } else {
-                                        runCatching {
-                                            context.startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                                        }
-                                    }
-                                }
-                                "app_list" -> {
-                                    runCatching {
-                                        context.startActivity(
-                                            Intent(
-                                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                Uri.parse("package:${context.packageName}")
-                                            )
-                                        )
-                                    }
-                                }
-                                "location" -> {
-                                    when (DeviceLocationProvider.accessState(context)) {
-                                        DeviceLocationProvider.AccessState.DENIED -> {
-                                            requestOrOpenRuntimePermissions(
-                                                arrayOf(
-                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                                ),
-                                                false,
-                                            )
-                                        }
-                                        DeviceLocationProvider.AccessState.FOREGROUND_ONLY -> {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(
-                                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                                        Uri.parse("package:${context.packageName}")
-                                                    )
-                                                )
-                                            }
-                                        }
-                                        DeviceLocationProvider.AccessState.DISABLED -> {
-                                            runCatching {
-                                                context.startActivity(
-                                                    Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)
-                                                )
-                                            }
-                                        }
-                                        DeviceLocationProvider.AccessState.AVAILABLE -> {
-                                            permissionHealth.refreshPermissionHealth()
-                                        }
-                                    }
-                                }
-                                "notification_history" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                                    }
-                                }
-                                "usage_access" -> {
-                                    runCatching {
-                                        context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
-                                    }
-                                }
-                                "notifications" -> {
-                                    context.startActivity(
-                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                                            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
-                                    )
-                                }
-                                "root" -> onPush(AppRoute.SystemEnhance)
-                            }
-                        }
-                    }
-                },
-            )
-        }
-        secondaryEntry<AppRoute.SystemEnhance>(swipeDismiss, showTopBarBackButton) {
-            SystemEnhanceScreen(
-                onAction = { action ->
-                    when (action) {
-                        AgentSystemEnhanceAction.NavigateBack -> onPop()
-                        AgentSystemEnhanceAction.RequestRoot -> { RootAccess.request(context) }
-                        AgentSystemEnhanceAction.RefreshRoot -> { RootAccess.refresh(context) }
-                    }
-                },
-            )
-        }
-        secondaryEntry<AppRoute.SpeechSettings>(swipeDismiss, showTopBarBackButton) {
-            SpeechSettingsScreen(
-                onBack = onPop,
-                onNavigate = onPush,
-            )
-        }
-        secondaryEntry<AppRoute.SpeechRecognition>(swipeDismiss, showTopBarBackButton) {
-            SpeechRecognitionScreen(
-                onBack = onPop,
-                onOpenOss = { onPush(AppRoute.SpeechOss) },
-            )
-        }
-        secondaryEntry<AppRoute.SpeechSynthesis>(swipeDismiss, showTopBarBackButton) {
-            SpeechSynthesisScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.SpeechOss>(swipeDismiss, showTopBarBackButton) {
-            SpeechOssScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.AppearanceSettings>(swipeDismiss, showTopBarBackButton) {
-            AppearanceSettingsScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.DataBackup>(swipeDismiss, showTopBarBackButton) {
-            DataBackupScreen(
-                context = context,
-                onBack = onPop,
-                onExport = agentState::exportBackup,
-                onImport = agentState::importBackup,
-            )
-        }
-        secondaryEntry<AppRoute.Memory>(swipeDismiss, showTopBarBackButton) {
-            LaunchedEffect(Unit) {
-                memory.refreshMemory()
-            }
-            AgentMemoryScreen(
-                state = memory.memoryState,
-                onAction = { action ->
-                    when (action) {
-                        AgentMemoryAction.NavigateBack -> onPop()
-                        is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
-                        is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
-                        AgentMemoryAction.Save -> memory.saveMemory()
-                        AgentMemoryAction.Clear -> memory.clearMemory()
-                        AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
-                    }
-                },
-            )
-        }
-        secondaryEntry<AppRoute.LinuxEnvironment>(swipeDismiss, showTopBarBackButton) {
-            LinuxEnvironmentScreen(
-                context = context,
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.SharedFolders>(swipeDismiss, showTopBarBackButton) {
-            SharedFoldersScreen(
-                context = context,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.LinuxFiles>(swipeDismiss, showTopBarBackButton) { route ->
-            LinuxFilesScreen(
-                context = context,
-                distribution = route.distribution,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.ModelProviders>(swipeDismiss, showTopBarBackButton) {
-            ModelProviderListScreen(
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.CommunityCatalog>(swipeDismiss, showTopBarBackButton) {
-            CommunityCatalogScreen(
-                store = communityCatalogStore,
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.CommunityCatalogProvider>(swipeDismiss, showTopBarBackButton) { route ->
-            CommunityCatalogProviderScreen(
-                catalogId = route.catalogId,
-                store = communityCatalogStore,
-                onImported = { providerId -> onReplace(AppRoute.ModelProviderDetail(providerId)) },
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.McpServers>(swipeDismiss, showTopBarBackButton) {
-            McpServersScreen(
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.McpServerHost>(swipeDismiss, showTopBarBackButton) {
-            McpServerHostScreen(
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.McpServerCalls>(swipeDismiss, showTopBarBackButton) {
-            McpServerCallsScreen(onBack = onPop)
-        }
-        secondaryEntry<AppRoute.McpServerDetail>(swipeDismiss, showTopBarBackButton) { route ->
-            McpServerDetailScreen(
-                serverId = route.serverId,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.ScheduledTasks>(swipeDismiss, showTopBarBackButton) {
-            ScheduledTasksScreen(
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.ScheduledTaskDetail>(swipeDismiss, showTopBarBackButton) { route ->
-            ScheduledTaskDetailScreen(
-                taskId = route.taskId,
-                onNavigate = onPush,
-                onOpenRun = { run, task, isLive ->
-                    val archiveKey = run.archiveConversationKey?.takeIf { it.isNotBlank() }
-                        ?: return@ScheduledTaskDetailScreen
-                    uiScope.launch {
-                        val opened = agentState.openScheduledTaskRun(
-                            runId = run.id,
-                            archiveConversationKey = archiveKey,
-                            taskTitle = task.name,
-                            taskPrompt = task.prompt,
-                            isRunning = isLive,
-                        )
-                        if (opened) {
-                            focusManager.clearFocus()
-                            closeConversationPane(animate = false)
-                            settingsDetailStack.clear()
-                            navigator.popToHome()
-                            navigationResetKey++
-                        } else {
-                            Toast.makeText(
-                                context,
-                                resources.getString(R.string.ui_misc_scheduled_run_no_conversation),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    }
-                },
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.ScheduledTaskEditor>(swipeDismiss, showTopBarBackButton) { route ->
-            ScheduledTaskEditorScreen(
-                taskId = route.taskId,
-                presetId = route.presetId,
-                onSaved = { savedId ->
-                    if (route.taskId.isNullOrBlank()) {
-                        onReplace(AppRoute.ScheduledTaskDetail(savedId))
-                    } else {
-                        onPop()
-                    }
-                },
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.ModelProviderDetail>(swipeDismiss, showTopBarBackButton) { route ->
-            ModelProviderDetailScreen(
-                providerId = route.providerId,
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.ModelProviderNew>(swipeDismiss, showTopBarBackButton) { route ->
-            ModelProviderDetailScreen(
-                newType = route.providerType,
-                onNavigate = onPush,
-                onBack = onPop,
-            )
-        }
-        secondaryEntry<AppRoute.ModelEditor>(swipeDismiss, showTopBarBackButton) { route ->
-            ProviderModelEditScreen(
-                providerId = route.providerId,
-                modelId = route.modelId,
-                onBack = onPop,
-            )
         }
     }
 
@@ -1108,10 +584,11 @@ fun AgentAppRoot(
     } else {
         NavSwipeDirection.LeftToRight
     }
-    ChatImagePreviewHost {
+    SafeUriHandlerHost {
+        ChatImagePreviewHost {
         val previewer = LocalChatImagePreviewer.current
         LaunchedEffect(previewer, navigationResetKey) {
-            snapshotFlow { backStack.lastOrNull() to settingsDetailStack.lastOrNull() }.collect {
+            snapshotFlow { backStack.lastOrNull() }.collect {
                 if (previewer?.request != null) {
                     previewer.closeImmediately()
                 }
@@ -1120,105 +597,132 @@ fun AgentAppRoot(
         key(navigationResetKey) {
             val activeSwipeDismiss = LocalAppearanceSettings.current.swipeDismissEnabled
                 .let { enabled -> swipeBackDirection.takeIf { enabled } }
-            val systemCornerRadius = rememberNavSystemCornerRadius()
-            val rootNavTransition = if (suppressNavTransition) InstantNavTransition else RootOpaqueSlideTransition
-            val rootNavEffects = if (suppressNavTransition) {
-                NavDisplayEffects.None
-            } else {
-                NavDisplayEffects(
-                    cornerClipRadius = systemCornerRadius,
-                    backdropColor = MiuixTheme.colorScheme.surface,
-                )
-            }
-            val settingsEntrySwipeDismiss = if (isSettingsDualPane && settingsDetailStack.size > 1) {
-                NavSwipeDirection.None
-            } else {
-                activeSwipeDismiss
-            }
             NavDisplay(
                 backStack = backStack,
                 onBack = { popRoute() },
-                transition = rootNavTransition,
-                effects = rootNavEffects,
+                effects = NavDisplayEffects(
+                    cornerClipRadius = rememberNavSystemCornerRadius(),
+                ),
             ) {
-                    val handleChatAction: (AgentHomeAction) -> Unit = { action ->
-                        when (action) {
-                            is AgentHomeAction.ReasoningEffortChanged ->
-                                agentState.updateReasoningEffort(action.effort)
-                            AgentHomeAction.CompactContext -> agentState.compactCurrentContext()
-                            AgentHomeAction.LoadEarlierMessages -> agentState.loadEarlierMessages()
-                            is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
-                            AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
-                            is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
-                            is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
-                            is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
-                            is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
-                            is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
-                            is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
-                            AgentHomeAction.StopRun -> agentState.stopCurrentRun()
-                            is AgentHomeAction.ImageAttached -> agentState.attachImage(action.uri)
-                            is AgentHomeAction.RemoveImage -> agentState.removePendingImage(action.id)
-                            is AgentHomeAction.FilesAttached -> agentState.attachFiles(action.uris)
-                            is AgentHomeAction.FolderAttached -> agentState.attachFolder(action.uri)
-                            is AgentHomeAction.FilePathAttached -> agentState.attachFilePath(action.path)
-                            is AgentHomeAction.RemoveFileReference ->
-                                agentState.removePendingFileReference(action.id)
-                            is AgentHomeAction.EditMessage -> agentState.beginMessageEdit(action.id)
-                            AgentHomeAction.CancelMessageEdit -> agentState.cancelMessageEdit()
-                            is AgentHomeAction.DeleteMessage -> {
-                                agentState.messageRevisionImpact(action.id)?.let { impact ->
-                                    messageDeleteTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
-                                }
-                            }
-                            is AgentHomeAction.RegenerateMessage -> {
-                                val impact = agentState.messageRevisionImpact(action.id)
-                                val isRoleplayRewrite = agentState.homeState.roleplay != null &&
-                                    agentState.homeState.messages.any { it.id == action.id && it is AgentMessageUi }
-                                if (isRoleplayRewrite || impact?.laterTurnCount == 0) {
-                                    agentState.regenerateMessage(action.id)
-                                } else if (impact != null) {
-                                    messageRegenerateTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
-                                }
-                            }
-                            is AgentHomeAction.BranchConversation ->
-                                agentState.branchConversation(action.conversationId, action.messageId)
-                            is AgentHomeAction.SelectReplyCandidate -> agentState.selectReplyCandidate(action.id, action.index)
-                            AgentHomeAction.OpenTools -> pushRoute(AppRoute.Tools)
-                            AgentHomeAction.OpenSkills -> pushRoute(AppRoute.Skills)
-                            AgentHomeAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
-                            AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
-                            AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
-                            AgentHomeAction.OpenBrowser -> openConversationBrowser()
-                            AgentHomeAction.ExpandRunTrace -> Unit
-                        }
-                    }
                     entry<AppRoute.Home>(swipeDismiss = activeSwipeDismiss) {
-                        HomeChatTheme {
-                            RoutedShell(route = AppRoute.Home, applyShellPadding = false) { shellPadding ->
-                                val activeProject = agentState.currentConversationProject
-                                val isBlankProjectDraft = activeProject != null &&
-                                    agentState.homeState.messages.isEmpty() &&
-                                    !agentState.homeState.hasEarlierMessages
-                                // 平板常驻侧栏与聊天舞台并排同时可交互，不能复用窄屏模态抽屉状态抑制聊天区输入法避让。
-                                AgentHomeScreen(
-                                    state = agentState.homeState,
-                                    modelPickerState = agentState.modelPickerState,
-                                    isBranching = agentState.isBranchingCurrentConversation,
-                                    conversationKey = agentState.conversationPaneState.selectedConversationId,
-                                    topInset = shellPadding.calculateTopPadding(),
-                                    onAction = handleChatAction,
-                                    isLoadingConversation = agentState.isLoadingConversation,
-                                    conversationLoadFailed = agentState.conversationLoadFailed,
-                                    historyLoadState = agentState.historyLoadState,
-                                    isDrawerOpen = !isHomeDockedMode &&
-                                        (conversationPaneController.isOpen || conversationPaneController.isRevealed),
-                                    onBrowserCompanionVisibilityChanged = { visible ->
-                                        // 840–1180dp 宽屏打开伴随浏览器时自动礼让折叠左侧会话栏，避免三栏过度挤压聊天区。
-                                        if (visible && isHomeDockedMode && windowWidthDp < 1180.dp) {
-                                            dockedPaneExpanded = false
+                        RoutedShell(route = AppRoute.Home, applyShellPadding = false) { shellPadding ->
+                            val activeProject = agentState.currentConversationProject
+                            val isBlankProjectDraft = activeProject != null &&
+                                agentState.homeState.messages.isEmpty() &&
+                                !agentState.homeState.hasEarlierMessages
+                            CompositionLocalProvider(
+                                LocalOpenModelSettings provides { pushRoute(AppRoute.ModelProviders) },
+                                LocalChatInputChanged provides agentState::onChatInputChanged,
+                                LocalConversationReferenceIndex provides agentState.conversationReferenceIndex,
+                                LocalConversationReferencePreview provides openConversationRefPreview,
+                            ) {
+                            AgentHomeScreen(
+                                state = agentState.homeState,
+                                modelPickerState = agentState.modelPickerState,
+                                isBranching = agentState.isBranchingCurrentConversation,
+                                conversationKey = agentState.conversationPaneState.selectedConversationId,
+                                topInset = shellPadding.calculateTopPadding(),
+                                onAction = { action ->
+                                    when (action) {
+                                        is AgentHomeAction.ReasoningEffortChanged ->
+                                            agentState.updateReasoningEffort(action.effort)
+                                        AgentHomeAction.CompactContext -> agentState.compactCurrentContext()
+                                        AgentHomeAction.LoadEarlierMessages -> agentState.loadEarlierMessages()
+                                        is AgentHomeAction.HistoryViewportChanged -> agentState.updateHistoryViewport(action.atLatest)
+                                        AgentHomeAction.RetryConversationLoad -> agentState.retryConversationLoad()
+                                        is AgentHomeAction.ModelSelected -> agentState.selectModel(action.modelId)
+                                        is AgentHomeAction.SubmitMessage -> { requestExecutionNotifications(); agentState.sendCurrentMessage(action.text) }
+                                        is AgentHomeAction.InterruptAndSubmitMessage -> { requestExecutionNotifications(); agentState.interruptAndSendCurrentMessage(action.text) }
+                                        is AgentHomeAction.SteerQueuedMessage -> { requestExecutionNotifications(); agentState.steerQueuedMessage(action.id) }
+                                        is AgentHomeAction.RecallQueuedMessage -> agentState.recallQueuedMessage(action.id, action.currentDraftText)
+                                        is AgentHomeAction.RemoveQueuedMessage -> agentState.removeQueuedMessage(action.id)
+                                        AgentHomeAction.StopRun -> agentState.stopCurrentRun()
+                                        is AgentHomeAction.ImageAttached -> agentState.attachImage(action.uri)
+                                        is AgentHomeAction.RemoveImage -> agentState.removePendingImage(action.id)
+                                        is AgentHomeAction.FilesAttached -> agentState.attachFiles(action.uris)
+                                        is AgentHomeAction.FolderAttached -> agentState.attachFolder(action.uri)
+                                        is AgentHomeAction.FilePathAttached -> agentState.attachFilePath(action.path)
+                                        is AgentHomeAction.RemoveFileReference ->
+                                            agentState.removePendingFileReference(action.id)
+                                        is AgentHomeAction.EditMessage -> agentState.beginMessageEdit(action.id)
+                                        AgentHomeAction.CancelMessageEdit -> agentState.cancelMessageEdit()
+                                        is AgentHomeAction.QuoteMessage ->
+                                            agentState.quoteMessage(action.messageId, action.role, action.content)
+                                        AgentHomeAction.ClearQuotedMessage -> agentState.clearQuotedMessage()
+                                        is AgentHomeAction.DeleteMessage -> {
+                                            agentState.messageRevisionImpact(action.id)?.let { impact ->
+                                                messageDeleteTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
+                                            }
                                         }
+                                        is AgentHomeAction.RegenerateMessage -> {
+                                            val impact = agentState.messageRevisionImpact(action.id)
+                                            val isRoleplayRewrite = agentState.homeState.roleplay != null &&
+                                                agentState.homeState.messages.any { it.id == action.id && it is AgentMessageUi }
+                                            if (isRoleplayRewrite || impact?.laterTurnCount == 0) {
+                                                agentState.regenerateMessage(action.id)
+                                            } else if (impact != null) {
+                                                messageRegenerateTarget = MessageMutationTarget(action.id, impact.laterTurnCount)
+                                            }
+                                        }
+                                        is AgentHomeAction.BranchConversation ->
+                                            agentState.branchConversation(action.conversationId, action.messageId)
+                                        is AgentHomeAction.SelectReplyCandidate -> agentState.selectReplyCandidate(action.id, action.index)
+                                        AgentHomeAction.OpenTools -> pushRoute(AppRoute.Tools)
+                                        AgentHomeAction.OpenSkills -> pushRoute(AppRoute.Skills)
+                                        AgentHomeAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
+                                        AgentHomeAction.OpenSystemEnhance -> pushRoute(AppRoute.SystemEnhance)
+                                        AgentHomeAction.OpenSettings -> pushRoute(AppRoute.Settings)
+                                        AgentHomeAction.OpenAppearanceSettings -> pushRoute(AppRoute.AppearanceSettings)
+                                        AgentHomeAction.OpenTokenUsageDashboard -> pushRoute(AppRoute.TokenUsage)
+                                        is AgentHomeAction.PrefillDraft -> agentState.prefillDraft(action.text)
+                                        AgentHomeAction.OpenBrowser -> openConversationBrowser()
+                                        AgentHomeAction.ExpandRunTrace -> Unit
+                                    }
+                                },
+                                isLoadingConversation = agentState.isLoadingConversation,
+                                conversationLoadFailed = agentState.conversationLoadFailed,
+                                historyLoadState = agentState.historyLoadState,
+                                isDrawerOpen = conversationPaneOpen,
+                                pendingPluginInstall = plugins.uiState.pendingInstalls.firstOrNull(),
+                                pendingPluginInstallBusy = plugins.uiState.isImporting,
+                                onConfirmPluginInstall = { stagingId ->
+                                    plugins.confirmPendingInstall(stagingId)
+                                },
+                                onDismissPluginInstall = { stagingId ->
+                                    plugins.dismissPendingInstall(stagingId)
+                                },
+                                pluginMessageActions = remember(plugins.uiState.plugins) {
+                                    plugins.activeMessageActions()
+                                },
+                                onRunPluginMessageAction = { entry, msgId, role, text ->
+                                    plugins.runMessageAction(
+                                        entry = entry,
+                                        messageId = msgId,
+                                        role = role,
+                                        content = text,
+                                        onPrefillDraft = { draft -> agentState.prefillDraft(draft) },
+                                        onOpenPanel = { pId, panelId ->
+                                            pushRoute(AppRoute.PluginPanel(pId, panelId))
+                                        },
+                                            onToast = { msg ->
+                                                // 短提示保持 Toast；长/多行消息（多为错误详情）
+                                                // 改走可复制对话框，避免截断且无法复制。
+                                                if (msg.length > 80 || '\n' in msg) {
+                                                    copyableMessage = msg
+                                                } else {
+                                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                                }
+                                            },
+                                        )
                                     },
-                                    emptyContent = activeProject?.let { project ->
+                                // 无可用模型时不占用空状态，改由对话空状态显示去配置模型的引导卡。
+                                emptyContent = activeProject
+                                    ?.takeIf {
+                                        agentState.modelPickerState.providerGroups.any { group ->
+                                            group.models.isNotEmpty()
+                                        }
+                                    }
+                                    ?.let { project ->
                                         { emptyModifier ->
                                             ProjectEmptyChatState(
                                                 project = project,
@@ -1234,10 +738,22 @@ fun AgentAppRoot(
                                             )
                                         }
                                     },
-                                    inputPlaceholderOverride = if (isBlankProjectDraft) {
-                                        stringResource(R.string.project_hub_input_placeholder, activeProject.name)
-                                    } else null,
+                                inputPlaceholderOverride = if (isBlankProjectDraft) {
+                                    stringResource(R.string.project_hub_input_placeholder, activeProject.name)
+                                } else null,
+                            )
+                            conversationRefPreviewState.value?.let { (refId, embeddedTitle) ->
+                                ConversationReferencePreviewSheet(
+                                    show = conversationRefPreviewVisibleState.value,
+                                    info = agentState.conversationReferenceIndex[refId],
+                                    embeddedTitle = embeddedTitle,
+                                    onDismiss = { conversationRefPreviewVisibleState.value = false },
+                                    onJump = { conversationId ->
+                                        conversationRefPreviewVisibleState.value = false
+                                        selectConversation(conversationId)
+                                    },
                                 )
+                            }
                             }
                         }
                     }
@@ -1259,170 +775,643 @@ fun AgentAppRoot(
                             )
                         }
                     }
-                    entry<AppRoute.Workspace>(swipeDismiss = activeSwipeDismiss) {
-                        WorkspaceScreen(onBack = ::popRoute)
+                    entry<AppRoute.Tools>(swipeDismiss = activeSwipeDismiss) {
+                        AgentToolsScreen(
+                            state = toolsState,
+                            onAction = { action ->
+                                when (action) {
+                                    AgentToolsAction.NavigateBack -> popRoute()
+                                    AgentToolsAction.OpenBrowser -> openConversationBrowser()
+                                    AgentToolsAction.OpenWebToolsSettings -> pushRoute(AppRoute.WebToolsSettings)
+                                    AgentToolsAction.OpenImageGenSettings -> pushRoute(AppRoute.ImageGenSettings)
+                                    AgentToolsAction.OpenEnhancements -> pushRoute(AppRoute.SystemEnhance)
+                                    AgentToolsAction.OpenPermissions -> pushRoute(AppRoute.Permissions)
+                                }
+                            },
+                        )
                     }
-                    entry<AppRoute.Settings>(swipeDismiss = settingsEntrySwipeDismiss) {
-                        // 待设置页退栈转场彻底卸载后再清空右栏栈，避免滑出动画期间闪回占位态。
-                        DisposableEffect(Unit) {
-                            onDispose {
-                                if (AppRoute.Settings !in backStack) {
-                                    settingsDetailStack.clear()
+                    entry<AppRoute.WebToolsSettings>(swipeDismiss = activeSwipeDismiss) {
+                        WebToolsSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ImageGenSettings>(swipeDismiss = activeSwipeDismiss) {
+                        ImageGenSettingsScreen(
+                            onBack = ::popRoute,
+                            onOpenGallery = { pushRoute(AppRoute.ImageGenGallery) },
+                        )
+                    }
+                    entry<AppRoute.ImageGenGallery>(swipeDismiss = activeSwipeDismiss) {
+                        ImageGenGalleryScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.Subagents>(swipeDismiss = activeSwipeDismiss) {
+                        SubagentSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ConversationTitleSettings>(swipeDismiss = activeSwipeDismiss) {
+                        ConversationTitleSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.Skills>(swipeDismiss = activeSwipeDismiss) {
+                        LaunchedEffect(Unit) {
+                            skills.refreshSkills()
+                        }
+                        AgentSkillsScreen(
+                            state = skills.skillsState,
+                            onAction = { action ->
+                                when (action) {
+                                    AgentSkillsAction.NavigateBack -> popRoute()
+                                    is AgentSkillsAction.ImportZip -> skills.importSkillZip(action.uri)
+                                    AgentSkillsAction.ConfirmZipReplacement -> skills.confirmSkillZipReplacement()
+                                    AgentSkillsAction.CancelZipReplacement -> skills.cancelSkillZipReplacement()
+                                    AgentSkillsAction.DismissNotice -> skills.dismissSkillNotice()
+                                    is AgentSkillsAction.ToggleSkill -> skills.toggleSkill(action.skillId, action.enabled)
+                                    is AgentSkillsAction.DeleteSkill -> skills.deleteSkill(action.skillId)
+                                    is AgentSkillsAction.ReinstallBuiltin -> skills.reinstallBuiltin(action.skillId)
+                                }
+                            },
+                            onSkillsChanged = { skills.refreshSkills() },
+                        )
+                    }
+                    entry<AppRoute.Plugins>(swipeDismiss = activeSwipeDismiss) {
+                        val lifecycleOwner = LocalLifecycleOwner.current
+                        LaunchedEffect(Unit) {
+                            plugins.refresh()
+                        }
+                        DisposableEffect(lifecycleOwner) {
+                            val observer = LifecycleEventObserver { _, event ->
+                                if (event == Lifecycle.Event.ON_RESUME) {
+                                    plugins.refreshAuthStates()
                                 }
                             }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                         }
-                        val navigateFromSettings: (AppRoute) -> Unit = { route ->
-                            if (isSettingsDualPane && route.isSettingsDetailRoute()) {
-                                if (settingsDetailStack.size != 1 || settingsDetailStack.firstOrNull() != route) {
-                                    suppressDetailTransition = true
-                                    settingsDetailStack.clear()
-                                    settingsDetailStack.add(route)
+                        AgentPluginsScreen(
+                            state = plugins.uiState,
+                            onBack = ::popRoute,
+                            onSearchQueryChange = plugins::updateSearchQuery,
+                            onInstallBuiltinConnector = plugins::installBuiltinConnector,
+                            onCreateCustomConnector = { name, loginUrl, desc, desktopMode, onCreated ->
+                                plugins.createCustomWebConnector(name, loginUrl, desc, desktopMode) { createdId ->
+                                    onCreated(createdId)
                                 }
-                            } else {
-                                pushRoute(route)
+                            },
+                            onImportArchive = plugins::importArchive,
+                            onConfirmPending = plugins::confirmPendingInstall,
+                            onDismissPending = plugins::dismissPendingInstall,
+                            onTogglePlugin = plugins::togglePlugin,
+                            onOpenDetail = { pluginId -> pushRoute(AppRoute.PluginDetail(pluginId)) },
+                            onAskAiBuildPlugin = {
+                                createConversation()
+                                agentState.prefillDraft("请使用 plugin-builder 技能帮我制作一个 Eta 插件：")
+                            },
+                            onDismissNotice = plugins::dismissNotice,
+                            onOpenQuark = { pushRoute(AppRoute.QuarkDrive) },
+                            onOpenCloudDrives = { provider -> pushRoute(AppRoute.CloudDrives(provider)) },
+                        )
+                    }
+                    entry<AppRoute.QuarkDrive>(swipeDismiss = activeSwipeDismiss) {
+                        QuarkDriveScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.CloudDrives>(swipeDismiss = activeSwipeDismiss) { route ->
+                        CloudDrivesScreen(
+                            onBack = ::popRoute,
+                            onOpenQuark = { pushRoute(AppRoute.QuarkDrive) },
+                            initialProvider = route.provider,
+                        )
+                    }
+                    entry<AppRoute.PluginDetail>(swipeDismiss = activeSwipeDismiss) { route ->
+                        val lifecycleOwner = LocalLifecycleOwner.current
+                        DisposableEffect(lifecycleOwner, route.pluginId) {
+                            val observer = LifecycleEventObserver { _, event ->
+                                if (event == Lifecycle.Event.ON_RESUME) {
+                                    plugins.refreshAuthStates()
+                                }
                             }
+                            lifecycleOwner.lifecycle.addObserver(observer)
+                            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
                         }
-                        if (isSettingsDualPane) {
-                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-                                val paneSafeInsets = rememberHorizontalSafeInsets()
-                                val availableWidth = (maxWidth - paneSafeInsets.start - paneSafeInsets.end)
-                                    .coerceAtLeast(0.dp)
-                                val masterPaneWidth = calculateDualPaneMasterWidth(availableWidth) + paneSafeInsets.start
-                                val activeDetailDepth = settingsDetailStack.size
-                                val activeDetailRoute = settingsDetailStack.lastOrNull() as? AppRoute
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .background(MiuixTheme.colorScheme.surface),
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .width(masterPaneWidth)
-                                            .fillMaxHeight()
-                                            .clipToBounds(),
-                                    ) {
-                                        CompositionLocalProvider(
-                                            LocalHorizontalCutoutSides provides WindowInsetsSides.Start,
-                                            LocalShowTopBarBackButton provides true,
-                                        ) {
-                                            SettingsScreen(
-                                                context = context,
-                                                selectedRoute = activeDetailRoute,
-                                                onNavigate = navigateFromSettings,
-                                                onBack = ::popRoute,
-                                            )
-                                        }
-                                    }
-                                    Box(
-                                        modifier = Modifier
-                                            .width(DualPaneDividerWidth)
-                                            .fillMaxHeight()
-                                            .background(MiuixTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+                        val record = plugins.uiState.plugins.firstOrNull { it.manifest.id == route.pluginId }
+                        PluginDetailScreen(
+                            record = record,
+                            storageBytes = plugins.storageSizeBytes(route.pluginId),
+                            authConnected = plugins.uiState.authConnectedMap[route.pluginId] == true,
+                            hasSavedTokenField = { key -> plugins.hasSavedTokenField(route.pluginId, key) },
+                            notice = plugins.uiState.notice,
+                            onDismissNotice = plugins::dismissNotice,
+                            onBack = ::popRoute,
+                            onToggleEnabled = { enabled -> plugins.togglePlugin(route.pluginId, enabled) },
+                            onToggleSurface = { surface, enabled -> plugins.toggleSurface(route.pluginId, surface, enabled) },
+                            onOpenPanel = { panelId -> pushRoute(AppRoute.PluginPanel(route.pluginId, panelId)) },
+                            onOpenWebLogin = { loginUrl, desktopMode ->
+                                if (loginUrl.isNotBlank()) {
+                                    context.startActivity(
+                                        AgentBrowserActivity.createLoginIntent(
+                                            context = context,
+                                            sessionKey = "connector_login:${route.pluginId}",
+                                            initialUrl = loginUrl,
+                                            desktopMode = desktopMode,
+                                        ),
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .clipToBounds(),
-                                    ) {
-                                        CompositionLocalProvider(
-                                            LocalHorizontalCutoutSides provides WindowInsetsSides.End,
-                                            LocalShowTopBarBackButton provides (activeDetailDepth > 1),
-                                        ) {
-                                            if (settingsDetailStack.isEmpty()) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .fillMaxSize()
-                                                        .horizontalCutoutPadding(),
-                                                    contentAlignment = Alignment.Center,
-                                                ) {
-                                                    Text(
-                                                        text = stringResource(R.string.settings_select_item_hint),
-                                                        style = MiuixTheme.textStyles.body2,
-                                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                                    )
-                                                }
-                                            } else {
-                                                val detailTransition = if (suppressDetailTransition) {
-                                                    InstantNavTransition
-                                                } else {
-                                                    NavTransitions.MiuixDefault
-                                                }
-                                                val detailEffects = if (suppressDetailTransition) {
-                                                    NavDisplayEffects.None
-                                                } else {
-                                                    NavDisplayEffects(cornerClipRadius = 0.dp)
-                                                }
-                                                val detailSwipeDismiss = if (activeDetailDepth > 1) {
-                                                    activeSwipeDismiss
-                                                } else {
-                                                    NavSwipeDirection.None
-                                                }
-                                                val onDetailPush: (AppRoute) -> Unit = { target ->
-                                                    if (target.isSettingsDetailRoute()) {
-                                                        suppressDetailTransition = false
-                                                        detailNavigator.push(target)
-                                                    } else {
-                                                        pushRoute(target)
+                                }
+                            },
+                            onSaveTokenFields = { values -> plugins.saveTokenAuth(route.pluginId, values) },
+                            onDisconnectAuth = { plugins.disconnectAuth(route.pluginId) },
+                            onAskAiFixPlugin = { broken ->
+                                val dir = plugins.pluginDir(broken.manifest.id).absolutePath
+                                createConversation()
+                                agentState.prefillDraft(
+                                    "请使用 plugin-builder 技能帮我检查并修复插件「${broken.manifest.name}」（目录：$dir），最近报错：${broken.lastError.orEmpty()}",
+                                )
+                            },
+                            onUninstall = {
+                                plugins.uninstallPlugin(route.pluginId)
+                                popRoute()
+                            },
+                        )
+                    }
+                    entry<AppRoute.PluginPanel>(swipeDismiss = activeSwipeDismiss) { route ->
+                        LaunchedEffect(route.pluginId, route.panelId) {
+                            plugins.openPanel(route.pluginId, route.panelId)
+                        }
+                        PluginPanelScreen(
+                            state = plugins.panelState,
+                            pluginDir = plugins.pluginDir(route.pluginId),
+                            onBack = ::popRoute,
+                            onRefresh = { plugins.openPanel(route.pluginId, route.panelId) },
+                            onAction = plugins::dispatchPanelAction,
+                        )
+                    }
+                    entry<AppRoute.Characters>(swipeDismiss = activeSwipeDismiss) {
+                        LaunchedEffect(Unit) {
+                            characterStore.loadLibrary()
+                        }
+                        CharacterLibraryScreen(characterStore, { if (navigator.current() == AppRoute.Characters) pushRoute(it) }, ::popRoute)
+                    }
+                    entry<AppRoute.CharacterDetail>(swipeDismiss = activeSwipeDismiss) { route ->
+                        LaunchedEffect(route.characterId) {
+                            characterStore.loadDetail(route.characterId)
+                        }
+                        CharacterDetailScreen(route.characterId, characterStore, { if (navigator.current() == route) pushRoute(it) }, ::popRoute) { binding, greeting ->
+                            if (navigator.current() == route) {
+                                agentState.startCharacterConversation(binding, greeting)
+                                conversationPaneOpen = false
+                                navigator.popToHome()
+                                // 开始新故事直接呈现首页；重置导航呈现态，避免多层退栈扫过角色列表。
+                                navigationResetKey++
+                            }
+                        }
+                    }
+                    entry<AppRoute.CharacterEditor>(swipeDismiss = activeSwipeDismiss) { route ->
+                        LaunchedEffect(route.characterId) {
+                            characterStore.loadEditor(route.characterId)
+                        }
+                        CharacterEditorScreen(route.characterId, characterStore, ::popRoute) { id ->
+                            if (navigator.current() == route) navigator.replace(AppRoute.CharacterDetail(id))
+                        }
+                    }
+                    entry<AppRoute.CharacterPersona>(swipeDismiss = activeSwipeDismiss) {
+                        LaunchedEffect(Unit) {
+                            characterStore.loadPersona()
+                        }
+                        CharacterPersonaScreen(characterStore) {
+                            if (navigator.current() == AppRoute.CharacterPersona) popRoute()
+                        }
+                    }
+                    entry<AppRoute.CharacterMemory>(swipeDismiss = activeSwipeDismiss) { route ->
+                        LaunchedEffect(route.characterId) {
+                            characterStore.loadMemory(route.characterId)
+                        }
+                        CharacterMemoryScreen(route.characterId, characterStore, ::popRoute)
+                    }
+                    entry<AppRoute.LoreBooks>(swipeDismiss = activeSwipeDismiss) {
+                        LoreBooksScreen(
+                            onBack = ::popRoute,
+                            onOpenBook = { bookId -> pushRoute(AppRoute.LoreBookDetail(bookId)) },
+                        )
+                    }
+                    entry<AppRoute.LoreBookDetail>(swipeDismiss = activeSwipeDismiss) { route ->
+                        LoreBookDetailScreen(
+                            bookId = route.bookId,
+                            onBack = ::popRoute,
+                            onEditEntry = { entryId -> pushRoute(AppRoute.LoreEntryEditor(route.bookId, entryId)) },
+                        )
+                    }
+                    entry<AppRoute.LoreEntryEditor>(swipeDismiss = activeSwipeDismiss) { route ->
+                        LoreEntryEditorScreen(
+                            bookId = route.bookId,
+                            entryId = route.entryId,
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.RegexRules>(swipeDismiss = activeSwipeDismiss) {
+                        RegexRulesScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.QuickMessages>(swipeDismiss = activeSwipeDismiss) {
+                        QuickMessagesScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.Permissions>(swipeDismiss = activeSwipeDismiss) {
+                        LaunchedEffect(Unit) {
+                            permissionHealth.refreshPermissionHealth()
+                        }
+                        PermissionHealthScreen(
+                            state = permissionHealth.permissionHealthState,
+                            onAction = { action ->
+                                when (action) {
+                                    PermissionHealthAction.NavigateBack -> popRoute()
+                                    is PermissionHealthAction.OpenItemAction -> {
+                                        when (action.itemId) {
+                                            LOCAL_NETWORK_PERMISSION_ITEM_ID -> requestLocalNetworkPermission()
+                                            "calendar" -> runCatching {
+                                                locationPermissionLauncher.launch(io.github.mangi.eta.agent.device.CalendarPermissions.requested)
+                                            }.onFailure { openAppDetailsSettings(context) }
+                                            "notification_policy" -> openSettingsWithFallback(
+                                                context,
+                                                Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS),
+                                            )
+                                            "accessibility" -> openSettingsWithFallback(
+                                                context,
+                                                Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS),
+                                            )
+                                            "overlay" -> openSettingsWithFallback(
+                                                context,
+                                                Intent(
+                                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                    Uri.parse("package:${context.packageName}"),
+                                                ),
+                                            )
+                                            "background" -> {
+                                                val pkg = context.packageName
+                                                val appLabel = context.getString(R.string.app_name)
+                                                if (RootAccess.isGranted && Build.MANUFACTURER.lowercase() in setOf("oppo", "realme", "oneplus")) {
+                                                    uiScope.launch(Dispatchers.IO) {
+                                                        val cmdResult = runCatching {
+                                                            BoundedRootCommandExecutor(AndroidAgentLogger).use {
+                                                                it.execute(
+                                                                    "am start --user current -n " +
+                                                                        "com.oplus.battery/com.oplus.powermanager.fuelgaue.PowerControlActivity " +
+                                                                        "--es title ${shellSingleQuote(appLabel)} " +
+                                                                        "--es pkgName ${shellSingleQuote(pkg)} --es drainType APP",
+                                                                )
+                                                            }
+                                                        }.getOrNull()
+                                                        if (cmdResult?.ok != true) {
+                                                            withContext(Dispatchers.Main) {
+                                                                openSettingsWithFallback(
+                                                                    context,
+                                                                    Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                                                                )
+                                                            }
+                                                        }
                                                     }
-                                                }
-                                                val onDetailPop: () -> Unit = {
-                                                    suppressDetailTransition = false
-                                                    if (!detailNavigator.pop()) {
-                                                        popRoute()
-                                                    }
-                                                }
-                                                val onDetailReplace: (AppRoute) -> Unit = { target ->
-                                                    if (target.isSettingsDetailRoute()) {
-                                                        suppressDetailTransition = false
-                                                        detailNavigator.replace(target)
-                                                    } else {
-                                                        suppressNavTransition = false
-                                                        navigator.replace(target)
-                                                    }
-                                                }
-                                                NavDisplay(
-                                                    backStack = settingsDetailStack,
-                                                    onBack = onDetailPop,
-                                                    transition = detailTransition,
-                                                    effects = detailEffects,
-                                                ) {
-                                                    registerSecondaryEntries(
-                                                        swipeDismiss = detailSwipeDismiss,
-                                                        currentRoute = detailNavigator::current,
-                                                        onPush = onDetailPush,
-                                                        onPop = onDetailPop,
-                                                        onReplace = onDetailReplace,
-                                                        // 按具体路由层级决定返回按钮，避免三级页推入/退出动画中根详情页顶栏跳变。
-                                                        showTopBarBackButton = { route ->
-                                                            settingsDetailStack.firstOrNull() != route
-                                                        },
+                                                } else {
+                                                    openSettingsWithFallback(
+                                                        context,
+                                                        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
                                                     )
                                                 }
                                             }
+                                            "app_list" -> openAppDetailsSettings(context)
+                                            "location" -> {
+                                                when (DeviceLocationProvider.accessState(context)) {
+                                                    DeviceLocationProvider.AccessState.DENIED -> {
+                                                        runCatching {
+                                                            locationPermissionLauncher.launch(
+                                                                arrayOf(
+                                                                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                                                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                                                ),
+                                                            )
+                                                        }.onFailure { openAppDetailsSettings(context) }
+                                                    }
+                                                    DeviceLocationProvider.AccessState.FOREGROUND_ONLY -> openAppDetailsSettings(context)
+                                                    DeviceLocationProvider.AccessState.DISABLED -> openSettingsWithFallback(
+                                                        context,
+                                                        Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+                                                    )
+                                                    DeviceLocationProvider.AccessState.AVAILABLE -> {
+                                                        permissionHealth.refreshPermissionHealth()
+                                                    }
+                                                }
+                                            }
+                                            "notification_history" -> openSettingsWithFallback(
+                                                context,
+                                                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS),
+                                            )
+                                            "usage_access" -> openSettingsWithFallback(
+                                                context,
+                                                Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS),
+                                            )
+                                            "notifications" -> openSettingsWithFallback(
+                                                context,
+                                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                                            )
+                                            "root" -> pushRoute(AppRoute.SystemEnhance)
                                         }
                                     }
                                 }
-                            }
-                        } else {
-                            SettingsScreen(
-                                context = context,
-                                onNavigate = navigateFromSettings,
-                                onBack = ::popRoute,
-                            )
-                        }
+                            },
+                        )
                     }
-                    registerSecondaryEntries(
-                        swipeDismiss = activeSwipeDismiss,
-                        currentRoute = navigator::current,
-                        onPush = { route -> pushRoute(route) },
-                        onPop = ::popRoute,
-                        onReplace = { route ->
-                            suppressNavTransition = false
-                            navigator.replace(route)
-                        },
-                    )
+                    entry<AppRoute.SystemEnhance>(swipeDismiss = activeSwipeDismiss) {
+                        SystemEnhanceScreen(
+                            onAction = { action ->
+                                when (action) {
+                                    AgentSystemEnhanceAction.NavigateBack -> popRoute()
+                                    AgentSystemEnhanceAction.RequestRoot -> { RootAccess.request(context) }
+                                    AgentSystemEnhanceAction.RefreshRoot -> { RootAccess.refresh(context) }
+                                }
+                            },
+                        )
+                    }
+                    entry<AppRoute.Workspace>(swipeDismiss = activeSwipeDismiss) {
+                        WorkspaceScreen(onBack = ::popRoute, onNavigate = { route -> pushRoute(route) })
+                    }
+                    entry<AppRoute.Settings>(swipeDismiss = activeSwipeDismiss) {
+                        SettingsScreen(
+                            context = context,
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute
+                        )
+                    }
+                    entry<AppRoute.SpeechSettings>(swipeDismiss = activeSwipeDismiss) {
+                        SpeechSettingsScreen(
+                            onBack = ::popRoute,
+                            onNavigate = { route -> pushRoute(route) },
+                        )
+                    }
+                    entry<AppRoute.SpeechRecognition>(swipeDismiss = activeSwipeDismiss) {
+                        SpeechRecognitionScreen(
+                            onBack = ::popRoute,
+                            onOpenOss = { pushRoute(AppRoute.SpeechOss) },
+                        )
+                    }
+                    entry<AppRoute.SpeechSynthesis>(swipeDismiss = activeSwipeDismiss) {
+                        SpeechSynthesisScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.SpeechOss>(swipeDismiss = activeSwipeDismiss) {
+                        SpeechOssScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.OverlaySettings>(swipeDismiss = activeSwipeDismiss) {
+                        OverlaySettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.CommanderMode>(swipeDismiss = activeSwipeDismiss) {
+                        CommanderModeScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.AppearanceSettings>(swipeDismiss = activeSwipeDismiss) {
+                        AppearanceSettingsScreen(
+                            onBack = ::popRoute,
+                            onOpenAppIconSettings = { pushRoute(AppRoute.AppIconSettings) },
+                        )
+                    }
+                    entry<AppRoute.AppIconSettings>(swipeDismiss = activeSwipeDismiss) {
+                        AppIconSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.TokenUsage>(swipeDismiss = activeSwipeDismiss) {
+                        TokenUsageScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.SelfHelpDoctor>(swipeDismiss = activeSwipeDismiss) {
+                        SelfHelpDoctorScreen(
+                            onStartDoctorDiagnosis = { prompt ->
+                                createConversation()
+                                requestExecutionNotifications()
+                                agentState.sendCurrentMessage(prompt)
+                            },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.FeatureOverview>(swipeDismiss = activeSwipeDismiss) {
+                        FeatureOverviewScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.MultimodalSettings>(swipeDismiss = activeSwipeDismiss) {
+                        MultimodalSettingsScreen(
+                            onBack = ::popRoute,
+                            onNavigate = { route -> pushRoute(route) },
+                        )
+                    }
+                    entry<AppRoute.RoleplaySettings>(swipeDismiss = activeSwipeDismiss) {
+                        RoleplaySettingsScreen(
+                            onBack = ::popRoute,
+                            onNavigate = { route -> pushRoute(route) },
+                        )
+                    }
+                    entry<AppRoute.DataBackup>(swipeDismiss = activeSwipeDismiss) {
+                        DataBackupScreen(
+                            context = context,
+                            onBack = ::popRoute,
+                            onExport = agentState::exportBackup,
+                            onImport = agentState::importBackup,
+                            onInspectPreview = agentState::inspectBackupPreview,
+                        )
+                    }
+                    entry<AppRoute.Memory>(swipeDismiss = activeSwipeDismiss) {
+                        LaunchedEffect(Unit) {
+                            memory.refreshMemory()
+                        }
+                        AgentMemoryScreen(
+                            state = memory.memoryState,
+                            onAction = { action ->
+                                when (action) {
+                                    AgentMemoryAction.NavigateBack -> popRoute()
+                                    is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
+                                    is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
+                                    AgentMemoryAction.Save -> memory.saveMemory()
+                                    AgentMemoryAction.Clear -> memory.clearMemory()
+                                    AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
+                                    is AgentMemoryAction.SetInjectBudget -> memory.setInjectBudget(action.chars)
+                                    is AgentMemoryAction.DeleteEntry ->
+                                        memory.deleteMemoryEntry(action.category, action.key, action.text)
+                                }
+                            },
+                            // 记忆地图数据来自侧栏同一份会话索引（标题+预览），
+                            // 点节点走 selectConversation 跳回原对话并回主舞台。
+                            conversations = agentState.conversationPaneState.conversations.map {
+                                MemoryMapGraph.ConversationTopic(
+                                    conversationId = it.id,
+                                    title = it.title,
+                                    preview = it.preview,
+                                    updatedAtMillis = it.updatedAtMillis,
+                                )
+                            },
+                            onOpenConversation = { conversationId ->
+                                selectConversation(conversationId)
+                            },
+                        )
+                    }
+                    entry<AppRoute.MemoryMap>(swipeDismiss = activeSwipeDismiss) {
+                        LaunchedEffect(Unit) {
+                            memory.refreshMemory()
+                        }
+                        AgentMemoryScreen(
+                            state = memory.memoryState,
+                            onAction = { action ->
+                                when (action) {
+                                    AgentMemoryAction.NavigateBack -> popRoute()
+                                    is AgentMemoryAction.ToggleEnabled -> memory.setMemoryEnabled(action.enabled)
+                                    is AgentMemoryAction.DraftChanged -> memory.updateMemoryDraft(action.content)
+                                    AgentMemoryAction.Save -> memory.saveMemory()
+                                    AgentMemoryAction.Clear -> memory.clearMemory()
+                                    AgentMemoryAction.DismissNotice -> memory.dismissMemoryNotice()
+                                    is AgentMemoryAction.SetInjectBudget -> memory.setInjectBudget(action.chars)
+                                    is AgentMemoryAction.DeleteEntry ->
+                                        memory.deleteMemoryEntry(action.category, action.key, action.text)
+                                }
+                            },
+                            conversations = agentState.conversationPaneState.conversations.map {
+                                MemoryMapGraph.ConversationTopic(
+                                    conversationId = it.id,
+                                    title = it.title,
+                                    preview = it.preview,
+                                    updatedAtMillis = it.updatedAtMillis,
+                                )
+                            },
+                            onOpenConversation = { conversationId ->
+                                selectConversation(conversationId)
+                            },
+                            startInMap = true,
+                        )
+                    }
+                    entry<AppRoute.LinuxEnvironment>(swipeDismiss = activeSwipeDismiss) {
+                        LinuxEnvironmentScreen(
+                            context = context,
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.SharedFolders>(swipeDismiss = activeSwipeDismiss) {
+                        SharedFoldersScreen(
+                            context = context,
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.LinuxFiles>(swipeDismiss = activeSwipeDismiss) { route ->
+                        LinuxFilesScreen(
+                            context = context,
+                            distribution = route.distribution,
+                            onBack = ::popRoute,
+                            onNavigate = { target -> pushRoute(target) },
+                            initialFilePath = route.openPath,
+                        )
+                    }
+                    entry<AppRoute.InstallLog>(swipeDismiss = activeSwipeDismiss) { route ->
+                        InstallLogScreen(targetId = route.targetId, onBack = ::popRoute)
+                    }
+                    entry<AppRoute.CustomLinuxTools>(swipeDismiss = activeSwipeDismiss) {
+                        CustomLinuxToolsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ModelProviders>(swipeDismiss = activeSwipeDismiss) {
+                        ModelProviderListScreen(
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute
+                        )
+                    }
+                    entry<AppRoute.CommunityCatalog>(swipeDismiss = activeSwipeDismiss) {
+                        CommunityCatalogScreen(
+                            store = communityCatalogStore,
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.CommunityCatalogProvider>(swipeDismiss = activeSwipeDismiss) { route ->
+                        CommunityCatalogProviderScreen(
+                            catalogId = route.catalogId,
+                            store = communityCatalogStore,
+                            onImported = { providerId -> navigator.replace(AppRoute.ModelProviderDetail(providerId)) },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.McpServers>(swipeDismiss = activeSwipeDismiss) {
+                        McpServersScreen(
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.McpServerDetail>(swipeDismiss = activeSwipeDismiss) { route ->
+                        McpServerDetailScreen(
+                            serverId = route.serverId,
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.ScheduledTasks>(swipeDismiss = activeSwipeDismiss) {
+                        ScheduledTasksScreen(
+                            onNavigate = { route -> pushRoute(route) },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.ConditionalWorkflows>(swipeDismiss = activeSwipeDismiss) {
+                        ConditionalWorkflowScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.PatrolSettings>(swipeDismiss = activeSwipeDismiss) {
+                        PatrolSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.AllInSettings>(swipeDismiss = activeSwipeDismiss) {
+                        AllInSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.AppInspectSettings>(swipeDismiss = activeSwipeDismiss) {
+                        AppInspectSettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.VirtualDisplaySettings>(swipeDismiss = activeSwipeDismiss) {
+                        VirtualDisplaySettingsScreen(onBack = ::popRoute)
+                    }
+                    entry<AppRoute.ScheduledTaskDetail>(swipeDismiss = activeSwipeDismiss) { route ->
+                        ScheduledTaskDetailScreen(
+                            taskId = route.taskId,
+                            onNavigate = { target -> pushRoute(target) },
+                            onOpenRun = { run, task, isLive ->
+                                val archiveKey = run.archiveConversationKey?.takeIf { it.isNotBlank() }
+                                    ?: return@ScheduledTaskDetailScreen
+                                uiScope.launch {
+                                    val opened = agentState.openScheduledTaskRun(
+                                        runId = run.id,
+                                        archiveConversationKey = archiveKey,
+                                        taskTitle = task.name,
+                                        taskPrompt = task.prompt,
+                                        isRunning = isLive,
+                                    )
+                                    if (opened) {
+                                        focusManager.clearFocus()
+                                        conversationPaneOpen = false
+                                        navigator.popToHome()
+                                        navigationResetKey++
+                                    } else {
+                                        Toast.makeText(
+                                            context,
+                                            resources.getString(R.string.ui_misc_scheduled_run_no_conversation),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                }
+                            },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.ScheduledTaskEditor>(swipeDismiss = activeSwipeDismiss) { route ->
+                        ScheduledTaskEditorScreen(
+                            taskId = route.taskId,
+                            presetId = route.presetId,
+                            onSaved = { savedId ->
+                                if (route.taskId.isNullOrBlank()) {
+                                    navigator.replace(AppRoute.ScheduledTaskDetail(savedId))
+                                } else {
+                                    popRoute()
+                                }
+                            },
+                            onBack = ::popRoute,
+                        )
+                    }
+                    entry<AppRoute.ModelProviderDetail>(swipeDismiss = activeSwipeDismiss) { route ->
+                        ModelProviderDetailScreen(
+                            providerId = route.providerId,
+                            highlightModelId = route.highlightModelId,
+                            onBack = ::popRoute
+                        )
+                    }
+                    entry<AppRoute.ModelProviderNew>(swipeDismiss = activeSwipeDismiss) { route ->
+                        ModelProviderDetailScreen(
+                            newType = route.providerType,
+                            onBack = ::popRoute
+                        )
+                    }
             }
+        }
         }
     }
 
@@ -1448,6 +1437,58 @@ fun AgentAppRoot(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+        }
+    }
+
+    var retainedCopyableMessage by remember { mutableStateOf<String?>(null) }
+    copyableMessage?.let { retainedCopyableMessage = it }
+    GlassDialog(
+        show = copyableMessage != null,
+        backdrop = sceneBackdrop,
+        title = stringResource(R.string.message_detail_title),
+        onDismissRequest = { copyableMessage = null },
+        onDismissFinished = { if (copyableMessage == null) retainedCopyableMessage = null },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                text = retainedCopyableMessage.orEmpty(),
+                style = MiuixTheme.textStyles.body2,
+                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = stringResource(R.string.ui_copy_4edd1d),
+                    onClick = {
+                        val message = retainedCopyableMessage ?: return@TextButton
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                            ClipData.newPlainText("Next Message", message),
+                        )
+                        Toast.makeText(
+                            context.applicationContext,
+                            context.getString(R.string.copy_copied),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        copyableMessage = null
+                    },
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = stringResource(R.string.ui_misc_got_it),
+                    onClick = { copyableMessage = null },
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 
@@ -1525,59 +1566,6 @@ fun AgentAppRoot(
         )
     }
 
-    var retainedBatchDelete by remember { mutableStateOf<BatchConversationDeleteRequest?>(null) }
-    conversationBatchDeleteTarget?.let { retainedBatchDelete = it }
-    val batchDeleteCount = retainedBatchDelete?.conversations?.size ?: 0
-    val batchHasActiveRun = retainedBatchDelete?.conversations?.any { it.isActiveRun } == true
-    val batchDeleteSummary = if (batchDeleteCount > 0) {
-        pluralStringResource(
-            if (batchHasActiveRun) {
-                R.plurals.conversation_batch_delete_active_body
-            } else {
-                R.plurals.conversation_batch_delete_body
-            },
-            batchDeleteCount,
-            batchDeleteCount,
-        )
-    } else {
-        ""
-    }
-    GlassDialog(
-        show = conversationBatchDeleteTarget != null,
-        backdrop = sceneBackdrop,
-        title = pluralStringResource(
-            R.plurals.conversation_batch_delete_title,
-            batchDeleteCount.coerceAtLeast(1),
-            batchDeleteCount,
-        ),
-        summary = batchDeleteSummary,
-        onDismissRequest = { conversationBatchDeleteTarget = null },
-        onDismissFinished = { if (conversationBatchDeleteTarget == null) retainedBatchDelete = null },
-    ) {
-        DialogActions(
-            confirmText = stringResource(
-                if (batchHasActiveRun) {
-                    R.string.conversation_stop_and_delete
-                } else {
-                    R.string.action_delete
-                },
-            ),
-            destructive = true,
-            onCancel = { conversationBatchDeleteTarget = null },
-            onConfirm = {
-                retainedBatchDelete?.let { request ->
-                    val ids = request.conversations.mapTo(linkedSetOf()) { it.id }
-                    if ((backStack.lastOrNull() as? AppRoute.Browser)?.sessionKey in ids) {
-                        navigator.popToHome()
-                    }
-                    agentState.deleteConversations(ids)
-                    request.onConfirmed()
-                }
-                conversationBatchDeleteTarget = null
-            },
-        )
-    }
-
     var retainedDeleteMessage by remember { mutableStateOf<MessageMutationTarget?>(null) }
     messageDeleteTarget?.let { retainedDeleteMessage = it }
     val deleteMessageSummary = retainedDeleteMessage?.let { target ->
@@ -1646,6 +1634,81 @@ fun AgentAppRoot(
         )
     }
 
+    val activeCrash = unreadCrash ?: retainedCrash
+    GlassDialog(
+        show = unreadCrash != null,
+        backdrop = sceneBackdrop,
+        title = stringResource(R.string.crash_resume_dialog_title),
+        summary = activeCrash?.let { summary ->
+            stringResource(R.string.crash_resume_dialog_summary, summary.headline)
+        },
+        onDismissRequest = {
+            CrashReportStore.markUnreadCrashHandled(context)
+            unreadCrash = null
+        },
+        onDismissFinished = { if (unreadCrash == null) retainedCrash = null },
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    text = stringResource(R.string.crash_action_copy),
+                    onClick = {
+                        val report = activeCrash ?: return@TextButton
+                        context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
+                            ClipData.newPlainText("Next Crash Report", report.reportText),
+                        )
+                        Toast.makeText(
+                            context.applicationContext,
+                            context.getString(R.string.crash_copied_toast),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        CrashReportStore.markUnreadCrashHandled(context)
+                        unreadCrash = null
+                    },
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    text = stringResource(R.string.crash_action_share),
+                    onClick = {
+                        val report = activeCrash ?: return@TextButton
+                        val shareIntent = CrashReportStore.createShareDiagnosticIntent(context, report.reportText)
+                        if (shareIntent != null) {
+                            runCatching {
+                                context.startActivity(
+                                    Intent.createChooser(shareIntent, context.getString(R.string.crash_action_share)),
+                                )
+                            }.onFailure {
+                                Toast.makeText(
+                                    context.applicationContext,
+                                    context.getString(R.string.crash_share_failed),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                        CrashReportStore.markUnreadCrashHandled(context)
+                        unreadCrash = null
+                    },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            TextButton(
+                text = stringResource(R.string.crash_resume_dismiss),
+                onClick = {
+                    CrashReportStore.markUnreadCrashHandled(context)
+                    unreadCrash = null
+                },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+
     val activeEditor = projectEditorRequest
     ProjectEditorSheet(
         show = activeEditor != null,
@@ -1666,9 +1729,8 @@ fun AgentAppRoot(
                     moveConversationIds = request.moveConversationIdsAfterCreate,
                     onCreated = { created ->
                         if (request.openAfterCreate) {
-                            settingsDetailStack.clear()
                             navigator.popToHome()
-                            closeConversationPane(animate = false)
+                            conversationPaneOpen = false
                         }
                         if (request.moveConversationIdsAfterCreate.isNotEmpty()) {
                             Toast.makeText(
@@ -1781,38 +1843,6 @@ private val CorePermissionAttentionIds = setOf(
     "notifications",
 )
 
-private fun startActivityIfAvailable(context: Context, intent: Intent): Boolean =
-    try {
-        context.startActivity(intent)
-        true
-    } catch (_: ActivityNotFoundException) {
-        false
-    }
-
-private fun openAppDetailsSettings(context: Context) {
-    startActivityIfAvailable(
-        context,
-        Intent(
-            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.parse("package:${context.packageName}"),
-        ),
-    )
-}
-
-private fun Context.findActivity(): Activity? {
-    var current: Context = this
-    while (current is ContextWrapper) {
-        if (current is Activity) return current
-        current = current.baseContext
-    }
-    return null
-}
-
-private data class BatchConversationDeleteRequest(
-    val conversations: List<ConversationSummaryUi>,
-    val onConfirmed: () -> Unit,
-)
-
 private data class ProjectEditorRequest(
     val editingProject: Project?,
     val openAfterCreate: Boolean = true,
@@ -1830,86 +1860,36 @@ private data class MessageMutationTarget(
     val laterTurnCount: Int,
 )
 
-// 保持根路由被覆盖页 alpha 恒为 1f（由 NavDisplayEffects.dimAmount 统一叠加黑幕压暗）：
-// 若对含 LayerBackdrop + AGSL 渐进模糊的首页施加 0.9~1.0 alpha，转场结束拆除离屏层会导致深色侧栏颜色/亮度轻微闪跳。
-private val RootOpaqueSlideTransition: NavTransition = navGraphicsTransition(opaqueDepth = 1f) { scope ->
-    val width = scope.layoutSize.width.toFloat()
-    val d = scope.relativeDepth
-    val rtl = scope.layoutDirection == LayoutDirection.Rtl
-    if (d <= 0f) {
-        translationX = ((if (rtl) -1f else 1f) * (-d).coerceIn(0f, 1f) * width).fastRoundToInt().toFloat()
-    } else {
-        translationX = (if (rtl) 1f else -1f) * d.coerceIn(0f, 1f) * width * 0.25f
-    }
-}
+private fun shellSingleQuote(value: String): String =
+    "'" + value.replace("'", "'\"'\"'") + "'"
 
-private val InstantNavTransition: NavTransition = navGraphicsTransition(
-    opaqueDepth = 1f,
-    dismissDirection = NavSwipeDirection.None,
-    motion = NavMotion(
-        programmatic = NavSettleSpec.Tween(durationMillis = 0, easing = LinearEasing),
-    ),
-) {}
-
-private inline fun <reified T : AppRoute> NavEntryBuilder.secondaryEntry(
-    swipeDismiss: NavSwipeDirection?,
-    noinline showTopBarBackButton: (AppRoute) -> Boolean,
-    noinline content: @Composable (T) -> Unit,
+private fun openSettingsWithFallback(
+    context: android.content.Context,
+    primaryIntent: Intent,
 ) {
-    entry<T>(swipeDismiss = swipeDismiss) { route ->
-        CompositionLocalProvider(
-            LocalShowTopBarBackButton provides showTopBarBackButton(route),
-        ) {
-            content(route)
-        }
+    val launched = runCatching {
+        context.startActivity(primaryIntent)
+        true
+    }.getOrDefault(false)
+    if (!launched) {
+        openAppDetailsSettings(context)
     }
 }
 
-internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
-    AppRoute.Home,
-    is AppRoute.Browser,
-    AppRoute.Terminal,
-    AppRoute.Workspace,
-    AppRoute.Settings,
-    -> false
-
-    AppRoute.Tools,
-    AppRoute.WebToolsSettings,
-    AppRoute.ImageGenSettings,
-    AppRoute.ImageGenGallery,
-    AppRoute.Skills,
-    AppRoute.ScheduledTasks,
-    is AppRoute.ScheduledTaskDetail,
-    is AppRoute.ScheduledTaskEditor,
-    AppRoute.Subagents,
-    AppRoute.ConversationTitleSettings,
-    AppRoute.AssistantOverlaySettings,
-    AppRoute.Characters,
-    is AppRoute.CharacterDetail,
-    is AppRoute.CharacterEditor,
-    AppRoute.CharacterPersona,
-    is AppRoute.CharacterMemory,
-    AppRoute.Permissions,
-    AppRoute.SystemEnhance,
-    AppRoute.AppearanceSettings,
-    AppRoute.SpeechSettings,
-    AppRoute.SpeechRecognition,
-    AppRoute.SpeechSynthesis,
-    AppRoute.SpeechOss,
-    AppRoute.DataBackup,
-    AppRoute.Memory,
-    AppRoute.LinuxEnvironment,
-    AppRoute.SharedFolders,
-    is AppRoute.LinuxFiles,
-    AppRoute.ModelProviders,
-    AppRoute.CommunityCatalog,
-    is AppRoute.CommunityCatalogProvider,
-    AppRoute.McpServers,
-    is AppRoute.McpServerDetail,
-    AppRoute.McpServerHost,
-    AppRoute.McpServerCalls,
-    is AppRoute.ModelProviderDetail,
-    is AppRoute.ModelProviderNew,
-    is AppRoute.ModelEditor,
-    -> true
+private fun openAppDetailsSettings(context: android.content.Context) {
+    runCatching {
+        context.startActivity(
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:${context.packageName}"),
+            ),
+        )
+    }.onFailure { throwable ->
+        AndroidAgentLogger.warn("Open app details failed: type=${throwable.safeLogType()}")
+        Toast.makeText(
+            context.applicationContext,
+            context.getString(R.string.permission_open_settings_failed),
+            Toast.LENGTH_SHORT,
+        ).show()
+    }
 }

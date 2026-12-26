@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.provider.Settings
 
+/** 已废弃：「数字助理应用」设置入口已删除，无调用方；保留待后续整体清理。 */
 internal object AssistantRoleHelper {
     fun buildSystemSettingsIntents(): List<Intent> = listOf(
         Intent(Settings.ACTION_VOICE_INPUT_SETTINGS),

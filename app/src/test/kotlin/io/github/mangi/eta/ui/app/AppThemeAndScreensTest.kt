@@ -36,7 +36,6 @@ import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
 import io.github.mangi.eta.agent.overlay.ui.AgentResultCard
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
-import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
@@ -61,7 +60,7 @@ import io.github.mangi.eta.ui.screens.enhance.SystemEnhanceScreen
 import io.github.mangi.eta.ui.screens.mcp.McpServersScreen
 import io.github.mangi.eta.ui.screens.memory.AgentMemoryScreen
 import io.github.mangi.eta.ui.screens.permissions.PermissionHealthScreen
-import io.github.mangi.eta.ui.screens.settings.AssistantOverlaySettingsScreen
+import io.github.mangi.eta.ui.screens.settings.OverlaySettingsScreen
 import io.github.mangi.eta.ui.screens.settings.ConversationTitleSettingsScreen
 import io.github.mangi.eta.ui.screens.skills.AgentSkillsScreen
 import io.github.mangi.eta.ui.screens.subagent.SubagentSettingsScreen
@@ -138,7 +137,6 @@ class AppThemeAndScreensTest {
             view.setContent {
                 AgentAppTheme(
                     appearance = appearance,
-                    provideGlassHost = true,
                     onResolvedDarkModeChange = { resolvedDark = it },
                 ) {
                     var draftText by rememberSaveable { mutableStateOf("initial-draft") }
@@ -173,17 +171,6 @@ class AppThemeAndScreensTest {
             assertEquals("edited-draft-1", latestDraft)
             assertEquals(baseDensity, pageDensity, 0.001f)
             assertEquals(baseDensity, activity.resources.displayMetrics.density, 0.001f)
-
-            appearance = appearance.copy(densityScale = 0.9f)
-            settle()
-
-            assertEquals(1, mountCount)
-            assertEquals("edited-draft-1", latestDraft)
-            assertEquals(baseDensity * 0.9f, pageDensity, 0.001f)
-            assertEquals(baseDensity, activity.resources.displayMetrics.density, 0.001f)
-            assertEquals(0.8f, normalizeAppearanceDensityScale(0.5f), 0.001f)
-            assertEquals(1.1f, normalizeAppearanceDensityScale(1.5f), 0.001f)
-            assertEquals(1f, normalizeAppearanceDensityScale(Float.NaN), 0.001f)
         } finally {
             recomposer.cancel()
             scope.cancel()
@@ -276,8 +263,9 @@ class AppThemeAndScreensTest {
                             11 -> DataBackupScreen(
                                 context = activity,
                                 onBack = { backPressedCount++ },
-                                onExport = { error("unused") },
-                                onImport = { error("unused") },
+                                onExport = { _, _ -> error("unused") },
+                                onImport = { _, _ -> error("unused") },
+                                onInspectPreview = { error("unused") },
                             )
                             12 -> AgentMemoryScreen(state = memoryState, onAction = {})
                             13 -> SpeechSettingsScreen(onBack = { backPressedCount++ }, onNavigate = {})
@@ -304,7 +292,7 @@ class AppThemeAndScreensTest {
                             )
                             27 -> AgentAppRoot()
                             28 -> ConversationTitleSettingsScreen(onBack = { backPressedCount++ })
-                            29 -> AssistantOverlaySettingsScreen(onBack = { backPressedCount++ })
+                            29 -> OverlaySettingsScreen(onBack = { backPressedCount++ })
                         }
                     }
                 }

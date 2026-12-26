@@ -80,14 +80,7 @@ internal class CharacterLibraryStore(
     private var memorySnapshot: AgentMemorySnapshot? = null
     /** 收藏置顶，其余按最近更新排列；搜索同时匹配名称与标签。 */
     val filteredCharacters: List<CharacterProfile>
-        get() {
-            val term = query.trim()
-            return characters.filter {
-                term.isEmpty() ||
-                    it.card.name.contains(term, ignoreCase = true) ||
-                    it.card.tags.any { tag -> tag.contains(term, ignoreCase = true) }
-            }.sortedWith(compareByDescending<CharacterProfile> { it.card.favorite }.thenByDescending { it.updatedAt })
-        }
+        get() = filterCharacterLibrary(characters, query)
 
     fun loadLibrary() {
         isLoadingLibrary = true
@@ -452,4 +445,14 @@ internal class CharacterLibraryStore(
     }
 
     private suspend fun <T> io(block: suspend () -> T): T = withContext(Dispatchers.IO) { block() }
+}
+
+/** 收藏置顶，其余按最近更新排列；搜索同时匹配名称与标签。 */
+internal fun filterCharacterLibrary(characters: List<CharacterProfile>, query: String): List<CharacterProfile> {
+    val term = query.trim()
+    return characters.filter {
+        term.isEmpty() ||
+            it.card.name.contains(term, ignoreCase = true) ||
+            it.card.tags.any { tag -> tag.contains(term, ignoreCase = true) }
+    }.sortedWith(compareByDescending<CharacterProfile> { it.card.favorite }.thenByDescending { it.updatedAt })
 }

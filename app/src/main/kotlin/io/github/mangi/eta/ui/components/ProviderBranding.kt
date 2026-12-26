@@ -19,15 +19,13 @@ internal fun providerBrandLogoRes(sourceType: String): Int? =
         ProviderSourceTypes.ANTHROPIC -> R.drawable.provider_logo_anthropic
         ProviderSourceTypes.BAILIAN -> R.drawable.provider_logo_bailian
         ProviderSourceTypes.DEEPSEEK -> R.drawable.provider_logo_deepseek
-        ProviderSourceTypes.VOLCENGINE -> R.drawable.model_logo_doubao
-        ProviderSourceTypes.ZHIPU -> R.drawable.model_logo_zai
-        ProviderSourceTypes.HUNYUAN -> R.drawable.model_logo_hunyuan
         ProviderSourceTypes.MOONSHOT -> R.drawable.provider_logo_kimi
         ProviderSourceTypes.MIMO -> R.drawable.provider_logo_mimo
         ProviderSourceTypes.MINIMAX -> R.drawable.provider_logo_minimax
         ProviderSourceTypes.STEPFUN -> R.drawable.provider_logo_stepfun
         ProviderSourceTypes.SILICONFLOW -> R.drawable.provider_logo_siliconflow
         ProviderSourceTypes.OPENROUTER -> R.drawable.provider_logo_openrouter
+        ProviderSourceTypes.META_MUSE -> R.drawable.model_logo_meta
         else -> null
     }
 
@@ -71,7 +69,7 @@ private val MODEL_BRAND_RULES = listOf(
     ModelBrandRule(R.drawable.model_logo_gemini, modelFamilyPattern("gemini")),
     ModelBrandRule(R.drawable.model_logo_gemma, modelFamilyPattern("gemma")),
     ModelBrandRule(R.drawable.model_logo_grok, modelFamilyPattern("grok")),
-    ModelBrandRule(R.drawable.model_logo_meta, modelFamilyPattern("llama")),
+    ModelBrandRule(R.drawable.model_logo_meta, modelFamilyPattern("llama", "muse")),
     ModelBrandRule(
         logo = R.drawable.model_logo_mistral,
         pattern = modelFamilyPattern("mistral", "mixtral", "codestral"),

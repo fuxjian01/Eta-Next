@@ -80,12 +80,18 @@ class AgentLocalToolsPermissionTest {
             assertTrue(call("observe_screen").getBoolean("ok"))
             assertEquals("ACTION_REACHED", call("tap", """{"x":1,"y":1,"coordinate_space":"screen"}""").getString("code"))
             assertTrue(call("release_gui").getBoolean("ok"))
-            assertEquals("NO_OBSERVATION", call("tap", """{"x":1,"y":1,"coordinate_space":"screen"}""").getString("code"))
-            assertEquals("NO_OBSERVATION", call("tap_element", """{"index":0,"observation_id":"observed"}""").getString("code"))
+            // 1.0.20：操作权变化后工具层自动补观察再执行，不再抛 NO_OBSERVATION；
+            // tap 到达动作边界（被测试边界拒绝），证明已越过观察门禁。
+            assertEquals("ACTION_REACHED", call("tap", """{"x":1,"y":1,"coordinate_space":"screen"}""").getString("code"))
+            // 元素编号类动作：再次释放使观察失效，自动观察后返回新快照让模型重选，不盲点旧编号。
+            assertTrue(call("release_gui").getBoolean("ok"))
+            val autoObserved = call("tap_element", """{"index":0,"observation_id":"observed"}""")
+            assertTrue(autoObserved.getBoolean("ok"))
+            assertTrue(autoObserved.getBoolean("auto_observed"))
             assertTrue(call("observe_screen").getBoolean("ok"))
             assertTrue(coordinator.pauseForUser("gui-test"))
             assertTrue(coordinator.resumeForUser())
-            assertEquals("NO_OBSERVATION", call("type_text", """{"text":"旧页面不能输入"}""").getString("code"))
+            assertEquals("ACTION_REACHED", call("type_text", """{"text":"自动观察后到达动作边界"}""").getString("code"))
             assertTrue(call("observe_screen").getBoolean("ok"))
             assertEquals("ACTION_REACHED", call("type_text", """{"text":"新观察后到达动作边界"}""").getString("code"))
         }
@@ -130,16 +136,15 @@ class AgentLocalToolsPermissionTest {
     }
 
     @Test
-    fun personalContextRechecksSensitiveReadPermissionBeforeExecution() {
+    fun personalContextRechecksSensitiveReadPermissionAndRedactsDeniedCalls() {
         val enabled = AtomicBoolean(true)
         val tools = tools(rootAvailable = { true }, sensitiveReadEnabled = enabled::get,
             beforeToolExecution = { error("已关闭个人信息读取时不能进入数据源执行阶段") })
         tools.use {
             enabled.set(false)
-            val bills = it.execute(AgentModelClient.ToolCall("personal", "search_bills", "{}"))
-            assertEquals("DEVICE_SENSITIVE_READ_TOOLS_DISABLED", JSONObject(bills.content).getString("code"))
-            val secret = it.execute(AgentModelClient.ToolCall("wifi", "wifi_credentials", "{}"))
-            assertEquals("DEVICE_SENSITIVE_READ_TOOLS_DISABLED", JSONObject(secret.content).getString("code"))
+            val result = it.execute(AgentModelClient.ToolCall("personal", "search_bills", "{}"))
+            assertEquals("DEVICE_SENSITIVE_READ_TOOLS_DISABLED", JSONObject(result.content).getString("code"))
+            assertTrue(result.sensitive)
         }
     }
 
@@ -202,6 +207,7 @@ class AgentLocalToolsPermissionTest {
         )
 
         assertEquals("MEMORY_DISABLED", JSONObject(result.content).getString("code"))
+        assertEquals(true, result.sensitive)
         tools.close()
     }
 
@@ -211,6 +217,7 @@ class AgentLocalToolsPermissionTest {
         try {
             val result = tools.execute(AgentModelClient.ToolCall("write", "memory_write", "{}"))
             assertEquals("REAL_MEMORY_READ_ONLY", JSONObject(result.content).getString("code"))
+            assertTrue(result.sensitive)
         } finally {
             tools.close()
         }
@@ -450,6 +457,7 @@ class AgentLocalToolsPermissionTest {
         val json = JSONObject(result.content)
         assertFalse(json.getBoolean("ok"))
         assertEquals("TOOL_DISABLED", json.getString("code"))
+        assertTrue(result.sensitive)
         tools.close()
     }
 

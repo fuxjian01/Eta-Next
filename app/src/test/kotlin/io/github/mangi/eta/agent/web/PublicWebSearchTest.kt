@@ -159,6 +159,34 @@ class PublicWebSearchTest {
         }
     }
 
+    @Test
+    fun fallbackSourcesParseBingAndBaidu() {
+        val bing = PublicWebSearch.SOURCES.first { it.provider == "bing" }
+        val encoded = java.util.Base64.getUrlEncoder().withoutPadding()
+            .encodeToString("https://example.test/bing".toByteArray())
+        val bingPage = PublicWebSearch.parseSource(
+            bing,
+            "<ol id='b_results'><li class='b_algo'><h2><a href='https://www.bing.com/ck/a?u=a1$encoded'>Bing 标题</a></h2>" +
+                "<div class='b_caption'><p>Bing 摘要</p></div></li></ol>",
+            "https://www.bing.com/search?q=x",
+        )
+        assertEquals("https://example.test/bing", bingPage.results[0].url)
+        assertEquals("Bing 摘要", bingPage.results[0].snippet)
+
+        val baidu = PublicWebSearch.SOURCES.first { it.provider == "baidu" }
+        assertTrue(PublicWebSearch.sourceUrl(baidu, "人民日报").contains("wd="))
+        val baiduPage = PublicWebSearch.parseSource(
+            baidu,
+            "<div id='content_left'><div class='result c-container'><h3><a href='https://example.test/baidu'>百度标题</a></h3>" +
+                "<div class='c-abstract'>百度摘要</div></div></div>",
+            "https://www.baidu.com/s?wd=x",
+        )
+        assertEquals("百度标题", baiduPage.results[0].title)
+        // DuckDuckGo 排最后：被人工验证时前面已有四个源兜底，不同源重试。
+        assertEquals("duckduckgo_html", PublicWebSearch.SOURCES.last().provider)
+        assertEquals(5, PublicWebSearch.SOURCES.size)
+    }
+
     private fun page(results: String): String = "<html><head><title>Example search</title></head><body><div id='links' class='results'>$results</div></body></html>"
 
     private fun result(title: String, href: String, snippet: String): String =

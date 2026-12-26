@@ -11,7 +11,7 @@ import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 
 internal object OfficialModelCatalog {
-    internal const val CURRENT_REVISION = 6
+    internal const val CURRENT_REVISION = 7
 
     // 旧安装只补入本次新增的模型，避免恢复用户主动删除的旧预设。
     private val additionsByRevision = mapOf(
@@ -29,9 +29,46 @@ internal object OfficialModelCatalog {
         4 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-3.8-flash", "gemini-4-argon", "gemini-3.5-flash-lite")),
         5 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-4-carbon")),
         6 to mapOf(ProviderSourceTypes.GEMINI to setOf("gemini-4-neon", "gemini-4-hydrogen")),
+        7 to mapOf(ProviderSourceTypes.META_MUSE to setOf("muse-wonder-1.0", "muse-spark-1.3", "muse-ember-1.1")),
     )
 
     private val modelsByCatalogId: Map<String, List<Model>> = mapOf(
+        // Meta Model API 官方模型（dev.meta.ai 文档）：Wonder 主力、Spark 快速、Ember 高吞吐。
+        ProviderSourceTypes.META_MUSE to listOf(
+            officialModel(
+                id = "builtin-meta-muse-wonder-1-0",
+                modelId = "muse-wonder-1.0",
+                displayName = "Muse Wonder",
+                ownedBy = "meta",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
+                id = "builtin-meta-muse-spark-1-3",
+                modelId = "muse-spark-1.3",
+                displayName = "Muse Spark",
+                ownedBy = "meta",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+            officialModel(
+                id = "builtin-meta-muse-ember-1-1",
+                modelId = "muse-ember-1.1",
+                displayName = "Muse Ember",
+                ownedBy = "meta",
+                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
+                toolCall = true,
+                reasoning = true,
+                structuredOutput = true,
+                contextWindow = 1_048_576,
+            ),
+        ).map { it.copy(contextWindowOverride = it.contextWindow) },
         ProviderSourceTypes.OPENAI to listOf(
             officialModel(
                 id = "builtin-openai-gpt-6-1-sol",
@@ -412,122 +449,6 @@ internal object OfficialModelCatalog {
                 contextWindow = 256_000,
             ),
         ),
-        ProviderSourceTypes.VOLCENGINE to listOf(
-            officialModel(
-                id = "builtin-volcengine-doubao-seed-evolving",
-                modelId = "doubao-seed-evolving",
-                displayName = "Doubao Seed Evolving",
-                ownedBy = "volcengine",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-volcengine-doubao-seed-2-1-pro",
-                modelId = "doubao-seed-2-1-pro-260915",
-                displayName = "Doubao Seed 2.1 Pro",
-                ownedBy = "volcengine",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-volcengine-doubao-seed-2-1-turbo",
-                modelId = "doubao-seed-2-1-turbo-260628",
-                displayName = "Doubao Seed 2.1 Turbo",
-                ownedBy = "volcengine",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 256_000,
-            ),
-            officialModel(
-                id = "builtin-volcengine-doubao-seed-2-1-lite",
-                modelId = "doubao-seed-2-1-lite-260915",
-                displayName = "Doubao Seed 2.1 Lite",
-                ownedBy = "volcengine",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-        ),
-        ProviderSourceTypes.ZHIPU to listOf(
-            officialModel(
-                id = "builtin-zhipu-glm-5-4",
-                modelId = "glm-5.4",
-                displayName = "GLM-5.4",
-                ownedBy = "zhipu",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-zhipu-glm-5-3",
-                modelId = "glm-5.3",
-                displayName = "GLM-5.3",
-                ownedBy = "zhipu",
-                inputModalities = listOf(Model.TEXT_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-zhipu-glm-5-3-flash",
-                modelId = "glm-5.3-flash",
-                displayName = "GLM-5.3 Flash",
-                ownedBy = "zhipu",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-zhipu-glm-5-3-flashx",
-                modelId = "glm-5.3-flashx",
-                displayName = "GLM-5.3 FlashX",
-                ownedBy = "zhipu",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY, "video"),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-        ),
-        ProviderSourceTypes.HUNYUAN to listOf(
-            officialModel(
-                id = "builtin-hunyuan-hy4",
-                modelId = "hy4",
-                displayName = "Hunyuan 4",
-                ownedBy = "tencent",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-            officialModel(
-                id = "builtin-hunyuan-hy4-flash",
-                modelId = "hy4-flash",
-                displayName = "Hunyuan 4 Flash",
-                ownedBy = "tencent",
-                inputModalities = listOf(Model.TEXT_MODALITY, Model.IMAGE_MODALITY),
-                toolCall = true,
-                reasoning = true,
-                structuredOutput = true,
-                contextWindow = 1_000_000,
-            ),
-        ),
     )
 
     fun modelsForProvider(provider: ProviderSetting): List<Model> =
@@ -575,7 +496,6 @@ internal object OfficialModelCatalog {
                     ?: official.displayName,
                 ownedBy = model.ownedBy ?: official.ownedBy,
                 contextWindow = model.contextWindow ?: official.contextWindow,
-                maxOutputTokens = model.maxOutputTokens ?: official.maxOutputTokens,
                 inputModalities = model.inputModalities.ifEmpty { official.inputModalities },
                 outputModalities = model.outputModalities.ifEmpty { official.outputModalities },
                 attachment = model.attachment ?: official.attachment,
@@ -624,7 +544,6 @@ internal object OfficialModelCatalog {
         inputModalities: List<String> = listOf(Model.TEXT_MODALITY),
         outputModalities: List<String> = listOf(Model.TEXT_MODALITY),
         contextWindow: Int? = null,
-        maxOutputTokens: Int? = null,
         attachment: Boolean? = null,
         toolCall: Boolean? = null,
         reasoning: Boolean? = null,
@@ -639,7 +558,6 @@ internal object OfficialModelCatalog {
             isBuiltIn = true,
             source = ModelSource.CATALOG,
             contextWindow = contextWindow,
-            maxOutputTokens = maxOutputTokens,
             inputModalities = inputModalities,
             outputModalities = outputModalities,
             attachment = attachment,

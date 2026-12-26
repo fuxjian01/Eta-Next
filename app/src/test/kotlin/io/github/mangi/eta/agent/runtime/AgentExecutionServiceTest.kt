@@ -9,10 +9,12 @@ import android.os.Build
 import android.os.Looper
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
+import io.github.mangi.eta.agent.overlay.OverlaySettingsStore
 import io.github.mangi.eta.ui.MainActivity
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +32,7 @@ class AgentExecutionServiceTest {
     @Config(sdk = [34, 36])
     fun agentRunPromotionEndsWhileTerminalSessionRemains() {
         val context = RuntimeEnvironment.getApplication()
+        setUseLiveUpdate(context, true)
         val leaseId = "test:terminal-session"
         assertTrue(AgentExecutionService.acquire(context, leaseId) {})
         AgentExecutionService.updateRunStatus(context, AgentOverlayStatus.Reasoning, activeRunCount = 1)
@@ -53,6 +56,7 @@ class AgentExecutionServiceTest {
             assertNull(remaining.getLargeIcon())
             assertTrue(remaining.flags and Notification.FLAG_ONGOING_EVENT != 0)
         } finally {
+            setUseLiveUpdate(context, false)
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()
@@ -78,6 +82,7 @@ class AgentExecutionServiceTest {
     @Config(sdk = [36])
     fun liveUpdateSeparatesTaskProgressAndChipWithTargetConversationIntent() {
         val context = RuntimeEnvironment.getApplication()
+        setUseLiveUpdate(context, true)
         val leaseId = "test:title-run"
         assertTrue(AgentExecutionService.acquire(context, leaseId) {})
         AgentExecutionService.updateRunStatus(
@@ -85,7 +90,8 @@ class AgentExecutionServiceTest {
             status = AgentOverlayStatus.RunningTool("tap_element"),
             activeRunCount = 1,
             conversationId = "conv-42",
-            taskTitle = MODEL_TITLE,
+            startedAtEpochMs = 1_700_000_000_000L,
+            taskTitle = TASK_TITLE,
         )
         shadowOf(Looper.getMainLooper()).idle()
         val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
@@ -93,19 +99,23 @@ class AgentExecutionServiceTest {
             val notification = requireNotNull(shadowOf(controller.get()).lastForegroundNotification)
             assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
             assertLiveUpdateEligible(notification)
-            assertEquals(MODEL_TITLE, notification.title())
-            val expectedText = context.getString(R.string.tool_tap_element)
-            assertEquals(expectedText, notification.text())
+            assertEquals(TASK_TITLE, notification.title())
+            // 正文必须非空：AOSP 模板在仅有标题时会让左侧图标压住操作按钮。
+            assertEquals(context.getString(R.string.tool_tap_element), notification.text())
             assertNull(notification.getLargeIcon())
-            // 不启用 Chronometer，避免 ColorOS 流体云用计时器独占正文槽位导致动作文案消失。
-            assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-            assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_WHEN))
+            assertTrue(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
             assertEquals(context.getString(R.string.execution_chip_running), notification.extras.getString("android.shortCriticalText"))
-            assertTrue(notification.actions.isNullOrEmpty())
+            assertEquals(
+                listOf(
+                    context.getString(R.string.execution_action_open),
+                    context.getString(R.string.execution_action_stop),
+                ),
+                notification.actions.map { it.title.toString() },
+            )
             assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility)
             val publicVersion = requireNotNull(notification.publicVersion)
-            assertEquals(MODEL_TITLE, publicVersion.title())
-            assertEquals(expectedText, publicVersion.text())
+            assertEquals(context.getString(R.string.execution_title), publicVersion.title())
+            assertEquals(context.getString(R.string.execution_chip_running), publicVersion.text())
             val launchIntent = shadowOf(notification.contentIntent).savedIntent
             assertEquals(MainActivity.ACTION_OPEN_CONVERSATION_ID, launchIntent.action)
             assertEquals("conv-42", launchIntent.getStringExtra(MainActivity.EXTRA_CONVERSATION_ID))
@@ -116,16 +126,21 @@ class AgentExecutionServiceTest {
                 status = AgentOverlayStatus.RunningTool("tap_element"),
                 activeRunCount = 1,
                 conversationId = "conv-42",
-                taskTitle = MODEL_TITLE,
+                startedAtEpochMs = 1_700_000_000_000L,
+                taskTitle = TASK_TITLE,
                 suppressLiveUpdate = true,
             )
             shadowOf(Looper.getMainLooper()).idle()
             val demoted = activeNotification(context)
             assertFalse(demoted.extras.getBoolean("android.requestPromotedOngoing"))
             assertNull(demoted.extras.getString("android.shortCriticalText"))
-            assertEquals(MODEL_TITLE, demoted.title())
+            // 降级必须同时去掉计时器，否则 ongoing+chronometer 仍会被流体云抓走。
+            assertFalse(demoted.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertFalse(requireNotNull(demoted.publicVersion).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertEquals(TASK_TITLE, demoted.title())
             assertTrue(demoted.flags and Notification.FLAG_ONGOING_EVENT != 0)
         } finally {
+            setUseLiveUpdate(context, false)
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()
@@ -134,37 +149,34 @@ class AgentExecutionServiceTest {
 
     @Test
     @Config(sdk = [36])
-    fun lockScreenKeepsModelTitleAndRedactsBackgroundCommandText() {
+    fun lockScreenRedactsTaskTitleUntilUserUnlocks() {
         val context = RuntimeEnvironment.getApplication()
+        setUseLiveUpdate(context, true)
         val leaseId = "test:lock-screen"
         assertTrue(AgentExecutionService.acquire(context, leaseId) {})
         AgentExecutionService.updateRunStatus(
             context = context,
-            status = AgentOverlayStatus.RunningTool("web_search"),
+            status = AgentOverlayStatus.Reasoning,
             activeRunCount = 1,
-            taskTitle = MODEL_TITLE,
+            taskTitle = TASK_TITLE,
         )
         shadowOf(Looper.getMainLooper()).idle()
         val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
         try {
+            assertEquals(TASK_TITLE, requireNotNull(shadowOf(controller.get()).lastForegroundNotification).title())
+
             context.sendBroadcast(Intent(Intent.ACTION_SCREEN_OFF))
             shadowOf(Looper.getMainLooper()).idle()
-            val lockedRun = activeNotification(context)
-            assertEquals(MODEL_TITLE, lockedRun.title())
-            assertEquals(context.getString(R.string.tool_web_search), lockedRun.text())
-            assertLiveUpdateEligible(lockedRun)
-
-            // 切回仅后台命令的普通通知时，息屏态仍隐藏原始命令文本，解锁后恢复。
-            AgentExecutionService.updateRunStatus(context, null, activeRunCount = 0)
-            AgentExecutionService.updateBackgroundCommands(listOf("logcat -f /data/local/tmp/eta/test.log"))
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(context.getString(R.string.execution_bg_cmd_open_hint), activeNotification(context).text())
+            val locked = activeNotification(context)
+            assertEquals(context.getString(R.string.execution_title), locked.title())
+            assertEquals(context.getString(R.string.overlay_reasoning), locked.text())
+            assertLiveUpdateEligible(locked)
 
             context.sendBroadcast(Intent(Intent.ACTION_USER_PRESENT))
             shadowOf(Looper.getMainLooper()).idle()
-            assertEquals("logcat -f /data/local/tmp/eta/test.log", activeNotification(context).text())
+            assertEquals(TASK_TITLE, activeNotification(context).title())
         } finally {
-            AgentExecutionService.updateBackgroundCommands(emptyList())
+            setUseLiveUpdate(context, false)
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()
@@ -175,18 +187,11 @@ class AgentExecutionServiceTest {
     @Config(sdk = [36])
     fun multipleRunsUseTaskCountAsTitle() {
         val context = RuntimeEnvironment.getApplication()
-        val content = ExecutionNotificationContent.of(context.resources, AgentOverlayStatus.GeneratingAnswer, 3, MODEL_TITLE)
+        val content = ExecutionNotificationContent.of(context.resources, AgentOverlayStatus.GeneratingAnswer, 3, TASK_TITLE)
         assertEquals(context.resources.getQuantityString(R.plurals.execution_title_tasks, 3, 3), content.title)
         assertEquals(content.title, content.publicTitle)
         assertEquals(context.getString(R.string.overlay_generating_answer), content.text)
         assertEquals(context.getString(R.string.execution_chip_answering), content.chipText)
-    }
-
-    @Test
-    fun modelLabelPrefersDisplayNameAndStripsProviderPrefix() {
-        assertEquals("Hy4 Flash", executionModelLabel("Hy4 Flash", "google/hy4-flash"))
-        assertEquals("gemini-2.5-flash", executionModelLabel("  ", "models/gemini-2.5-flash"))
-        assertEquals("", executionModelLabel("", "  "))
     }
 
     @Test
@@ -196,22 +201,6 @@ class AgentExecutionServiceTest {
         val long = "😀".repeat(60)
         val summary = executionTaskSummary(long)
         assertEquals("😀".repeat(48) + "…", summary)
-    }
-
-    /**
-     * 逐项核对 Android 16 Live Update 的结构条件；Robolectric 的 aconfig 默认值会让
-     * `hasPromotableCharacteristics()` 走旧规格分支，不能代表真实设备。
-     */
-    private fun assertLiveUpdateEligible(notification: Notification) {
-        assertTrue(notification.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
-        assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
-        assertFalse(notification.title().isNullOrBlank())
-        assertFalse(notification.text().isNullOrBlank())
-        assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
-        assertFalse(notification.extras.getBoolean(Notification.EXTRA_COLORIZED))
-        assertTrue(notification.flags and Notification.FLAG_GROUP_SUMMARY == 0)
-        assertNull(notification.contentView)
-        assertNull(notification.bigContentView)
     }
 
     @Test
@@ -251,6 +240,72 @@ class AgentExecutionServiceTest {
         }
     }
 
+    @Test
+    @Config(sdk = [36])
+    fun capsuleModeByDefaultNeverPromotesAndOptInTakesEffectImmediately() {
+        val context = RuntimeEnvironment.getApplication()
+        val leaseId = "test:capsule-mode"
+        setUseLiveUpdate(context, false)
+        assertTrue(AgentExecutionService.acquire(context, leaseId) {})
+        // 即使调用方没传 suppress，默认胶囊模式也不申请流体云提升；
+        // 带开始时间也不得带计时器（ongoing+chronometer 会触发流体云）。
+        AgentExecutionService.updateRunStatus(
+            context, AgentOverlayStatus.Reasoning, activeRunCount = 1,
+            startedAtEpochMs = 1_700_000_000_000L,
+        )
+        shadowOf(Looper.getMainLooper()).idle()
+        val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
+        try {
+            val notification = requireNotNull(shadowOf(controller.get()).lastForegroundNotification)
+            assertFalse(notification.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+            assertNull(notification.extras.getString("android.shortCriticalText"))
+            assertFalse(notification.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertFalse(notification.extras.getBoolean("android.showWhen"))
+            assertFalse(requireNotNull(notification.publicVersion).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+
+            // 只切换设置开关（不发新状态）也必须立即换渠道：开关与发送严格配对。
+            setUseLiveUpdate(context, true)
+            shadowOf(Looper.getMainLooper()).idle()
+            val promoted = activeNotification(context)
+            assertLiveUpdateEligible(promoted)
+            assertTrue(promoted.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+
+            setUseLiveUpdate(context, false)
+            shadowOf(Looper.getMainLooper()).idle()
+            val demoted = activeNotification(context)
+            assertFalse(demoted.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+            assertNull(demoted.extras.getString("android.shortCriticalText"))
+            assertFalse(demoted.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+            assertFalse(requireNotNull(demoted.publicVersion).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+        } finally {
+            setUseLiveUpdate(context, false)
+            AgentExecutionService.release(leaseId)
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.destroy()
+        }
+    }
+
+    private fun setUseLiveUpdate(context: Application, enabled: Boolean) {
+        OverlaySettingsStore.update(context) { it.copy(useLiveUpdate = enabled) }
+    }
+
+    /**
+     * 逐项核对 Android 16 Live Update 的结构条件；Robolectric 的 aconfig 默认值会让
+     * `hasPromotableCharacteristics()` 走旧规格分支，不能代表真实设备。
+     */
+    private fun assertLiveUpdateEligible(notification: Notification) {
+        assertTrue(notification.extras.getBoolean(Notification.EXTRA_REQUEST_PROMOTED_ONGOING))
+        assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertFalse(notification.title().isNullOrBlank())
+        assertFalse(notification.text().isNullOrBlank())
+        assertNull(notification.extras.getString(Notification.EXTRA_TEMPLATE))
+        assertFalse(notification.extras.getBoolean(Notification.EXTRA_COLORIZED))
+        assertTrue(notification.flags and Notification.FLAG_GROUP_SUMMARY == 0)
+        assertNull(notification.contentView)
+        assertNull(notification.bigContentView)
+    }
+
     private fun activeNotification(context: Application): Notification =
         context.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
 
@@ -259,6 +314,40 @@ class AgentExecutionServiceTest {
     private fun Notification.text(): String? = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
 
     private companion object {
-        const val MODEL_TITLE = "Hy4 Flash"
+        const val TASK_TITLE = "帮我订明天去上海的高铁"
+    }
+
+    @Test
+    fun subsequentStartCommandsReinvokeStartForegroundAndRaceDoesNotStripForeground() {
+        val context = RuntimeEnvironment.getApplication()
+        val leaseId = "test:reentrant-fgs"
+        var stopCallbackInvoked = false
+        assertTrue(AgentExecutionService.acquire(context, leaseId) { stopCallbackInvoked = true })
+        val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
+        val service = controller.get()
+        try {
+            service.onStartCommand(Intent(context, AgentExecutionService::class.java), 0, 1)
+            val firstNotif = requireNotNull(shadowOf(service).lastForegroundNotification)
+
+            service.onStartCommand(Intent(context, AgentExecutionService::class.java), 0, 2)
+            val secondNotif = requireNotNull(shadowOf(service).lastForegroundNotification)
+            assertNotSame(firstNotif, secondNotif)
+
+            // 收到 ACTION_STOP 时先履行 startForeground 契约，随后安全停服并摘除前台状态、触发停止回调。
+            val stopIntent = Intent(context, AgentExecutionService::class.java)
+                .setAction("io.github.mangi.eta.action.STOP_USER_EXECUTION")
+            service.onStartCommand(stopIntent, 0, 3)
+            // ExecutionStopQueue 在独立工作线程 drain，等待 mainHandler.post(refreshNotification) 完成。
+            Thread.sleep(200L)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(stopCallbackInvoked)
+            assertTrue(shadowOf(service).isStoppedBySelf)
+            assertNull(shadowOf(service).lastForegroundNotification)
+        } finally {
+            setUseLiveUpdate(context, false)
+            AgentExecutionService.release(leaseId)
+            shadowOf(Looper.getMainLooper()).idle()
+            controller.destroy()
+        }
     }
 }

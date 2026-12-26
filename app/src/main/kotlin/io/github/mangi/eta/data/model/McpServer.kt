@@ -14,6 +14,21 @@ internal object McpAuthorizationType {
     const val OAUTH = "oauth"
 }
 
+/** 传输方式：http 是远程 Streamable HTTP；stdio 在 Linux 环境里启动本地进程，经标准输入输出交换 JSON-RPC。 */
+internal object McpTransport {
+    const val HTTP = "http"
+    const val STDIO = "stdio"
+}
+
+/** stdio 服务器的启动配置：在所选 Linux 环境的 [workingDirectory]（空为 /workspace）里执行 [command] [args]。 */
+@Serializable
+internal data class McpStdioConfig(
+    val command: String,
+    val args: List<String> = emptyList(),
+    val env: Map<String, String> = emptyMap(),
+    val workingDirectory: String = "",
+)
+
 /** 单个 MCP 服务器的 OAuth 2.1 加密凭据快照；仅保存于 Android Keystore 密文存储中。 */
 @Serializable
 internal data class McpOAuthCredential(
@@ -95,7 +110,12 @@ internal data class McpServerSetting(
     val lastProtocolVersion: String? = null,
     val toolsExpireAt: Long? = null,
     val toolsTruncationReason: McpDiscoveryTruncation? = null,
+    val transport: String = McpTransport.HTTP,
+    val stdio: McpStdioConfig? = null,
 ) {
+    val isStdio: Boolean
+        get() = transport == McpTransport.STDIO
+
     val activeTools: List<McpToolDefinition>
         get() = if (!enabled) {
             emptyList()

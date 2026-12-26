@@ -47,10 +47,15 @@ internal class AgentRunStore(
         entry.job = job
     }
 
+    /**
+     * 记录停止请求。重复请求仍返回 true：取消 IPC 可能因连接未就绪/发送失败被吞，
+     * 或在 Runtime 尚未登记该 run 时到达而被丢弃；若首次请求后就闩死，
+     * 用户后续每次点停止都不会再发取消，任务永远停不下来。Runtime 侧取消幂等，
+     * 重发无副作用。仅当本地已无该 run 记录时返回 false（调用方仍应直发取消兜底）。
+     */
     fun requestStop(runId: String, byUser: Boolean = false): Boolean {
         val entry = entries[runId] ?: return false
         entry.stoppedByUser = entry.stoppedByUser || byUser
-        if (entry.stopRequested) return false
         entry.stopRequested = true
         return true
     }

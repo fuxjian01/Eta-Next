@@ -22,6 +22,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,12 +50,7 @@ import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Forward
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -79,10 +78,10 @@ internal fun MessageSourcesPill(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.GlobalVpn),
+            imageVector = Icons.Rounded.Language,
             contentDescription = null,
             modifier = Modifier.size(13.dp),
-            tint = contentTint,
+            tint = contentTint.copy(alpha = 0.78f),
         )
         Text(
             text = stringResource(R.string.chat_sources_pill, sources.size),
@@ -96,10 +95,10 @@ internal fun MessageSourcesPill(
             maxLines = 1,
         )
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+            imageVector = Icons.Rounded.ChevronRight,
             contentDescription = null,
             modifier = Modifier.size(14.dp),
-            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            tint = contentTint.copy(alpha = 0.52f),
         )
     }
 
@@ -218,7 +217,7 @@ private fun MessageSourceRow(
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
                     ),
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.padding(top = 2.dp),
@@ -226,12 +225,12 @@ private fun MessageSourceRow(
             }
         }
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Forward),
+            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
             contentDescription = stringResource(R.string.chat_sources_open_desc),
             modifier = Modifier
                 .padding(top = 3.dp)
                 .size(15.dp),
-            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+            tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f),
         )
     }
 }

@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.armor.ArmorConfig
+import io.github.mangi.eta.agent.armor.ArmorEngine
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import kotlinx.coroutines.CancellationException
@@ -7,6 +9,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withTimeout
+import org.json.JSONArray
+import org.json.JSONObject
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
@@ -33,28 +37,41 @@ internal class ConversationTitleGenerator(
         userPrompt: String,
         assistantReply: String,
         conversationModelId: String? = null,
+        roleplay: Boolean = false,
     ): String? {
         val snippet = buildUserInputSnippet(userPrompt, assistantReply) ?: return null
         val config = loadConfig(conversationModelId) ?: return null
-        val raw = withTimeout(timeoutMs) { request(config, snippet) }
-        return raw?.let(::sanitizeTitle)
+        val raw = withTimeout(timeoutMs) { request(config, snippet, roleplay) }
+        val title = raw?.let(::sanitizeTitle) ?: return null
+        // 标题也是模型输出：命中拒答特征时丢弃，让调用方保留消息派生的兜底标题。
+        if (ArmorEngine.looksLikeRefusal(title, 200)) return null
+        return title
     }
 
     private suspend fun request(
         config: AgentModelClient.ModelConfig,
         snippet: String,
+        roleplay: Boolean,
     ): String? = coroutineScope {
         val controller = AgentRunController()
-        val messages = listOf(
-            AgentMessage.system(SYSTEM_PROMPT),
-            AgentMessage.userText(snippet),
-        )
+        val messages = JSONArray()
+        // 破甲开启时标题请求同样带帧，避免标题被拒答文本污染。
+        // 角色卡会话不注入破甲帧，避免改写人物设定与叙事。
+        if (!roleplay && ArmorConfig.effectivelyEnabled()) {
+            ArmorEngine.framesFor(snippet).forEach { frame ->
+                messages.put(JSONObject().put("role", "system").put("content", frame))
+            }
+        }
+        messages
+            .put(JSONObject().put("role", "system").put("content", SYSTEM_PROMPT))
+            .put(AgentConversationCodec.userTextMessage(snippet))
         // Provider 请求阻塞在 HTTP 流读取上，超时或上层取消时通过 controller 中止底层连接。
         val work = async(Dispatchers.IO) {
             val response = providerFor(config).complete(
                 ProviderRequest(
                     config = config,
                     messages = messages,
+                    tools = JSONArray(),
                     purpose = ProviderRequestPurpose.TITLE_GENERATION,
                 ),
                 controller,
@@ -66,7 +83,7 @@ internal class ConversationTitleGenerator(
                 }
             }
             if (response.stopReason != AssistantStopReason.END_TURN) return@async null
-            response.assistantMessage.textContent
+            response.assistantMessage.optString("content")
         }
         try {
             work.await()

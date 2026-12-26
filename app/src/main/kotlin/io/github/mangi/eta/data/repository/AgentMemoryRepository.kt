@@ -4,7 +4,9 @@ import android.content.Context
 import android.util.AtomicFile
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.agent.memory.MemoryEntries
 import io.github.mangi.eta.data.datastore.SettingsDataStore
+import java.time.LocalDate
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
@@ -328,10 +330,14 @@ internal class AgentMemoryStore(
 internal object AgentMemoryRepository {
     @Volatile
     private lateinit var store: AgentMemoryStore
+    @Volatile
+    private var initializedRoot: File? = null
 
     fun init(context: Context) {
-        if (!::store.isInitialized) {
-            store = AgentMemoryStore(context.applicationContext.filesDir)
+        val root = context.applicationContext.filesDir
+        if (!::store.isInitialized || initializedRoot != root) {
+            store = AgentMemoryStore(root)
+            initializedRoot = root
         }
     }
 
@@ -358,6 +364,37 @@ internal object AgentMemoryRepository {
         ensureInitialized()
         return store.replaceAll(content)
     }
+
+    /** 写入一条结构化要点；同分类+同键纠正覆盖并留痕。冲突自动重试。 */
+    fun upsertEntry(category: String, key: String, text: String): MemoryEntries.UpsertResult {
+        ensureInitialized()
+        repeat(3) {
+            val current = store.snapshot()
+            val result = MemoryEntries.upsert(current.content, category, key, text, LocalDate.now().toString())
+            if (!result.changed) return result
+            if (store.replaceAllIfRevision(result.content, current.revision) is AgentMemoryWriteResult.Success) {
+                return result
+            }
+        }
+        throw AgentMemoryException("MEMORY_CONFLICT", "记忆被频繁修改，请稍后重试")
+    }
+
+    fun removeEntry(category: String?, key: String?, query: String?): MemoryEntries.RemoveResult {
+        ensureInitialized()
+        repeat(3) {
+            val current = store.snapshot()
+            val result = MemoryEntries.remove(current.content, category, key, query)
+            if (result.removed == 0) return result
+            if (store.replaceAllIfRevision(result.content, current.revision) is AgentMemoryWriteResult.Success) {
+                return result
+            }
+        }
+        throw AgentMemoryException("MEMORY_CONFLICT", "记忆被频繁修改，请稍后重试")
+    }
+
+    suspend fun injectBudgetChars(): Int = SettingsDataStore.settings().memoryInjectBudgetChars
+
+    suspend fun setInjectBudgetChars(chars: Int) = SettingsDataStore.setMemoryInjectBudgetChars(chars)
 
     fun enabledFlow(): Flow<Boolean> = SettingsDataStore.memoryEnabledFlow()
 

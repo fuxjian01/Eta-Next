@@ -1,23 +1,33 @@
 package io.github.mangi.eta.ui.screens.terminal
 
+import io.github.mangi.eta.ui.markdown.StaticMarkdown
+import io.github.mangi.eta.ui.markdown.MarkdownTone
 import android.content.Context
 import android.text.format.Formatter
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Terminal
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
@@ -27,25 +37,43 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.LinuxFileExplorer
+import io.github.mangi.eta.agent.terminal.linux.LinuxFileInspector
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
+import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
 import io.github.mangi.eta.ui.components.ScaffoldPage
+import io.github.mangi.eta.ui.components.nextai.NextAiInlineButton
+import io.github.mangi.eta.ui.components.TopBarActionButton
+import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.nextai.NextAiDimens
+import io.github.mangi.eta.ui.components.nextai.NextAiErrorState
+import io.github.mangi.eta.ui.components.nextai.NextAiInlineError
+import io.github.mangi.eta.ui.components.nextai.NextAiLoadingState
+import io.github.mangi.eta.ui.components.nextai.NextAiPrimaryButton
+import io.github.mangi.eta.ui.components.nextai.NextAiSecondaryButton
+import io.github.mangi.eta.ui.components.nextai.SettingsGroupCard
+import io.github.mangi.eta.ui.components.nextai.SettingsIcon
+import io.github.mangi.eta.ui.components.nextai.nextaiAnimateItem
+import io.github.mangi.eta.ui.components.nextai.rememberNextAiHaptics
+import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
+import io.github.mangi.eta.ui.navigation.AppRoute
+import io.github.mangi.eta.ui.screens.files.FileInspectorCopyAction
+import io.github.mangi.eta.ui.screens.files.FileInspectorExtractDialog
+import io.github.mangi.eta.ui.screens.files.fileInspectorContent
+import io.github.mangi.eta.ui.screens.files.rememberFileInspector
+import io.github.mangi.eta.ui.screens.files.titleOrNull
+import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Computer
-import top.yukonga.miuix.kmp.icon.symbol.Error2
-import top.yukonga.miuix.kmp.icon.symbol.File
-import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.glass.Edit
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -53,28 +81,60 @@ internal fun LinuxFilesScreen(
     context: Context,
     distribution: String,
     onBack: () -> Unit,
+    onNavigate: (AppRoute) -> Unit = {},
+    initialFilePath: String? = null,
 ) {
     val appContext = context.applicationContext
     val linuxDistribution = remember(distribution) {
         LinuxDistribution.entries.firstOrNull { it.wireName == distribution }
     }
-    val rootfsDir = remember(linuxDistribution) {
-        linuxDistribution?.let { LinuxEnvironmentPaths.rootfsDir(appContext, it) }
+    var listAttempt by remember { mutableIntStateOf(0) }
+    val environment by produceState<Pair<File?, Boolean>?>(null, appContext, linuxDistribution, listAttempt) {
+        value = withContext(Dispatchers.IO) {
+            val directory = linuxDistribution?.let { LinuxEnvironmentPaths.rootfsDir(appContext, it) }
+            directory to (directory != null && LinuxEnvironmentPaths.rootfsReady(directory.absolutePath))
+        }
     }
-    val installed = rootfsDir != null && LinuxEnvironmentPaths.rootfsReady(rootfsDir.absolutePath)
+    val rootfsDir = environment?.first
+    val installed = environment?.second == true
 
     val shellSupervisor = remember { ShellProcessSupervisor() }
     DisposableEffect(Unit) {
         onDispose { shellSupervisor.beginClosing() }
     }
 
-    var currentPath by remember { mutableStateOf("/") }
+    // 从工作区跳来时目录停在文件所在处，文件直接打开；返回时先回到这个目录。
+    var currentPath by remember {
+        mutableStateOf(initialFilePath?.substringBeforeLast('/', "")?.ifBlank { "/" } ?: "/")
+    }
     var entries by remember { mutableStateOf<List<LinuxFileExplorer.Entry>?>(null) }
     var listError by remember { mutableStateOf<Int?>(null) }
-    var openFilePath by remember { mutableStateOf<String?>(null) }
+    var openFilePath by remember { mutableStateOf(initialFilePath) }
     var fileResult by remember { mutableStateOf<LinuxFileExplorer.ReadResult?>(null) }
+    // 重试只是让读取副作用重新执行一次，不改读取逻辑。
+    var fileAttempt by remember { mutableIntStateOf(0) }
+    val haptics = rememberNextAiHaptics()
+    val coroutineScope = rememberCoroutineScope()
+    // 编辑态：草稿与已打开内容分开保存；保存成功后已打开内容换成草稿。
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    val openText = fileResult as? LinuxFileExplorer.ReadResult.Text
+    val dirty = editing && openText != null && draft != openText.content
+    val inspectorEnvironment = remember(linuxDistribution, rootfsDir) {
+        if (linuxDistribution != null && rootfsDir != null) LinuxFileInspector.Environment(linuxDistribution, rootfsDir) else null
+    }
+    // 二进制文件用检查器查看：识别类型、列出视图、在 Linux 环境里执行对应工具。
+    val inspectedPath = openFilePath?.takeIf { fileResult == LinuxFileExplorer.ReadResult.Binary }
+    val inspector = if (inspectedPath != null && inspectorEnvironment != null) {
+        rememberFileInspector(inspectedPath, inspectorEnvironment, shellSupervisor)
+    } else {
+        null
+    }
 
-    LaunchedEffect(currentPath, linuxDistribution) {
+    LaunchedEffect(currentPath, linuxDistribution, rootfsDir, installed, listAttempt) {
         val dir = rootfsDir ?: return@LaunchedEffect
         if (!installed) return@LaunchedEffect
         entries = null
@@ -93,7 +153,7 @@ internal fun LinuxFilesScreen(
         }
     }
 
-    LaunchedEffect(openFilePath) {
+    LaunchedEffect(openFilePath, rootfsDir, fileAttempt) {
         val path = openFilePath ?: return@LaunchedEffect
         val dir = rootfsDir ?: return@LaunchedEffect
         fileResult = null
@@ -105,81 +165,241 @@ internal fun LinuxFilesScreen(
     fun closeFile() {
         openFilePath = null
         fileResult = null
+        editing = false
+        saveError = null
+    }
+
+    fun leaveEditor() {
+        editing = false
+        saveError = null
+        confirmDiscard = false
+    }
+
+    // 返回：有未保存修改时先确认；编辑中退回查看；检查器视图退回概览；查看中退回目录；
+    // 子目录中逐级退回上级目录，根目录才退出本页（顶栏与系统返回一致）。
+    fun handleBack() {
+        when {
+            dirty -> confirmDiscard = true
+            inspector?.selectedView != null -> inspector.closeView()
+            editing -> leaveEditor()
+            openFilePath != null -> closeFile()
+            currentPath != "/" -> currentPath = currentPath.trimEnd('/')
+                .substringBeforeLast('/')
+                .ifBlank { "/" }
+            else -> onBack()
+        }
+    }
+
+    fun save() {
+        val path = openFilePath ?: return
+        val distributionValue = linuxDistribution ?: return
+        val dir = rootfsDir ?: return
+        val content = draft
+        saving = true
+        saveError = null
+        coroutineScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                LinuxFileExplorer.writeText(
+                    supervisor = shellSupervisor,
+                    environment = LinuxFileInspector.Environment(distributionValue, dir),
+                    linuxPath = path,
+                    content = content,
+                )
+            }
+            saving = false
+            when (result) {
+                LinuxFileExplorer.WriteResult.Saved -> {
+                    haptics.confirm()
+                    fileResult = LinuxFileExplorer.ReadResult.Text(content = content, truncated = false)
+                    leaveEditor()
+                }
+                else -> {
+                    haptics.reject()
+                    saveError = when (result) {
+                        LinuxFileExplorer.WriteResult.ReadOnly -> context.getString(R.string.next_files_save_read_only)
+                        LinuxFileExplorer.WriteResult.NotFile -> context.getString(R.string.linux_files_error_not_file)
+                        LinuxFileExplorer.WriteResult.NotInstalled -> context.getString(R.string.linux_files_not_installed)
+                        LinuxFileExplorer.WriteResult.TooLarge -> context.getString(R.string.next_files_save_too_large)
+                        is LinuxFileExplorer.WriteResult.Failed -> result.message.ifBlank {
+                            context.getString(R.string.next_files_save_failed)
+                        }
+                        LinuxFileExplorer.WriteResult.Saved -> null
+                    }
+                }
+            }
+        }
     }
 
     val viewerBackState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         state = viewerBackState,
-        isBackEnabled = openFilePath != null,
-        onBackCompleted = { closeFile() },
+        isBackEnabled = openFilePath != null || currentPath != "/",
+        onBackCompleted = { handleBack() },
     )
 
     ScaffoldPage(
-        title = stringResource(R.string.linux_files_title),
-        onBack = { if (openFilePath != null) closeFile() else onBack() },
+        title = inspector?.titleOrNull()
+            ?: stringResource(if (editing) R.string.next_files_edit_title else R.string.linux_files_title),
+        onBack = { handleBack() },
+        actions = {
+            if (openFilePath != null && !editing && openText != null && !openText.truncated) {
+                TopBarActionButton(
+                    icon = MiuixIcons.Glass.Edit,
+                    contentDescription = stringResource(R.string.action_edit),
+                    onClick = {
+                        draft = openText.content
+                        saveError = null
+                        editing = true
+                    },
+                )
+            }
+            inspector?.let { FileInspectorCopyAction(it) }
+        },
+        overlay = {
+            inspector?.let { FileInspectorExtractDialog(it) }
+            GlassDialog(
+                show = confirmDiscard,
+                backdrop = currentGlassOverlayBackdrop(),
+                title = stringResource(R.string.next_files_discard_title),
+                summary = stringResource(R.string.next_files_discard_message),
+                onDismissRequest = { confirmDiscard = false },
+            ) {
+                DialogActions(
+                    confirmText = stringResource(R.string.next_files_discard_confirm),
+                    destructive = true,
+                    onCancel = { confirmDiscard = false },
+                    onConfirm = { leaveEditor() },
+                )
+            }
+        },
     ) {
         when {
             linuxDistribution == null -> {
                 item(key = "invalid-distribution") {
-                    StateMessage(stringResource(R.string.linux_files_invalid_distribution), MiuixIcons.Symbol.Error2)
+                    ErrorMessage(stringResource(R.string.linux_files_invalid_distribution), modifier = nextaiAnimateItem())
+                }
+            }
+            environment == null -> {
+                item(key = "loading-environment") {
+                    NextAiLoadingState(
+                        text = stringResource(R.string.next_state_loading),
+                        modifier = nextaiAnimateItem(),
+                    )
                 }
             }
             !installed -> {
                 item(key = "not-installed") {
-                    StateMessage(stringResource(R.string.linux_files_not_installed), MiuixIcons.Symbol.Computer)
+                    ListEmptyState(
+                        title = stringResource(R.string.linux_files_not_installed),
+                        summary = stringResource(R.string.next_files_linux_missing_summary),
+                        icon = Icons.Rounded.Terminal,
+                        modifier = nextaiAnimateItem(),
+                        action = {
+                            NextAiInlineButton(
+                                text = stringResource(R.string.next_action_install),
+                                onClick = { onNavigate(AppRoute.LinuxEnvironment) },
+                                primary = true,
+                            )
+                        },
+                    )
                 }
             }
             openFilePath != null -> {
                 item(key = "viewer-path") {
-                    PathBar(openFilePath.orEmpty())
+                    PathBar(openFilePath.orEmpty(), modifier = nextaiAnimateItem())
                 }
                 when (val result = fileResult) {
-                    is LinuxFileExplorer.ReadResult.Text -> {
+                    is LinuxFileExplorer.ReadResult.Text -> if (editing) {
+                        item(key = "editor-field") {
+                            FileTextEditor(
+                                initial = result.content,
+                                onChange = { draft = it },
+                                enabled = !saving,
+                                modifier = nextaiAnimateItem(),
+                            )
+                        }
+                        item(key = "editor-error") {
+                            NextAiInlineError(
+                                message = saveError,
+                                modifier = nextaiAnimateItem().padding(horizontal = TextInset),
+                            )
+                        }
+                        item(key = "editor-actions") {
+                            Column(
+                                modifier = nextaiAnimateItem()
+                                    .fillMaxWidth()
+                                    .padding(horizontal = NextAiDimens.PageHorizontal, vertical = NextAiDimens.GroupSpacing),
+                                verticalArrangement = Arrangement.spacedBy(NextAiDimens.IconEndPadding),
+                            ) {
+                                NextAiPrimaryButton(
+                                    text = stringResource(R.string.action_save),
+                                    onClick = { save() },
+                                    enabled = !saving && dirty,
+                                    loading = saving,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                                NextAiSecondaryButton(
+                                    text = stringResource(R.string.action_cancel),
+                                    onClick = { handleBack() },
+                                    enabled = !saving,
+                                )
+                            }
+                        }
+                    } else {
                         if (result.truncated) {
                             item(key = "viewer-truncated") {
-                                HintText(stringResource(R.string.linux_files_truncated_hint))
+                                HintText(stringResource(R.string.linux_files_truncated_hint), modifier = nextaiAnimateItem())
                             }
                         }
                         item(key = "viewer-content") {
-                            Card(
-                                modifier = Modifier
-                                    .padding(horizontal = 12.dp)
-                                    .padding(bottom = 12.dp),
-                                insideMargin = PaddingValues(16.dp),
-                            ) {
+                            SettingsGroupCard(modifier = nextaiAnimateItem()) {
                                 SelectionContainer {
-                                    Text(
-                                        text = result.content,
-                                        style = MiuixTheme.textStyles.footnote1
-                                            .copy(fontFamily = EtaMonospace),
+                                    // 1.5.6：长文本/记事本全部按 Markdown 格式显示。
+                                    StaticMarkdown(
+                                        content = result.content,
+                                        tone = MarkdownTone.Answer,
+                                        modifier = Modifier.padding(NextAiDimens.CardContentPadding),
                                     )
                                 }
                             }
                         }
                     }
-                    LinuxFileExplorer.ReadResult.Binary -> {
+                    LinuxFileExplorer.ReadResult.Binary -> if (inspector != null) {
+                        fileInspectorContent(
+                            state = inspector,
+                            onOpenFile = { extracted ->
+                                fileResult = null
+                                openFilePath = extracted
+                            },
+                            onNavigate = onNavigate,
+                        )
+                    } else {
                         item(key = "viewer-binary") {
-                            StateMessage(stringResource(R.string.linux_files_binary_hint), MiuixIcons.Symbol.File)
+                            StateMessage(stringResource(R.string.linux_files_binary_hint), Icons.AutoMirrored.Rounded.InsertDriveFile, modifier = nextaiAnimateItem())
                         }
                     }
                     LinuxFileExplorer.ReadResult.NotFile -> {
                         item(key = "viewer-not-file") {
-                            StateMessage(stringResource(R.string.linux_files_error_not_file), MiuixIcons.Symbol.Error2)
+                            ErrorMessage(stringResource(R.string.linux_files_error_not_file), modifier = nextaiAnimateItem())
                         }
                     }
                     LinuxFileExplorer.ReadResult.Unreadable,
                     LinuxFileExplorer.ReadResult.CommandFailed,
                     LinuxFileExplorer.ReadResult.NotInstalled -> {
                         item(key = "viewer-error") {
-                            StateMessage(stringResource(R.string.linux_files_error_unreadable), MiuixIcons.Symbol.Error2)
+                            ErrorMessage(
+                                message = stringResource(R.string.linux_files_error_unreadable),
+                                modifier = nextaiAnimateItem(),
+                                onRetry = { fileAttempt += 1 },
+                            )
                         }
                     }
-                    null -> item(key = "viewer-loading") { LoadingRow() }
+                    null -> item(key = "viewer-loading") { LoadingRow(modifier = nextaiAnimateItem()) }
                 }
             }
             else -> {
                 item(key = "path-bar") {
-                    PathBar(currentPath)
+                    PathBar(currentPath, modifier = nextaiAnimateItem())
                 }
                 val currentEntries = entries
                 val hasParent = currentPath != "/"
@@ -192,25 +412,35 @@ internal fun LinuxFilesScreen(
                             isFirst = true,
                             isLast = currentEntries.isNullOrEmpty() || listError != null,
                             onClick = {
+                                haptics.click()
                                 currentPath = currentPath.trimEnd('/')
                                     .substringBeforeLast('/')
                                     .ifBlank { "/" }
                             },
+                            modifier = nextaiAnimateItem(),
                         )
                     }
                 }
                 when {
                     listError != null -> {
                         item(key = "list-error") {
-                            StateMessage(stringResource(listError ?: R.string.linux_files_error_unreadable), MiuixIcons.Symbol.Error2)
+                            val errorRes = listError ?: R.string.linux_files_error_unreadable
+                            // “不是目录”重读也不会变，只给可恢复的读取失败提供重试。
+                            val retryable = errorRes != R.string.linux_files_error_not_directory
+                            val retry: () -> Unit = { listAttempt += 1 }
+                            ErrorMessage(
+                                message = stringResource(errorRes),
+                                modifier = nextaiAnimateItem(),
+                                onRetry = if (retryable) retry else null,
+                            )
                         }
                     }
                     currentEntries == null -> {
-                        item(key = "list-loading") { LoadingRow() }
+                        item(key = "list-loading") { LoadingRow(modifier = nextaiAnimateItem()) }
                     }
                     currentEntries.isEmpty() -> {
                         item(key = "list-empty") {
-                            StateMessage(stringResource(R.string.linux_files_empty), MiuixIcons.Symbol.Folder)
+                            StateMessage(stringResource(R.string.linux_files_empty), Icons.Rounded.FolderOpen, modifier = nextaiAnimateItem())
                         }
                     }
                     else -> {
@@ -226,6 +456,7 @@ internal fun LinuxFilesScreen(
                                     Formatter.formatShortFileSize(appContext, entry.sizeBytes)
                                 },
                                 onClick = {
+                                    haptics.click()
                                     val target = currentPath.trimEnd('/') + "/" + entry.name
                                     if (entry.isDir) {
                                         currentPath = target
@@ -233,6 +464,7 @@ internal fun LinuxFilesScreen(
                                         openFilePath = target
                                     }
                                 },
+                                modifier = nextaiAnimateItem(),
                             )
                         }
                     }
@@ -242,41 +474,44 @@ internal fun LinuxFilesScreen(
     }
 }
 
+// 路径与提示文字和卡片内文字左对齐：页边距 + 卡片内边距。
+private val TextInset = NextAiDimens.PageHorizontal + NextAiDimens.CardContentPadding
+
 @Composable
-private fun PathBar(path: String) {
+private fun PathBar(path: String, modifier: Modifier = Modifier) {
     Text(
         text = path,
         style = MiuixTheme.textStyles.body2.copy(fontFamily = EtaMonospace),
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier
-            .padding(horizontal = 28.dp)
+        modifier = modifier
+            .padding(horizontal = TextInset)
             .padding(top = 4.dp, bottom = 8.dp),
     )
 }
 
 @Composable
-private fun StateMessage(message: String, icon: VariableSymbol) {
-    ListEmptyState(title = message, icon = icon)
+private fun StateMessage(message: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    ListEmptyState(title = message, icon = icon, modifier = modifier)
 }
 
 @Composable
-private fun LoadingRow() {
-    Box(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        InfiniteProgressIndicator(size = 24.dp)
-    }
+private fun ErrorMessage(message: String, modifier: Modifier = Modifier, onRetry: (() -> Unit)? = null) {
+    NextAiErrorState(message = message, modifier = modifier, onAction = onRetry)
 }
 
 @Composable
-private fun HintText(message: String) {
+private fun LoadingRow(modifier: Modifier = Modifier) {
+    NextAiLoadingState(text = stringResource(R.string.next_state_loading), modifier = modifier)
+}
+
+@Composable
+private fun HintText(message: String, modifier: Modifier = Modifier) {
     Text(
         text = message,
         style = MiuixTheme.textStyles.footnote1,
         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-        modifier = Modifier
-            .padding(horizontal = 28.dp)
+        modifier = modifier
+            .padding(horizontal = TextInset)
             .padding(bottom = 8.dp),
     )
 }
@@ -289,21 +524,40 @@ private fun FileRow(
     isFirst: Boolean,
     isLast: Boolean,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val icon = if (isDir) MiuixIcons.Symbol.Folder else MiuixIcons.Symbol.File
-    PreferenceGroupItem(isFirst = isFirst, isLast = isLast) {
+    val icon = if (isDir) Icons.Rounded.Folder else Icons.AutoMirrored.Rounded.InsertDriveFile
+    PreferenceGroupItem(isFirst = isFirst, isLast = isLast, modifier = modifier) {
         BasicComponent(
             title = name,
             summary = summary,
             startAction = {
-                Icon(
-                    painter = rememberSymbolPainter(icon),
-                    contentDescription = null,
-                    modifier = Modifier.padding(end = 8.dp).size(24.dp),
+                SettingsIcon(
+                    icon = icon,
                     tint = if (isDir) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantActions,
                 )
             },
             onClick = onClick,
         )
     }
+}
+
+/** 文本编辑框：等宽字体，最少显示若干行；草稿交给调用方保存。 */
+@Composable
+private fun FileTextEditor(
+    initial: String,
+    onChange: (String) -> Unit,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val fieldState = rememberDraftTextFieldState(initial, onChange)
+    TextField(
+        state = fieldState,
+        lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 12),
+        enabled = enabled,
+        textStyle = MiuixTheme.textStyles.footnote1.copy(fontFamily = EtaMonospace),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = NextAiDimens.PageHorizontal),
+    )
 }

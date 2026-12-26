@@ -15,11 +15,10 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.repository.LanguageSettingsRepository
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import io.github.mangi.eta.ui.components.coui.GlassDropdownPreference
 
 @Composable
 internal fun LanguagePreference(
-    summary: String? = null,
     startAction: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -64,7 +63,7 @@ internal fun LanguagePreference(
 
     GlassDropdownPreference(
         title = stringResource(R.string.settings_language),
-        summary = summary,
+        summary = stringResource(R.string.settings_row_summary_language),
         items = labels,
         selectedIndex = selectedIndex,
         backdrop = currentGlassOverlayBackdrop(),

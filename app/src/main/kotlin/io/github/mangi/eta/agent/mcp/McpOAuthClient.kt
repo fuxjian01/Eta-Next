@@ -1,19 +1,22 @@
 package io.github.mangi.eta.agent.mcp
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.auth.LoopbackAuthorizationReceiver
-import io.github.mangi.eta.agent.auth.OAuthHttpClient
 import io.github.mangi.eta.agent.auth.OAuthHttpResponse
 import io.github.mangi.eta.agent.auth.ProviderAuthException
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.McpOAuthCredential
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.SocketTimeoutException
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.concurrent.TimeUnit
+import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -59,11 +62,11 @@ internal data class McpOAuthMetadata(
  * PKCE S256 / RFC 8707 Resource Indicators / RFC 9207 iss / RFC 7009 Revocation）。
  */
 internal class McpOAuthClient(
-    private val http: OAuthHttpClient = OAuthHttpClient(),
+    private val http: McpOAuthHttp = McpOAuthHttp(),
     private val probeHttp: OkHttpClient = AgentHttpClient.client,
-    private val callbackReceiverFactory: (expectedIssuer: String, requireIssuer: Boolean) -> LoopbackAuthorizationReceiver =
+    private val callbackReceiverFactory: (expectedIssuer: String, requireIssuer: Boolean) -> McpLoopbackReceiver =
         { issuer, requireIssuer ->
-            LoopbackAuthorizationReceiver(
+            McpLoopbackReceiver(
                 port = 0,
                 expectedIssuer = issuer,
                 requireIssuer = requireIssuer,
@@ -297,7 +300,7 @@ internal class McpOAuthClient(
             metadata.tokenEndpointAuthMethods.first()
         }
         val requestBody = JSONObject()
-            .put("client_name", "Eta")
+            .put("client_name", "Next")
             .put("redirect_uris", JSONArray().put(redirectUri))
             .put("grant_types", JSONArray().put("authorization_code").put("refresh_token"))
             .put("response_types", JSONArray().put("code"))
@@ -708,4 +711,226 @@ internal class McpOAuthClient(
         private fun sha256Base64Url(value: String): String = Base64.getUrlEncoder().withoutPadding()
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.US_ASCII)))
     }
+}
+
+/**
+ * MCP OAuth 专用 HTTP：不跟随重定向、响应体限长、取消即断开。
+ * Next 的 auth 底座 OAuthHttpClient 尚不支持自定义头与 JSON POST，故在 mcp 包内自带，
+ * 语义与 Eta 4.0.2 的 OAuthHttpClient 扩展一致；auth 底座升级后可合并。
+ */
+internal class McpOAuthHttp(private val client: OkHttpClient = defaultClient()) {
+    fun get(url: String, controller: AgentRunController): OAuthHttpResponse =
+        execute(Request.Builder().url(url).get().build(), controller)
+
+    fun post(
+        url: String,
+        form: Map<String, String>,
+        controller: AgentRunController,
+        headers: Map<String, String> = emptyMap(),
+    ): OAuthHttpResponse {
+        val body = FormBody.Builder().apply { form.forEach { (key, value) -> add(key, value) } }.build()
+        val request = Request.Builder()
+            .url(url)
+            .post(body)
+            .apply { headers.forEach { (key, value) -> header(key, value) } }
+            .build()
+        return execute(request, controller)
+    }
+
+    fun postJson(
+        url: String,
+        json: JSONObject,
+        controller: AgentRunController,
+        headers: Map<String, String> = emptyMap(),
+    ): OAuthHttpResponse {
+        val body = json.toString().toRequestBody(JSON_MEDIA_TYPE)
+        val request = Request.Builder()
+            .url(url)
+            .post(body)
+            .apply { headers.forEach { (key, value) -> header(key, value) } }
+            .build()
+        return execute(request, controller)
+    }
+
+    private fun execute(request: Request, controller: AgentRunController): OAuthHttpResponse {
+        val call = client.newCall(
+            request.newBuilder().header("Accept", "application/json").header("User-Agent", "Next").build(),
+        )
+        val binding = controller.register(call::cancel)
+        try {
+            controller.throwIfCancelled()
+            return call.execute().use { response ->
+                controller.throwIfCancelled()
+                val body = response.body.source()
+                body.request(MAX_BYTES + 1)
+                if (body.buffer.size > MAX_BYTES) throw ProviderAuthException(
+                    "oauth_response_too_large",
+                    AppStrings.get(R.string.auth_err_response_too_large, "授权服务返回的数据过大"),
+                )
+                val text = body.readUtf8()
+                val parsed = try {
+                    if (text.isBlank()) JSONObject() else JSONObject(text)
+                } catch (_: Exception) {
+                    throw ProviderAuthException(
+                        "oauth_invalid_response",
+                        AppStrings.get(R.string.auth_err_invalid_http_response, "授权服务返回了无效响应（HTTP %1\$d）", response.code),
+                    )
+                }
+                OAuthHttpResponse(response.code, parsed)
+            }
+        } catch (_: IOException) {
+            controller.throwIfCancelled()
+            throw ProviderAuthException(
+                "oauth_network_error",
+                AppStrings.get(R.string.auth_err_network, "无法连接授权服务，请检查网络后重试"),
+            )
+        } finally {
+            binding.close()
+        }
+    }
+
+    private companion object {
+        const val MAX_BYTES = 262_144L
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        fun defaultClient(): OkHttpClient = AgentHttpClient.client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .retryOnConnectionFailure(false)
+            .callTimeout(30, TimeUnit.SECONDS)
+            .build()
+    }
+}
+
+/**
+ * MCP OAuth 的 loopback 回调接收端（随机端口，RFC 8252）。
+ * Next 的 auth 底座 LoopbackAuthorizationReceiver 把 iss 写死为 OpenAI issuer，
+ * 无法承接第三方 MCP 授权服务，故在 mcp 包内自带带 iss 校验（RFC 9207）的版本。
+ */
+internal class McpLoopbackReceiver(
+    port: Int = 0,
+    private val expectedIssuer: String? = null,
+    private val requireIssuer: Boolean = false,
+) : AutoCloseable {
+    private val server = ServerSocket(port, 4, InetAddress.getByName("127.0.0.1")).apply { soTimeout = 1_000 }
+    val redirectUri: String = "http://127.0.0.1:${server.localPort}/auth/callback"
+
+    fun awaitCode(state: String, controller: AgentRunController): String {
+        val deadline = System.nanoTime() + 600_000_000_000L
+        val binding = controller.register(server::close)
+        try {
+            while (System.nanoTime() < deadline) {
+                controller.throwIfCancelled()
+                val socket = try { server.accept() } catch (_: SocketTimeoutException) { continue }
+                socket.use {
+                    val socketBinding = controller.register(socket::close)
+                    try {
+                        val target = readRequest(socket)
+                        val result = validateCallback(target, state)
+                        try {
+                            respond(
+                                socket,
+                                "200 OK",
+                                AppStrings.get(R.string.auth_callback_success_html, "授权已返回，请回到 Next 完成登录。"),
+                            )
+                        } catch (_: IOException) {
+                            controller.throwIfCancelled()
+                        }
+                        return result
+                    } catch (error: ProviderAuthException) {
+                        try {
+                            respond(
+                                socket,
+                                "400 Bad Request",
+                                AppStrings.get(R.string.auth_callback_failed_html, "授权未完成，请回到 Next 重试。"),
+                            )
+                        } catch (_: IOException) {
+                            controller.throwIfCancelled()
+                        }
+                        if (error.code != "oauth_callback_invalid") throw error
+                    } catch (_: IOException) {
+                        controller.throwIfCancelled()
+                    } finally {
+                        socketBinding.close()
+                    }
+                }
+            }
+            throw ProviderAuthException(
+                "oauth_login_expired",
+                AppStrings.get(R.string.auth_err_login_timeout, "登录已超时，请重试"),
+            )
+        } catch (_: IOException) {
+            controller.throwIfCancelled()
+            throw ProviderAuthException(
+                "oauth_callback_unavailable",
+                AppStrings.get(R.string.auth_err_callback_unavailable, "无法接收登录回调，请重试"),
+            )
+        } finally {
+            binding.close()
+            close()
+        }
+    }
+
+    internal fun validateCallback(target: String, state: String): String {
+        fun invalid(): Nothing = throw ProviderAuthException(
+            "oauth_callback_invalid",
+            AppStrings.get(R.string.auth_err_callback_invalid, "登录回调无效"),
+        )
+        if (!target.startsWith("/auth/callback?")) invalid()
+        val url = (redirectUri.substringBefore("/auth/callback") + target).toHttpUrlOrNull() ?: invalid()
+        if (url.encodedPath != "/auth/callback" || url.fragment != null) invalid()
+        fun value(name: String): String? {
+            val values = url.queryParameterValues(name)
+            if (values.size > 1) invalid()
+            return values.singleOrNull()
+        }
+        val receivedState = value("state") ?: invalid()
+        if (!MessageDigest.isEqual(state.toByteArray(Charsets.UTF_8), receivedState.toByteArray(Charsets.UTF_8))) invalid()
+        val receivedIssuer = value("iss")
+        if (requireIssuer && expectedIssuer != null && receivedIssuer == null) invalid()
+        if (receivedIssuer != null && expectedIssuer != null && receivedIssuer != expectedIssuer) invalid()
+        value("error")?.let {
+            throw ProviderAuthException(
+                "oauth_access_denied",
+                AppStrings.get(R.string.auth_err_access_denied, "登录未获授权"),
+            )
+        }
+        return value("code")?.takeIf { it.isNotBlank() && it.length <= 8_192 } ?: invalid()
+    }
+
+    private fun readRequest(socket: java.net.Socket): String {
+        socket.soTimeout = 1_000
+        val deadline = System.nanoTime() + 3_000_000_000L
+        val bytes = ByteArrayOutputStream()
+        val input = socket.getInputStream()
+        var ending = 0
+        while (bytes.size() < 16_384 && System.nanoTime() < deadline) {
+            val next = input.read()
+            if (next < 0) break
+            bytes.write(next)
+            ending = (ending shl 8) or next
+            if (ending == 0x0d0a0d0a) {
+                val lines = bytes.toString(Charsets.US_ASCII.name()).split("\r\n")
+                val request = lines.first().split(' ')
+                val hosts = lines.drop(1).filter { it.startsWith("Host:", ignoreCase = true) }
+                if (request.size == 3 && request[0] == "GET" && request[2] in setOf("HTTP/1.1", "HTTP/1.0") &&
+                    hosts.size == 1 && hosts.single().substringAfter(':').trim() == "127.0.0.1:${server.localPort}") {
+                    return request[1]
+                }
+                break
+            }
+        }
+        throw ProviderAuthException(
+            "oauth_callback_invalid",
+            AppStrings.get(R.string.auth_err_callback_invalid, "登录回调无效"),
+        )
+    }
+
+    private fun respond(socket: java.net.Socket, status: String, message: String) {
+        val body = "<!doctype html><meta charset=utf-8><title>Next</title><p>$message</p>".toByteArray(Charsets.UTF_8)
+        val headers = "HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${body.size}\r\n" +
+            "Cache-Control: no-store\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n"
+        socket.getOutputStream().apply { write(headers.toByteArray(Charsets.US_ASCII)); write(body); flush() }
+    }
+
+    override fun close() { server.close() }
 }

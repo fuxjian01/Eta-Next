@@ -10,7 +10,10 @@ import io.github.mangi.eta.agent.voice.EtaAssistantOverlayService
 import io.github.mangi.eta.ui.state.ArchivedConversationRequest
 import io.github.mangi.eta.ui.components.ACTION_SPEECH_SETTINGS
 internal fun conversationHandoffStartMode(): Int =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        // Android 13 无后台启动模式 API，调用方亦按版本跳过 setter，此值不生效。
+        0
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
         ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
     } else {
         // Android 14、15 的 PendingIntent 交接仅支持旧版显式授权模式。
@@ -32,11 +35,9 @@ internal data class MainActivityLaunchRequests(
     val sharedContent: IncomingShareRequest? = null,
     val speechSettings: Boolean = false,
     val terminal: Boolean = false,
-    val mcpServerHost: Boolean = false,
 ) {
     fun accept(intent: Intent?): MainActivityLaunchRequests = when (intent?.action) {
         MainActivity.ACTION_OPEN_TERMINAL -> copy(terminal = true)
-        MainActivity.ACTION_OPEN_MCP_SERVER_HOST -> copy(mcpServerHost = true)
         ACTION_SPEECH_SETTINGS -> copy(speechSettings = true)
         MainActivity.ACTION_OPEN_CONVERSATION_ID -> copy(
             conversationId = intent.nonBlankExtra(MainActivity.EXTRA_CONVERSATION_ID),
@@ -78,7 +79,6 @@ internal data class MainActivityLaunchRequests(
             }
             putBoolean("speech_settings", speechSettings)
             putBoolean("terminal", terminal)
-            putBoolean("mcp_server_host", mcpServerHost)
         })
     }
 
@@ -113,7 +113,6 @@ internal data class MainActivityLaunchRequests(
                 } else null,
                 speechSettings = saved.getBoolean("speech_settings"),
                 terminal = saved.getBoolean("terminal"),
-                mcpServerHost = saved.getBoolean("mcp_server_host"),
             )
         }
     }

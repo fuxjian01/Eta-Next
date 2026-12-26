@@ -49,7 +49,7 @@ internal data class AgentToolCapabilities(
         if (requirement.lsposedRequirement == LsposedRequirement.REQUIRED && !lsposedAvailable) return "LSPOSED_REQUIRED"
         if (requirement.colorOs && !colorOs) return "DEVICE_UNSUPPORTED"
         if (requirement.accessibility && !accessibilityAvailable && !accessibilityRecoveryAvailable) {
-            return "ACCESSIBILITY_UNAVAILABLE"
+            return ACCESSIBILITY_UNAVAILABLE
         }
         return when (requirement.systemAccess) {
             ToolSystemAccess.CALENDAR_READ -> if (rootAvailable || calendarReadable) null else "CALENDAR_PERMISSION_REQUIRED"
@@ -75,6 +75,15 @@ internal data class AgentToolCapabilities(
         return unavailableCode(name)
     }
 
+    /**
+     * 目录投影：无障碍是瞬时状态（服务被系统杀掉、正在重绑），不是用户开关。
+     * 若因它把 observe_screen/手势/输入等 GUI 工具从目录里静默删掉，模型只会看到
+     * launch_app 却没有观察与操作工具，进而误判「虚拟屏/GUI 工具未接入」并让用户
+     * 手动开启。因此这类工具始终留在目录里：launch_app 本身不依赖无障碍可先启动
+     * 应用，观察/手势执行前由 AgentAccessibilityKeeper 尝试恢复，仍不可用时返回
+     * 精确的 ACCESSIBILITY_UNAVAILABLE 错误码（执行边界不变，依旧 fail closed）。
+     * Root/权限/设备不支持等稳定能力缺失仍按原规则隐藏。
+     */
     fun project(tools: JSONArray): JSONArray {
         val rootProjected = AgentToolRequirements.project(tools, rootAvailable)
         return JSONArray().also { visible ->
@@ -83,10 +92,10 @@ internal data class AgentToolCapabilities(
                 val name = tool.getJSONObject("function").getString("name")
                 val projectedTool = if (AgentConsolidatedTools.find(name) != null) {
                     AgentConsolidatedTools.filterTool(tool) { member ->
-                        unavailableCode(member.legacyName) == null
+                        isCatalogVisible(member.legacyName)
                     } ?: continue
                 } else {
-                    if (unavailableCode(name) != null) continue
+                    if (!isCatalogVisible(name)) continue
                     tool
                 }
                 narrowSwitchTargetsIfNeeded(projectedTool.getJSONObject("function"), name)
@@ -94,6 +103,10 @@ internal data class AgentToolCapabilities(
             }
         }
     }
+
+    /** 目录可见性：仅无障碍瞬时不可用不隐藏工具，其余不可用原因照常隐藏。 */
+    fun isCatalogVisible(name: String): Boolean =
+        unavailableCode(name).let { it == null || it == ACCESSIBILITY_UNAVAILABLE }
 
     private fun narrowSwitchTargetsIfNeeded(function: JSONObject, name: String) {
         if (nfcAvailable && nightLightAvailable) return
@@ -117,6 +130,9 @@ internal data class AgentToolCapabilities(
     }
 
     companion object {
+        /** 无障碍服务瞬时未连接：工具仍进目录，执行时由 keeper 恢复或返回此码。 */
+        const val ACCESSIBILITY_UNAVAILABLE = "ACCESSIBILITY_UNAVAILABLE"
+
         private val PERMISSION_UNAVAILABLE_CODES = setOf(
             "NOTIFICATION_ACCESS_REQUIRED",
             "APP_USAGE_ACCESS_REQUIRED",

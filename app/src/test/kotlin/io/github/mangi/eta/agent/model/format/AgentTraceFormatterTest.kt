@@ -166,6 +166,36 @@ class AgentTraceFormatterTest {
     }
 
     @Test
+    fun steeringSkippedResultShowsPlainSummaryNotInternalInstruction() {
+        val result = AgentModelClient.ToolResult(
+            """{"ok":false,"code":"SKIPPED_BY_STEERING","message":"用户已插话改变方向，本次调用未执行；请结合插话重新规划，确有必要时再重新提交。"}""",
+        )
+        assertEquals("已因插话跳过", formatter.summarizeResult("run_command", result))
+        assertTrue(formatter.isSkippedResult(result))
+    }
+
+    @Test
+    fun appDirectManualFallbackIsNotShownAsRedFailure() {
+        val partial = AgentModelClient.ToolResult(
+            """{"ok":false,"tool":"app_direct","code":"APP_DIRECT_PARTIAL","message":"已停在虚拟屏当前页"}""",
+        )
+        assertTrue(formatter.isSkippedResult(partial))
+        assertEquals("已停在虚拟屏，按剩余步骤继续", formatter.summarizeResult("app_direct", partial))
+
+        val failed = AgentModelClient.ToolResult(
+            """{"ok":false,"tool":"app_direct","code":"APP_DIRECT_FAILED","message":"组件加载异常"}""",
+        )
+        assertTrue(formatter.isSkippedResult(failed))
+        assertEquals("已改走虚拟屏手动路径", formatter.summarizeResult("app_direct", failed))
+        assertFalse(formatter.summarizeResult("app_direct", failed).contains("失败"))
+
+        val fallbackOk = AgentModelClient.ToolResult(
+            """{"ok":true,"tool":"app_direct","code":"APP_DIRECT_FALLBACK"}""",
+        )
+        assertFalse(formatter.isSkippedResult(fallbackOk))
+        assertTrue(formatter.isSuccessResult(fallbackOk))
+    }
+
     fun stateChangeWithoutReadbackIsShownAsUnconfirmed() {
         val result = AgentModelClient.ToolResult(
             content = """{"ok":false,"status":"unconfirmed","verified":false,"code":"STATE_CHANGE_UNCONFIRMED"}""",
@@ -218,6 +248,7 @@ class AgentTraceFormatterTest {
     fun genericQueryResultsShowPageSizeWithoutExposingRecords() {
         val result = AgentModelClient.ToolResult(
             """{"ok":true,"count":99,"items":[{"content":"private-record"},{"value":"private-value"}],"has_more":true,"partial":true}""",
+            sensitive = true,
         )
         assertEquals("找到 2 条短信 · 还有更多 · 采集范围有限", formatter.summarizeResult("search_messages", result))
 
@@ -416,6 +447,7 @@ class AgentTraceFormatterTest {
             "memory_get",
             AgentModelClient.ToolResult(
                 content = """{"ok":true,"bytes":321,"line_count":9,"content":"private memory"}""",
+                sensitive = true,
             ),
         )
 

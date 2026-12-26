@@ -12,7 +12,7 @@ class ReasoningCapabilityResolverTest {
     @Test
     fun userFacingEffortLabelsAreStableEnglishValues() {
         assertEquals(
-            listOf("Off", "Default", "Minimal", "Low", "Medium", "High", "XHigh", "Max"),
+            listOf("不思考", "跟随模型默认", "极低", "低", "中", "高", "超高", "最高"),
             ReasoningEffort.entries.map(ReasoningEffort::displayName),
         )
     }

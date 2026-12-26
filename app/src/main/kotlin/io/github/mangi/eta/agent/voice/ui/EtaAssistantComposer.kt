@@ -5,12 +5,7 @@ import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -72,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.animation.MotionTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -79,7 +75,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 
-private val ComposerModeEasing = CubicBezierEasing(0.20f, 0f, 0f, 1f)
 
 @Composable
 internal fun AssistantComposer(
@@ -110,13 +105,13 @@ internal fun AssistantComposer(
         AnimatedContent(
             targetState = voiceMode,
             transitionSpec = {
-                val enter = fadeIn(tween(200, easing = ComposerModeEasing)) +
-                    scaleIn(tween(220, easing = ComposerModeEasing), initialScale = 0.96f)
-                val exit = fadeOut(tween(130, easing = FastOutSlowInEasing)) +
-                    scaleOut(tween(140, easing = FastOutSlowInEasing), targetScale = 0.96f)
+                val enter = fadeIn(MotionTokens.fast()) +
+                    scaleIn(MotionTokens.fast(), initialScale = 0.96f)
+                val exit = fadeOut(MotionTokens.exit()) +
+                    scaleOut(MotionTokens.exit(), targetScale = 0.96f)
                 enter togetherWith exit using SizeTransform(
                     clip = false,
-                    sizeAnimationSpec = { _, _ -> spring(dampingRatio = 0.92f, stiffness = 500f) },
+                    sizeAnimationSpec = { _, _ -> MotionTokens.SpatialSize },
                 )
             },
             contentAlignment = Alignment.BottomCenter,
@@ -199,12 +194,12 @@ private fun AssistantInputBar(
     val inputHighlighted = textFocused || keyboardVisible || speech.holdToTalk
     val inputBackground by animateColorAsState(
         targetValue = if (inputHighlighted) colors.focusedInput else colors.input,
-        animationSpec = tween(190, easing = LinearOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_input_background",
     )
     val highlightProgress by animateFloatAsState(
         targetValue = if (inputHighlighted) 1f else 0f,
-        animationSpec = tween(210, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_input_highlight",
     )
     val contentColor = colors.inputPrimary
@@ -237,7 +232,7 @@ private fun AssistantInputBar(
             canSubmit -> colors.accent
             else -> colors.controlSurface
         },
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_trailing_bg",
     )
     val trailingIconTint by animateColorAsState(
@@ -248,7 +243,7 @@ private fun AssistantInputBar(
             !trailingEnabled -> colors.inputTertiary.copy(alpha = 0.42f)
             else -> colors.inputPrimary
         },
-        animationSpec = tween(180, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_trailing_tint",
     )
 
@@ -259,6 +254,7 @@ private fun AssistantInputBar(
                 surfaceColor = inputBackground,
                 strokeColor = colors.chipStroke,
                 dark = colors.dark,
+                liquidGlass = colors.liquidGlass,
                 elevation = AssistantCapsuleElevation.Composer,
                 highlightProgress = highlightProgress,
                 highlightColor = colors.accent.copy(alpha = if (colors.dark) 0.44f else 0.30f),
@@ -417,9 +413,9 @@ private fun AssistantTrailingButton(
         AnimatedContent(
             targetState = glyphKind,
             transitionSpec = {
-                (fadeIn(tween(140)) + scaleIn(tween(170, easing = ComposerModeEasing), initialScale = 0.72f))
+                (fadeIn(MotionTokens.fast()) + scaleIn(MotionTokens.fast(), initialScale = 0.72f))
                     .togetherWith(
-                        fadeOut(tween(90)) + scaleOut(tween(110), targetScale = 0.72f),
+                        fadeOut(MotionTokens.exit()) + scaleOut(MotionTokens.exit(), targetScale = 0.72f),
                     )
             },
             label = "assistant_trailing_glyph",
@@ -451,15 +447,15 @@ private fun AssistantVoiceEntry(
     val stopProgress = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         launch {
-            pillProgress.animateTo(1f, tween(220, easing = ComposerModeEasing))
+            pillProgress.animateTo(1f, MotionTokens.fast())
         }
         launch {
             delay(55)
-            keyboardProgress.animateTo(1f, tween(210, easing = ComposerModeEasing))
+            keyboardProgress.animateTo(1f, MotionTokens.fast())
         }
         launch {
             delay(100)
-            stopProgress.animateTo(1f, tween(220, easing = ComposerModeEasing))
+            stopProgress.animateTo(1f, MotionTokens.fast())
         }
     }
 
@@ -493,12 +489,13 @@ private fun AssistantVoiceEntry(
                         scaleY = s
                     }
                     .animateContentSize(
-                        animationSpec = spring(dampingRatio = 0.92f, stiffness = 480f),
+                        animationSpec = MotionTokens.SpatialSize,
                     )
                     .assistantCapsule(
                         surfaceColor = colors.chipBackground,
                         strokeColor = colors.chipStroke,
                         dark = colors.dark,
+                        liquidGlass = colors.liquidGlass,
                         elevation = AssistantCapsuleElevation.Chip,
                         interactive = false,
                     )
@@ -530,8 +527,8 @@ private fun AssistantVoiceEntry(
                     AnimatedContent(
                         targetState = statusLabel,
                         transitionSpec = {
-                            (fadeIn(tween(180)) + slideInVertically(tween(180)) { it / 3 })
-                                .togetherWith(fadeOut(tween(120)) + slideOutVertically(tween(120)) { -it / 3 })
+                            (fadeIn(MotionTokens.fast()) + slideInVertically(MotionTokens.fast()) { it / 3 })
+                                .togetherWith(fadeOut(MotionTokens.exit()) + slideOutVertically(MotionTokens.exit()) { -it / 3 })
                         },
                         label = "assistant_voice_status_label",
                     ) { text ->
@@ -555,6 +552,7 @@ private fun AssistantVoiceEntry(
             strokeColor = colors.chipStroke,
             iconTint = colors.inputPrimary,
             dark = colors.dark,
+            liquidGlass = colors.liquidGlass,
             progress = keyboardProgress.value,
             enabled = keyboardProgress.value >= 0.4f,
             onClick = onKeyboard,
@@ -567,6 +565,7 @@ private fun AssistantVoiceEntry(
             strokeColor = Color.Transparent,
             iconTint = colors.onAccent,
             dark = colors.dark,
+            liquidGlass = colors.liquidGlass,
             progress = stopProgress.value,
             enabled = stopProgress.value >= 0.4f && speech.phase != EtaSpeechPhase.RECOGNIZING,
             onClick = onFinishSpeech,
@@ -582,6 +581,7 @@ private fun AssistantFloatingRoundButton(
     strokeColor: Color,
     iconTint: Color,
     dark: Boolean,
+    liquidGlass: Boolean = false,
     progress: Float,
     enabled: Boolean,
     onClick: () -> Unit,
@@ -604,6 +604,7 @@ private fun AssistantFloatingRoundButton(
                 surfaceColor = surfaceColor,
                 strokeColor = strokeColor,
                 dark = dark,
+                liquidGlass = liquidGlass,
                 elevation = AssistantCapsuleElevation.Chip,
                 interactive = enabled,
                 interactionSource = interactionSource,

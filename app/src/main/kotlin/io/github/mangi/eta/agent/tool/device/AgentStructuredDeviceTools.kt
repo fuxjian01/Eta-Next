@@ -29,6 +29,7 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.phone.PhoneAppTools
 import io.github.mangi.eta.agent.phone.PhoneOperation
 import io.github.mangi.eta.agent.phone.PhoneOperationFailure
+import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.core.AgentLogger
 import io.github.mangi.eta.data.repository.NotificationHistoryRepository
 import java.util.Calendar
@@ -49,6 +50,8 @@ internal class AgentStructuredDeviceTools(
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
     private val colorOs: () -> Boolean = { AgentToolCapabilities.isColorOsDevice() },
     private val foregroundAction: (String, () -> JSONObject) -> JSONObject = { _, action -> action() },
+    private val forceVirtualDisplayLaunch: () -> Boolean = { true },
+    private val setActiveDisplayId: (Int) -> Unit = {},
 ) {
     private val chatImages = ChatImageSearchTools(root)
     private val colorOsMemoryTools = AgentColorOsMemoryTools(context, root)
@@ -75,7 +78,7 @@ internal class AgentStructuredDeviceTools(
         val canonical = PersonalSearchTools.canonical(name)
         return try {
             personalSearch.execute(canonical, args)?.let {
-                return text(it.toString())
+                return sensitive(it.toString())
             }
             phoneApps.execute(canonical, args)?.let { native ->
                 if (
@@ -86,7 +89,7 @@ internal class AgentStructuredDeviceTools(
                         !PhoneOperation.boolean(args, "current_only", false)
                 ) {
                     personalSearch.execute(canonical, args, fallback = true)?.let { indexed ->
-                        return text(
+                        return sensitive(
                             indexed
                                 .put("fallback_reason", native.optString("code"))
                                 .put("notice", "原始便签来源暂不可读，返回历史索引，不能据此确认最新状态")
@@ -94,16 +97,16 @@ internal class AgentStructuredDeviceTools(
                         )
                     }
                 }
-                return text(native.toString())
+                return sensitive(native.toString())
             }
             personalContextTools.execute(canonical, args)
                 ?: privateDatabaseTools.execute(canonical, args)
                 ?: chatImages.execute(canonical, args)
                 ?: when (canonical) {
                     "get_flashlight" ->
-                        text(FlashlightController.get(context).state().toString())
+                        sensitive(FlashlightController.get(context).state().toString())
                     "set_flashlight" ->
-                        text(
+                        sensitive(
                             FlashlightController.get(context)
                                 .set(
                                     PhoneOperation.boolean(args, "enabled"),
@@ -111,15 +114,15 @@ internal class AgentStructuredDeviceTools(
                                 )
                                 .toString()
                         )
-                    "get_display_state" -> text(displaySound.display().toString())
-                    "set_brightness" -> text(displaySound.brightness(args).toString())
-                    "set_screen_timeout" -> text(displaySound.timeout(args).toString())
-                    "get_sound_state" -> text(displaySound.sound().toString())
-                    "set_do_not_disturb" -> text(displaySound.dnd(args).toString())
+                    "get_display_state" -> sensitive(displaySound.display().toString())
+                    "set_brightness" -> sensitive(displaySound.brightness(args).toString())
+                    "set_screen_timeout" -> sensitive(displaySound.timeout(args).toString())
+                    "get_sound_state" -> sensitive(displaySound.sound().toString())
+                    "set_do_not_disturb" -> sensitive(displaySound.dnd(args).toString())
                     "get_device_state" -> {
                         val target = args.optString("target")
                         if (target in setOf("mobile_data", "night_light"))
-                            return text(
+                            return sensitive(
                                 phoneApps
                                     .execute("get_$target", JSONObject())!!
                                     .put("tool", canonical)
@@ -130,7 +133,7 @@ internal class AgentStructuredDeviceTools(
                             if (target in setOf("wifi", "bluetooth"))
                                 stateMutations.readDeviceState(target)
                             else systemStates.read(target)
-                        text(
+                        sensitive(
                             JSONObject()
                                 .put("ok", state != null)
                                 .put("target", target)
@@ -155,15 +158,15 @@ internal class AgentStructuredDeviceTools(
                     "top_storage_apps" -> text(topStorageApps(args))
                     "media_control" -> text(mediaControl(args))
                     "set_volume" -> text(stateMutations.setVolume(args))
-                    "get_setting" -> text(getSetting(args))
-                    "wifi_credentials" -> text(wifiCredentials(args))
-                    "recent_notifications" -> text(recentNotifications(args))
-                    "read_sms_code" -> text(readSmsCode(args))
-                    "get_logcat" -> text(logcatQuery.execute(args).toString())
-                    "set_setting" -> text(stateMutations.setSetting(args))
+                    "get_setting" -> sensitive(getSetting(args))
+                    "wifi_credentials" -> sensitive(wifiCredentials(args))
+                    "recent_notifications" -> sensitive(recentNotifications(args))
+                    "read_sms_code" -> sensitive(readSmsCode(args))
+                    "get_logcat" -> sensitive(logcatQuery.execute(args).toString())
+                    "set_setting" -> sensitive(stateMutations.setSetting(args))
                     "set_device_state" ->
                         if (args.optString("target") in setOf("mobile_data", "night_light"))
-                            text(
+                            sensitive(
                                 phoneApps
                                     .execute(
                                         "set_${args.optString("target")}",
@@ -177,7 +180,7 @@ internal class AgentStructuredDeviceTools(
                     else -> null
                 }
         } catch (failure: PhoneOperationFailure) {
-            text(PhoneOperation.failure(failure.code, failure.message ?: "参数无效").toString())
+            sensitive(PhoneOperation.failure(failure.code, failure.message ?: "参数无效").toString())
         }
     }
 
@@ -249,6 +252,7 @@ internal class AgentStructuredDeviceTools(
                     .put("system_memory", memoryResult)
                     .put("notification_history", notificationResult)
                     .toString(),
+            sensitive = true,
         )
     }
 
@@ -326,6 +330,48 @@ internal class AgentStructuredDeviceTools(
                 directIntent.resolveActivity(packageManager) != null -> directIntent
                 else -> null
             }
+        // 死命令：时钟应用也是“其他应用”，强制开启时只能在虚拟屏分发，失败不回退主屏打开时钟页。
+        if (forceVirtualDisplayLaunch()) {
+            val intent = direct ?: Intent(fallbackAction)
+                .setPackage(COLOROS_CLOCK_PACKAGE)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .takeIf { it.resolveActivity(packageManager) != null }
+                ?: packageManager.getLaunchIntentForPackage(COLOROS_CLOCK_PACKAGE)
+                    ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val displayId = intent?.let {
+                VirtualDisplayController.openUriOnVirtualDisplay(
+                    context = context,
+                    intent = it,
+                    targetLabel = "时钟",
+                    packageName = it.resolveActivity(packageManager)?.packageName
+                        ?: it.`package`.orEmpty(),
+                    rootAvailable = rootAvailable,
+                )
+            }
+            if (displayId != null) {
+                setActiveDisplayId(displayId)
+                logger.info("Agent direct tool action=$tool outcome=dispatched_virtual display=$displayId")
+                return JSONObject()
+                    .put("ok", true)
+                    .put("tool", tool)
+                    .put("mode", "virtual_display")
+                    .put("status", "dispatched")
+                    .put("verified", false)
+                    .put("canvas", "virtual")
+                    .put("display_id", displayId)
+            }
+            return JSONObject()
+                .put("ok", false)
+                .put("tool", tool)
+                .put("code", "VIRTUAL_DISPLAY_CREATE_FAILED")
+                .put(
+                    "message",
+                    "虚拟屏创建或在虚拟屏打开时钟失败，而「打开应用强制走虚拟屏」开启中：未在主屏打开时钟，请停下向用户说明",
+                )
+                .put("mode", "virtual_display_failed")
+                .put("canvas", "virtual")
+                .put("forced_virtual_display", true)
+        }
         if (direct != null && runCatching { context.startActivity(direct) }.isSuccess) {
             logger.info("Agent direct tool action=$tool outcome=dispatched")
             return JSONObject()
@@ -809,6 +855,9 @@ internal class AgentStructuredDeviceTools(
         JSONObject().put("ok", false).put("code", code).put("message", message).toString()
 
     private fun text(content: String) = AgentModelClient.ToolResult(content)
+
+    private fun sensitive(content: String) =
+        AgentModelClient.ToolResult(content = content, sensitive = true)
 
     private data class ProcessUsage(val pid: Int, val rssKb: Long, val name: String)
 

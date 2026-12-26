@@ -93,18 +93,23 @@ internal class AgentRuntimeSession(
         true
     }
 
-    fun steer(text: String): Boolean =
+    fun steer(text: String): Boolean = steer(AgentRunController.SteeringMessage(text))
+    fun steer(message: AgentRunController.SteeringMessage): Boolean =
         lock.withLock {
             if (state != State.RUNNING || operation != AgentRuntimeWire.OP_CHAT) return false
-            controller.steer(text)
+            controller.steer(message)
         }
 
     fun <T : AgentEvent> steer(
         text: String,
         eventFactory: () -> T,
+    ): T? = steer(AgentRunController.SteeringMessage(text), eventFactory)
+    fun <T : AgentEvent> steer(
+        message: AgentRunController.SteeringMessage,
+        eventFactory: () -> T,
     ): T? =
         lock.withLock {
-            if (state != State.RUNNING || operation != AgentRuntimeWire.OP_CHAT || !controller.steer(text)) return null
+            if (state != State.RUNNING || operation != AgentRuntimeWire.OP_CHAT || !controller.steer(message)) return null
             eventFactory().also { event ->
                 recordForReplay(event)
                 subscribers.forEach { it.eventSink(event) }

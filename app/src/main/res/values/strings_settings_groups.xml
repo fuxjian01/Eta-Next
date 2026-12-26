@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings page top-level groups: 7 mother groups (armor stays pinned above) -->
+    <string name="settings_group_model_providers">Models &amp; costs</string>
+    <string name="settings_group_chat_context">Chat</string>
+    <string name="settings_group_agent_tasks">Agent &amp; tasks</string>
+    <string name="settings_group_skills_tools">Skills, tools &amp; environment</string>
+    <string name="settings_group_memory_data">Memory &amp; data</string>
+    <string name="settings_group_appearance_overlay">Appearance &amp; floating</string>
+    <string name="settings_group_system_diagnostics">System &amp; diagnostics</string>
+    <string name="settings_overlay_title">Floating ball</string>
+    <string name="settings_overlay_summary">Floating ball, edge glow and auto-collapse</string>
+    <string name="settings_armor_entry_summary">Resident frame, clean-room frame, trigger words and refusal retry</string>
+    <string name="settings_startup_title">On startup</string>
+    <string name="settings_startup_last">Last conversation</string>
+    <string name="settings_startup_new">New conversation</string>
+    <string name="overlay_settings_group_ball">Floating ball &amp; edge glow</string>
+    <string name="overlay_idle_opacity_title">Idle ball opacity</string>
+    <string name="overlay_idle_opacity_summary">Opacity of the ball resting at the screen edge while idle</string>
+    <string name="overlay_edge_glow_title">Screen edge glow</string>
+    <string name="overlay_edge_glow_summary">Show a light band around the screen while the agent operates it</string>
+    <string name="overlay_auto_collapse_title">Auto-collapse when idle</string>
+    <string name="overlay_auto_collapse_summary">The capsule shrinks to a ball after inactivity; slide fully right for never</string>
+    <string name="overlay_auto_collapse_never">Never</string>
+    <string name="overlay_auto_collapse_seconds">%1$d s</string>
+    <string name="overlay_completion_dwell_title">Ball stay after task</string>
+    <string name="overlay_completion_dwell_summary">How long the ball stays after a task finishes; 0 disappears immediately</string>
+    <string name="overlay_completion_dwell_immediate">Immediate</string>
+    <string name="overlay_live_update_title">Use status-bar Live Update instead of capsule</string>
+    <string name="overlay_live_update_summary">Off (default): show the floating capsule while a task runs. On: show background progress in the status-bar Live Update / fluid cloud instead</string>
+    <string name="overlay_return_when_done_title">Return to Next when done</string>
+    <string name="overlay_return_when_done_summary">Open the conversation and post a completion notification when a task ends</string>
+    <string name="overlay_dock_group">Dock position</string>
+    <string name="overlay_dock_title">Dock position</string>
+    <string name="overlay_dock_left">Left</string>
+    <string name="overlay_dock_center">Center</string>
+    <string name="overlay_dock_right">Right</string>
+</resources>

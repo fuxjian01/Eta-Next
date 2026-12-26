@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.model.catalog
 
+import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -47,6 +48,40 @@ class AgentToolCatalogTest {
             assertEquals("$label must not contain duplicate tools", names.size, names.toSet().size)
             assertEquals("$label must be an exact union", baseTools + variant.addedTools, names.toSet())
         }
+    }
+
+    @Test
+    fun virtualDisplayGuiToolsStayExposedWhenAccessibilityTemporarilyUnavailable() {
+        // 回归：无障碍服务瞬时未连接且无恢复后端时，虚拟屏/GUI 工具不得从目录消失，
+        // 否则模型会误判「工具未接入」并让用户手动开启功能。
+        val names = AgentToolCatalog.build(
+            terminalTools = false,
+            browserTools = false,
+            capabilities = AgentToolCapabilities(
+                rootAvailable = true,
+                accessibilityAvailable = false,
+                accessibilityRecoveryAvailable = false,
+            ),
+        ).toolNames()
+        assertTrue(
+            setOf(
+                "search_apps", "launch_app", "observe_screen", "tap_element", "tap_area",
+                "scroll", "type_text", "press_key", "present_to_user", "release_gui",
+            ).all { it in names },
+        )
+        // 用户在工具列表里显式关闭的工具仍尊重其开关，不被本次修复强行打开。
+        val disabledNames = AgentToolCatalog.build(
+            terminalTools = false,
+            browserTools = false,
+            capabilities = AgentToolCapabilities(
+                rootAvailable = true,
+                accessibilityAvailable = false,
+                accessibilityRecoveryAvailable = false,
+            ),
+            disabledTools = setOf("launch_app", "observe_screen"),
+        ).toolNames()
+        assertFalse("launch_app" in disabledNames)
+        assertFalse("observe_screen" in disabledNames)
     }
 
     @Test
@@ -181,8 +216,10 @@ class AgentToolCatalogTest {
         val write = enabled.function("memory_write")
         val properties = write.getJSONObject("parameters").getJSONObject("properties")
         assertEquals(3_500, properties.getJSONObject("content").getInt("maxLength"))
+        assertTrue(properties.has("category"))
+        assertTrue(properties.has("key"))
         assertEquals(
-            listOf("replace_range", "append", "clear"),
+            listOf("remember", "forget", "replace_range", "append", "clear"),
             properties.getJSONObject("mode").getJSONArray("enum").stringValues(),
         )
     }
@@ -218,7 +255,7 @@ class AgentToolCatalogTest {
     )
 
     private companion object {
-        val BROWSER_TOOLS = setOf("browser_use", "web_search", "fetch_url")
+        val BROWSER_TOOLS = setOf("browser_use", "web_search", "image_search", "fetch_url")
         val TERMINAL_TOOLS = setOf(
             "read_image",
             "terminal",

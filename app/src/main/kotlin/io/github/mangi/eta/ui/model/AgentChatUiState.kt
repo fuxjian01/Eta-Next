@@ -2,6 +2,7 @@ package io.github.mangi.eta.ui.model
 
 import androidx.compose.runtime.Immutable
 import io.github.mangi.eta.agent.model.AgentFileReference
+import io.github.mangi.eta.agent.model.ToolCallDetail
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
@@ -27,6 +28,7 @@ internal data class AgentChatUiState(
     val focusInputOnSync: Boolean = true,
     val appliedRuntimeRunIds: List<String> = emptyList(),
     val messageEdit: MessageEditUiState? = null,
+    val quotedMessage: QuotedMessageUi? = null,
     val roleplay: RoleplayBinding? = null,
     val roleplayMessages: RoleplayMessageState = RoleplayMessageState(),
     /** 窗口外但参与正文修订的同批消息原文；仅按需加载，不写入会话元数据。 */
@@ -38,10 +40,6 @@ internal data class AgentChatUiState(
     /** 当前展示窗口首条消息的持久化 sort_index，保存只更新这一位置之后的后缀。 */
     val messageStartIndex: Int = 0,
     val hasEarlierMessages: Boolean = false,
-    /** 当前窗口之前（sort_index < messageStartIndex）已持久化消息的全量统计前缀。 */
-    val earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
-    /** 活跃 run 当前段尚未落盘到消息气泡的在途累计统计。 */
-    val liveTurnUsage: LiveTurnUsageUi? = null,
     val conversationCharacterId: String? = null,
     val conversationCharacterName: String? = null,
     val conversationCharacterAvatarPath: String? = null,
@@ -62,7 +60,17 @@ data class UserMessageUi(
     val content: String,
     val images: List<String> = emptyList(),
     val isEdited: Boolean = false,
+    val createdAt: Long = 0L,
+    /** 运行中插话的采纳状态；普通消息为 [SteeringMessageState.NONE]。不落库，历史插话按 id 识别为已采纳。 */
+    val steeringState: SteeringMessageState = SteeringMessageState.NONE,
 ) : AgentChatMessageUi
+
+/** 插话气泡状态：运行时已收到（下一模型回合注入）→ 已注入模型回合采纳。 */
+enum class SteeringMessageState {
+    NONE,
+    RECEIVED,
+    ADOPTED,
+}
 
 @Immutable
 data class MessageSourceUi(
@@ -81,6 +89,7 @@ data class AgentMessageUi(
     val candidateCount: Int = 1,
     val selectedCandidate: Int = 0,
     val sources: List<MessageSourceUi> = emptyList(),
+    val createdAt: Long = 0L,
 ) : AgentChatMessageUi
 
 enum class SystemNoticeCode(val wireValue: String) {
@@ -195,6 +204,8 @@ data class ToolActivityMessageUi(
     val command: String? = null,
     val resultSummary: String? = null,
     val imageCount: Int = 0,
+    /** 脱敏限长后的完整输入/输出/错误/耗时；旧历史记录为 null。 */
+    val detail: ToolCallDetail? = null,
 ) : AgentChatMessageUi
 
 enum class ToolActivityStatusUi {
@@ -202,6 +213,8 @@ enum class ToolActivityStatusUi {
     Success,
     Failed,
     Unknown,
+    /** 因用户插话转向被跳过、未执行：不是失败，任务线灰色展示且不计入失败数。 */
+    Skipped,
 }
 
 /**
@@ -227,14 +240,28 @@ data class PendingFileReferenceUi(
     val reference: AgentFileReference,
 )
 
+/**
+ * 排队/插话条目状态：
+ * - [QUEUED]：等当前 Run 结束后按 FIFO 作为新一轮发送（长按发送、带图插话、插话被拒退回）。
+ * - [STEER_SENDING]：插话已提交运行时 IPC、等待接纳确认；期间不可撤回/删除，避免运行时已采纳而界面丢失。
+ *   接纳后条目移除并转为消息流中的插话气泡（已收到→已采纳），拒绝则退回 [QUEUED] 队首。
+ */
+enum class QueuedMessageStatus {
+    QUEUED,
+    STEER_SENDING,
+}
+
 @Immutable
 internal data class QueuedMessageUi(
     val id: String,
     val content: String,
     val pendingImages: List<PendingImageUi> = emptyList(),
     val pendingFileReferences: List<PendingFileReferenceUi> = emptyList(),
-    val immediateInterrupt: Boolean = false,
-)
+    val status: QueuedMessageStatus = QueuedMessageStatus.QUEUED,
+) {
+    /** 兼容旧命名：正在向运行中 Run 插话（不中断当前工具，下一模型回合注入）。 */
+    val immediateInterrupt: Boolean get() = status == QueuedMessageStatus.STEER_SENDING
+}
 
 @Immutable
 data class MessageEditUiState(
@@ -244,6 +271,14 @@ data class MessageEditUiState(
     val previousFileReferences: List<PendingFileReferenceUi>,
     val hasLaterTurns: Boolean,
     val preserveFollowingMessages: Boolean = false,
+)
+
+@Immutable
+internal data class QuotedMessageUi(
+    val messageId: String,
+    val role: String,
+    val content: String,
+    val preview: String,
 )
 
 /** 角色对话在界面上的身份投影；普通对话返回 null。 */

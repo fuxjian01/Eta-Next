@@ -1,16 +1,19 @@
 package io.github.mangi.eta.agent.virtualdisplay
 
 import android.view.Display
+import io.github.mangi.eta.BuildConfig
 import java.util.Locale
 
 /**
  * 虚拟屏与物理主屏的空间路由契约。
  *
  * 核心原则：
- * 1. 原地延续走物理主屏：目标应用已经处于物理主屏前台（用户正在注视）时，直接在主屏操作，避免抽走 Task 导致闪退回桌面。
- * 2. 系统全局界面走物理主屏：桌面、SystemUI、Eta 自身留在主屏。
- * 3. 跨应用委托默认走后台虚拟屏：从 Eta 聊天页发起，或在 A 应用唤醒但需打开后台 B 应用时，在虚拟屏静默执行。
- * 4. 临门一脚台前呈现：遇到收银台、安全窗口（FLAG_SECURE）或模型调用 present_to_user 时，原位迁移回物理主屏。
+ * 1. 死命令（[decideLaunchPlan] 的 forceVirtualDisplay=true，设置默认开）：Agent 主动打开其他应用
+ *    一律虚拟屏启动；display=main、目标已在主屏前台、虚拟屏未启用/后端不可用/创建失败都不回退
+ *    主屏，而是强制虚拟屏或直接阻断报错。唯一例外是用户明确要求/确认后的 present_to_user 移交，
+ *    以及用户自己在主屏手动操作；Next 自身不是“其他应用”，仍走主屏。
+ * 2. 开关关闭时恢复原智能分流：已在主屏前台原地延续、系统全局界面走主屏、跨应用默认虚拟屏、
+ *    虚拟屏创建失败回退主屏。
  */
 internal object CanvasRoutingPolicy {
 
@@ -86,6 +89,16 @@ internal object CanvasRoutingPolicy {
         displayId: Int,
         retryDelaysMs: LongArray = longArrayOf(),
         sleep: (Long) -> Unit = Thread::sleep,
+    ): ImePolicyCheckResult =
+        applyDisplayImePolicy(wms, displayId, DISPLAY_IME_POLICY_HIDE, retryDelaysMs, sleep)
+
+    /** 1.6.9：接管时切 LOCAL 让用户自己的输入法在虚拟屏显示，交还恢复 HIDE。 */
+    fun applyDisplayImePolicy(
+        wms: Any?,
+        displayId: Int,
+        policy: Int,
+        retryDelaysMs: LongArray = longArrayOf(),
+        sleep: (Long) -> Unit = Thread::sleep,
     ): ImePolicyCheckResult {
         if (!isVirtualDisplay(displayId)) {
             return ImePolicyCheckResult(ok = false, reason = "INVALID_DISPLAY_ID")
@@ -119,9 +132,9 @@ internal object CanvasRoutingPolicy {
                 }
             }
             try {
-                setPolicy.invoke(wms, displayId, DISPLAY_IME_POLICY_HIDE)
+                setPolicy.invoke(wms, displayId, policy)
                 val actual = getPolicy.invoke(wms, displayId) as? Int
-                if (actual == DISPLAY_IME_POLICY_HIDE) {
+                if (actual == policy) {
                     return ImePolicyCheckResult(ok = true, reason = "OK", actualPolicy = actual)
                 }
                 lastActual = actual
@@ -178,7 +191,69 @@ internal object CanvasRoutingPolicy {
     data class CanvasLaunchPlan(
         val target: CanvasTarget,
         val reason: String,
+        /** 死命令开启：虚拟屏不可用/创建失败时必须阻断，绝不回退主屏。 */
+        val forceVirtualDisplay: Boolean = false,
+        /** 本次启动被工具层直接阻断（不启动任何画布），[reason] 为阻断原因码。 */
+        val blocked: Boolean = false,
     )
+
+    /** 启动计划与虚拟屏实际创建结果合并后的最终路由，供工具层执行与单元测试共用。 */
+    sealed interface LaunchOutcome {
+        data class Virtual(val displayId: Int) : LaunchOutcome
+        data object Main : LaunchOutcome
+        data class Blocked(val reason: String) : LaunchOutcome
+    }
+
+    /**
+     * [virtualDisplayId] 为虚拟屏启动尝试的返回（null/非虚拟 id 表示未创建或启动失败）。
+     * 死命令下虚拟目标失败即 [LaunchOutcome.Blocked]；开关关闭时保持原回退主屏行为。
+     */
+    fun resolveLaunchOutcome(plan: CanvasLaunchPlan, virtualDisplayId: Int?): LaunchOutcome = when {
+        plan.blocked -> LaunchOutcome.Blocked(plan.reason)
+        plan.target == CanvasTarget.VIRTUAL_DISPLAY ->
+            if (virtualDisplayId != null && isVirtualDisplay(virtualDisplayId)) {
+                LaunchOutcome.Virtual(virtualDisplayId)
+            } else if (plan.forceVirtualDisplay) {
+                LaunchOutcome.Blocked("virtual_create_failed")
+            } else {
+                LaunchOutcome.Main
+            }
+        else -> LaunchOutcome.Main
+    }
+
+    /**
+     * present_to_user 移交决策：死命令开启时必须有用户明确要求或在提示后确认
+     * （confirmedByUser），Agent 不得自行/静默切主屏；开关关闭时保持原行为。
+     */
+    fun canPresentToMain(forceVirtualDisplay: Boolean, confirmedByUser: Boolean): Boolean =
+        !forceVirtualDisplay || confirmedByUser
+
+    /** Next 自身包名（含历史/共存变体）：自身不是“其他应用”，启动与设置页操作走主屏。 */
+    fun isOwnPackage(packageName: String?, ownPackage: String = BuildConfig.APPLICATION_ID): Boolean {
+        val normalized = packageName?.trim().orEmpty()
+        return normalized.isNotEmpty() && (
+            normalized == ownPackage ||
+                normalized == BuildConfig.APPLICATION_ID ||
+                normalized == "io.github.mangi.eta" ||
+                normalized == "io.github.mangi.eta"
+            )
+    }
+
+    /**
+     * GUI 变更动作（点击/滑动/输入/按键/系统面板）决策：死命令开启时主屏只读，
+     * 防止点桌面图标、通知或应用内链接把其他应用打开到主屏；观察主屏不受影响。
+     * 唯一例外：主屏前台正是 Next 自身时允许操作自身界面（自检/设置类任务的合法路径，
+     * 自身单实例投不进虚拟屏）；前台是任何其他应用仍拦截，不放开主屏。
+     */
+    fun canMutateDisplay(
+        forceVirtualDisplay: Boolean,
+        displayId: Int,
+        foregroundPackageOnMainDisplay: String? = null,
+        ownPackage: String = BuildConfig.APPLICATION_ID,
+    ): Boolean =
+        !forceVirtualDisplay ||
+            isVirtualDisplay(displayId) ||
+            isOwnPackage(foregroundPackageOnMainDisplay, ownPackage)
 
     fun decideLaunchTarget(
         virtualDisplayEnabled: Boolean,
@@ -186,7 +261,8 @@ internal object CanvasRoutingPolicy {
         requested: RequestedDisplay = RequestedDisplay.AUTO,
         targetPackage: String? = null,
         foregroundPackageOnMainDisplay: String? = null,
-        ownPackage: String = "io.github.mangi.eta",
+        ownPackage: String = BuildConfig.APPLICATION_ID,
+        forceVirtualDisplay: Boolean = false,
     ): CanvasTarget = decideLaunchPlan(
         virtualDisplayEnabled = virtualDisplayEnabled,
         backendAvailable = backendAvailable,
@@ -194,6 +270,7 @@ internal object CanvasRoutingPolicy {
         targetPackage = targetPackage,
         foregroundPackageOnMainDisplay = foregroundPackageOnMainDisplay,
         ownPackage = ownPackage,
+        forceVirtualDisplay = forceVirtualDisplay,
     ).target
 
     fun decideLaunchPlan(
@@ -202,14 +279,55 @@ internal object CanvasRoutingPolicy {
         requested: RequestedDisplay = RequestedDisplay.AUTO,
         targetPackage: String? = null,
         foregroundPackageOnMainDisplay: String? = null,
-        ownPackage: String = "io.github.mangi.eta",
+        ownPackage: String = BuildConfig.APPLICATION_ID,
+        forceVirtualDisplay: Boolean = false,
     ): CanvasLaunchPlan {
+        val normalizedTarget = targetPackage?.trim().orEmpty()
+        if (forceVirtualDisplay) {
+            // Next 自身不是“其他应用”：打开自己不切换到其他软件，仍走主屏。
+            if (isOwnPackage(normalizedTarget, ownPackage)) {
+                return CanvasLaunchPlan(CanvasTarget.MAIN_DISPLAY, "own_package_main", forceVirtualDisplay = true)
+            }
+            // 桌面/SystemUI 等主屏专属界面不能在虚拟屏打开，也绝不为它切主屏：直接阻断。
+            if (normalizedTarget in MAIN_DISPLAY_ONLY_PACKAGES) {
+                return CanvasLaunchPlan(
+                    CanvasTarget.VIRTUAL_DISPLAY, "forced_main_only_package",
+                    forceVirtualDisplay = true, blocked = true,
+                )
+            }
+            if (!virtualDisplayEnabled) {
+                return CanvasLaunchPlan(
+                    CanvasTarget.VIRTUAL_DISPLAY, "forced_virtual_disabled",
+                    forceVirtualDisplay = true, blocked = true,
+                )
+            }
+            if (!backendAvailable) {
+                return CanvasLaunchPlan(
+                    CanvasTarget.VIRTUAL_DISPLAY, "forced_backend_unavailable",
+                    forceVirtualDisplay = true, blocked = true,
+                )
+            }
+            // display=main 与“已在主屏前台”在死命令下都不构成主屏例外，一律改走虚拟屏。
+            return CanvasLaunchPlan(
+                CanvasTarget.VIRTUAL_DISPLAY,
+                when {
+                    requested == RequestedDisplay.MAIN -> "forced_virtual_overrides_main"
+                    normalizedTarget.isNotEmpty() &&
+                        normalizedTarget == foregroundPackageOnMainDisplay?.trim().orEmpty() ->
+                        "forced_virtual_already_on_main"
+                    requested == RequestedDisplay.VIRTUAL -> "requested_virtual"
+                    else -> "forced_virtual"
+                },
+                forceVirtualDisplay = true,
+            )
+        }
         if (!virtualDisplayEnabled) return CanvasLaunchPlan(CanvasTarget.MAIN_DISPLAY, "virtual_disabled")
         if (!backendAvailable) return CanvasLaunchPlan(CanvasTarget.MAIN_DISPLAY, "backend_unavailable")
         if (requested == RequestedDisplay.MAIN) return CanvasLaunchPlan(CanvasTarget.MAIN_DISPLAY, "requested_main")
-        val normalizedTarget = targetPackage?.trim().orEmpty()
         if (normalizedTarget.isNotEmpty()) {
-            if (normalizedTarget == ownPackage || normalizedTarget in MAIN_DISPLAY_ONLY_PACKAGES) {
+            if (isOwnPackage(normalizedTarget, ownPackage) ||
+                normalizedTarget in MAIN_DISPLAY_ONLY_PACKAGES
+            ) {
                 return CanvasLaunchPlan(CanvasTarget.MAIN_DISPLAY, "main_only_package")
             }
             // 同包名应用正处于物理主屏前台：若在虚拟屏启动，Android 会将该 Task 从主屏抽走，直接破坏用户当前视线。

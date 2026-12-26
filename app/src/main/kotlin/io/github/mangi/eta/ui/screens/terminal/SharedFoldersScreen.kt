@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,6 +22,11 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -52,25 +56,25 @@ import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.nextai.NextAiDimens
+import io.github.mangi.eta.ui.components.nextai.NextAiExpand
+import io.github.mangi.eta.ui.components.nextai.NextAiLoadingState
+import io.github.mangi.eta.ui.components.nextai.SettingsGroupCard
+import io.github.mangi.eta.ui.components.nextai.SettingsIcon
+import io.github.mangi.eta.ui.components.nextai.nextaiAnimateContentSize
+import io.github.mangi.eta.ui.components.nextai.nextaiAnimateItem
+import io.github.mangi.eta.ui.components.nextai.rememberNextAiHaptics
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
-import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -83,11 +87,17 @@ internal fun SharedFoldersScreen(
     DisposableEffect(Unit) {
         onDispose { shellSupervisor.beginClosing() }
     }
-    val rootfsPaths = remember(context.applicationContext) {
-        SharedFolderMounts.environmentForbiddenRoots(context.applicationContext)
+    var rootfsPaths by remember { mutableStateOf<List<String>>(emptyList()) }
+    var loadedMounts by remember { mutableStateOf<List<SharedFolderMount>?>(null) }
+    val mounts = loadedMounts.orEmpty()
+    LaunchedEffect(context.applicationContext) {
+        val (paths, currentMounts) = withContext(Dispatchers.IO) {
+            // Next 既有：禁止把环境目录本身（含 proot/chroot 两套路径）挂为共享文件夹。
+            SharedFolderMounts.environmentForbiddenRoots(context.applicationContext) to SharedFolderMounts.current()
+        }
+        rootfsPaths = paths
+        loadedMounts = currentMounts
     }
-
-    var mounts by remember { mutableStateOf(SharedFolderMounts.current()) }
     var sourceExists by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
     var showPicker by remember { mutableStateOf(false) }
     var pickerSession by remember { mutableIntStateOf(0) }
@@ -95,74 +105,92 @@ internal fun SharedFoldersScreen(
     var retainedRemoveTarget by remember { mutableStateOf<SharedFolderMount?>(null) }
     if (removeTarget != null) retainedRemoveTarget = removeTarget
     var notice by remember { mutableStateOf<String?>(null) }
+    var saving by remember { mutableStateOf(false) }
+    val haptics = rememberNextAiHaptics()
     val publicAccessLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
-        if (Environment.isExternalStorageManager()) {
-            pickerSession += 1
-            showPicker = true
-        } else {
-            notice = context.getString(R.string.capability_workspace_public_denied)
-        }
-    }
-
-    fun refreshSources(list: List<SharedFolderMount>) {
-        if (list.isEmpty()) {
-            sourceExists = emptyMap()
-            return
-        }
         coroutineScope.launch {
-            sourceExists = withContext(Dispatchers.IO) { probeSources(shellSupervisor, list) }
-        }
-    }
-
-    LaunchedEffect(Unit) { refreshSources(mounts) }
-
-    val onAddMountClick: () -> Unit = {
-        if (TerminalRuntime.rootAvailable || Environment.isExternalStorageManager()) {
-            pickerSession += 1
-            showPicker = true
-        } else {
-            try {
-                publicAccessLauncher.launch(
-                    Intent(
-                        Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:${context.packageName}"),
-                    ),
-                )
-            } catch (_: android.content.ActivityNotFoundException) {
+            if (withContext(Dispatchers.IO) { Environment.isExternalStorageManager() }) {
+                pickerSession += 1
+                showPicker = true
+            } else {
                 notice = context.getString(R.string.capability_workspace_public_denied)
             }
         }
     }
+
+    LaunchedEffect(mounts) {
+        sourceExists = if (mounts.isEmpty()) emptyMap() else withContext(Dispatchers.IO) {
+            probeSources(shellSupervisor, mounts)
+        }
+    }
+
+    val onAddMountClick: () -> Unit = {
+        coroutineScope.launch {
+            if (withContext(Dispatchers.IO) { TerminalRuntime.rootAvailable || Environment.isExternalStorageManager() }) {
+                pickerSession += 1
+                showPicker = true
+            } else {
+                try {
+                    publicAccessLauncher.launch(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        ),
+                    )
+                } catch (_: android.content.ActivityNotFoundException) {
+                    notice = context.getString(R.string.capability_workspace_public_denied)
+                }
+            }
+        }
+    }
     val onConfirmPicker: (String, String) -> Unit = { source, name ->
-        val updated = mounts + SharedFolderMount(name = name, sourcePath = source)
-        if (SharedFolderMounts.save(updated)) {
-            mounts = updated
-            refreshSources(updated)
-            showPicker = false
-        } else {
-            notice = context.getString(R.string.shared_folders_error_save)
+        if (!saving) {
+            saving = true
+            val updated = mounts + SharedFolderMount(name = name, sourcePath = source)
+            coroutineScope.launch {
+                try {
+                    if (withContext(Dispatchers.IO) { SharedFolderMounts.save(updated) }) {
+                        haptics.confirm()
+                        loadedMounts = updated
+                        showPicker = false
+                    } else {
+                        haptics.reject()
+                        notice = context.getString(R.string.shared_folders_error_save)
+                    }
+                } finally {
+                    saving = false
+                }
+            }
         }
     }
     val activeRemoveTarget = removeTarget ?: retainedRemoveTarget
     val onConfirmRemove: (SharedFolderMount) -> Unit = { target ->
-        val updated = mounts.filterNot { it.name == target.name }
-        if (SharedFolderMounts.save(updated)) {
-            mounts = updated
-            removeTarget = null
-            refreshSources(updated)
-            coroutineScope.launch(Dispatchers.IO) {
-                runOneShotShell(
-                    processSupervisor = shellSupervisor,
-                    identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
-                    command = "rmdir " +
-                        shellQuote("${SharedFolderMounts.ANDROID_MOUNTS_ROOT}/${target.name}") +
-                        " 2>/dev/null",
-                    timeoutSeconds = 10,
-                )
+        if (!saving) {
+            saving = true
+            val updated = mounts.filterNot { it.name == target.name }
+            coroutineScope.launch {
+                try {
+                    if (withContext(Dispatchers.IO) { SharedFolderMounts.save(updated) }) {
+                        loadedMounts = updated
+                        removeTarget = null
+                        coroutineScope.launch(Dispatchers.IO) {
+                            runOneShotShell(
+                                processSupervisor = shellSupervisor,
+                                identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
+                                command = "rmdir " +
+                                    shellQuote("${SharedFolderMounts.ANDROID_MOUNTS_ROOT}/${target.name}") +
+                                    " 2>/dev/null",
+                                timeoutSeconds = 10,
+                            )
+                        }
+                    } else {
+                        notice = context.getString(R.string.shared_folders_error_save)
+                        removeTarget = null
+                    }
+                } finally {
+                    saving = false
+                }
             }
-        } else {
-            notice = context.getString(R.string.shared_folders_error_save)
-            removeTarget = null
         }
     }
 
@@ -177,6 +205,7 @@ internal fun SharedFoldersScreen(
                 supervisor = shellSupervisor,
                 existing = mounts,
                 extraForbiddenRoots = rootfsPaths,
+                saving = saving,
                 onDismiss = { showPicker = false },
                 onConfirm = onConfirmPicker,
             )
@@ -191,9 +220,9 @@ internal fun SharedFoldersScreen(
                 onDismissFinished = { if (removeTarget == null) retainedRemoveTarget = null },
             ) {
                 DialogActions(
-                    confirmText = stringResource(R.string.action_delete),
+                    confirmText = stringResource(if (saving) R.string.ui_misc_saving else R.string.action_delete),
                     destructive = true,
-                    confirmEnabled = activeRemoveTarget != null,
+                    confirmEnabled = activeRemoveTarget != null && !saving,
                     onCancel = { removeTarget = null },
                     onConfirm = { activeRemoveTarget?.let(onConfirmRemove) },
                 )
@@ -201,19 +230,24 @@ internal fun SharedFoldersScreen(
         },
     ) {
         item(key = "mounts-card") {
-            Card(
+            // 增删挂载时卡片高度平滑过渡。
+            SettingsGroupCard(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(top = 8.dp, bottom = 12.dp),
+                    .padding(top = 8.dp)
+                    .nextaiAnimateContentSize(),
             ) {
-                if (mounts.isEmpty()) {
+                if (loadedMounts == null) {
+                    NextAiLoadingState(text = stringResource(R.string.next_state_loading))
+                }
+                NextAiExpand(visible = loadedMounts != null && mounts.isEmpty()) {
                     BasicComponent(
                         title = stringResource(R.string.shared_folders_empty),
                         summary = stringResource(R.string.shared_folders_entry_summary),
                     )
                 }
                 mounts.forEach { mount ->
-                    val missing = sourceExists[mount.sourcePath] == false
+                    // probeSources 按挂载名回报结果（挂载名经过校验，不含空白）。
+                    val missing = sourceExists[mount.name] == false
                     BasicComponent(
                         title = mount.name,
                         summary = buildString {
@@ -234,9 +268,15 @@ internal fun SharedFoldersScreen(
                             color = if (missing) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         ),
                         endActions = {
-                            IconButton(onClick = { removeTarget = mount }) {
+                            IconButton(
+                                enabled = !saving,
+                                onClick = {
+                                    haptics.click()
+                                    removeTarget = mount
+                                },
+                            ) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                                    imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = stringResource(R.string.action_delete),
                                     modifier = Modifier.size(20.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -247,34 +287,34 @@ internal fun SharedFoldersScreen(
                 }
                 BasicComponent(
                     title = stringResource(R.string.shared_folders_add),
+                    summary = "添加共享文件夹",
+                    enabled = loadedMounts != null && !saving,
                     titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary),
                     startAction = {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
-                            contentDescription = null,
-                            tint = MiuixTheme.colorScheme.primary,
-                            modifier = Modifier.padding(end = 8.dp),
-                        )
+                        SettingsIcon(icon = Icons.Rounded.Add, tint = MiuixTheme.colorScheme.primary)
                     },
-                    onClick = onAddMountClick,
+                    onClick = {
+                        haptics.click()
+                        onAddMountClick()
+                    },
                 )
             }
         }
         notice?.let { message ->
             item(key = "notice-card") {
-                Card(
-                    modifier = Modifier
-                        .animateItem()
-                        .padding(horizontal = 12.dp)
-                        .padding(bottom = 12.dp),
-                ) {
+                SettingsGroupCard(modifier = nextaiAnimateItem()) {
                     BasicComponent(
                         title = message,
                         titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.error),
                         endActions = {
-                            IconButton(onClick = { notice = null }) {
+                            IconButton(
+                                onClick = {
+                                    haptics.click()
+                                    notice = null
+                                },
+                            ) {
                                 Icon(
-                                    painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                                    imageVector = Icons.Rounded.Close,
                                     contentDescription = stringResource(R.string.action_close),
                                     modifier = Modifier.size(18.dp),
                                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -290,7 +330,8 @@ internal fun SharedFoldersScreen(
                 text = stringResource(R.string.shared_folders_footer),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.animateItem().padding(horizontal = 28.dp),
+                modifier = nextaiAnimateItem()
+                    .padding(horizontal = NextAiDimens.PageHorizontal + NextAiDimens.CardContentPadding),
             )
         }
     }
@@ -304,6 +345,7 @@ private fun SharedFolderPickerDialog(
     supervisor: ShellProcessSupervisor,
     existing: List<SharedFolderMount>,
     extraForbiddenRoots: List<String>,
+    saving: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (sourcePath: String, name: String) -> Unit,
 ) {
@@ -320,6 +362,7 @@ private fun SharedFolderPickerDialog(
                 supervisor = supervisor,
                 existing = existing,
                 extraForbiddenRoots = extraForbiddenRoots,
+                saving = saving,
                 onDismiss = onDismiss,
                 onConfirm = onConfirm,
             )
@@ -334,6 +377,7 @@ private fun SharedFolderPickerBody(
     supervisor: ShellProcessSupervisor,
     existing: List<SharedFolderMount>,
     extraForbiddenRoots: List<String>,
+    saving: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (sourcePath: String, name: String) -> Unit,
 ) {
@@ -344,6 +388,7 @@ private fun SharedFolderPickerBody(
     var nameInput by remember { mutableStateOf("sdcard") }
     var nameTouched by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
+    val haptics = rememberNextAiHaptics()
 
     val nameState = rememberDraftTextFieldState(nameInput) {
         nameInput = it
@@ -363,24 +408,25 @@ private fun SharedFolderPickerBody(
     LaunchedEffect(show, path) {
         if (!show) return@LaunchedEffect
         entries = null
-        val result = withContext(Dispatchers.IO) {
-            runOneShotShell(
+        val directories = withContext(Dispatchers.IO) {
+            val result = runOneShotShell(
                 processSupervisor = supervisor,
                 identity = TerminalRuntime.defaultIdentity(TerminalEnvironment.ANDROID),
                 command = "cd ${shellQuote(path)} && find . -mindepth 1 -maxdepth 1 -type d",
                 timeoutSeconds = 15,
             )
-        }
-        if (result.exitCode != 0) {
-            browseError = context.getString(R.string.shared_folders_browse_unavailable)
-            entries = emptyList()
-        } else {
-            browseError = null
-            entries = result.output.decodeToString().lineSequence()
+            if (result.exitCode != 0) null else result.output.decodeToString().lineSequence()
                 .map { it.removePrefix("./") }
                 .filter { it.isNotBlank() && !it.startsWith(".") }
                 .sorted()
                 .toList()
+        }
+        if (directories == null) {
+            browseError = context.getString(R.string.shared_folders_browse_unavailable)
+            entries = emptyList()
+        } else {
+            browseError = null
+            entries = directories
         }
     }
 
@@ -424,7 +470,7 @@ private fun SharedFolderPickerBody(
             onKeyboardAction = { navigateTo(pathInputState.text.toString()) },
             modifier = Modifier.fillMaxWidth(),
         )
-        if (browseError != null) {
+        NextAiExpand(visible = browseError != null) {
             Text(
                 text = browseError.orEmpty(),
                 style = MiuixTheme.textStyles.footnote1,
@@ -443,32 +489,36 @@ private fun SharedFolderPickerBody(
                     PickerRow(
                         label = "../",
                         onClick = {
+                            haptics.click()
                             navigateTo(path.trimEnd('/').substringBeforeLast('/').ifBlank { "/" })
                         },
+                        modifier = nextaiAnimateItem(),
                     )
                 }
             }
             when {
                 entries == null -> item(key = "loading") {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        InfiniteProgressIndicator(size = 20.dp)
-                    }
+                    NextAiLoadingState(
+                        text = stringResource(R.string.next_state_loading),
+                        modifier = nextaiAnimateItem(),
+                    )
                 }
                 entries.orEmpty().isEmpty() && browseError == null -> item(key = "empty") {
                     Text(
                         text = stringResource(R.string.shared_folders_picker_no_subfolders),
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 12.dp),
+                        modifier = nextaiAnimateItem().padding(horizontal = 4.dp, vertical = 12.dp),
                     )
                 }
                 else -> items(entries.orEmpty(), key = { it }) { entry ->
                     PickerRow(
                         label = entry,
-                        onClick = { navigateTo(path.trimEnd('/') + "/" + entry) },
+                        onClick = {
+                            haptics.click()
+                            navigateTo(path.trimEnd('/') + "/" + entry)
+                        },
+                        modifier = nextaiAnimateItem(),
                     )
                 }
             }
@@ -487,16 +537,17 @@ private fun SharedFolderPickerBody(
                 .fillMaxWidth()
                 .padding(top = 8.dp),
         )
-        formError?.let { error ->
+        NextAiExpand(visible = formError != null) {
             Text(
-                text = error,
+                text = formError.orEmpty(),
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
         DialogActions(
-            confirmText = stringResource(R.string.shared_folders_add),
+            confirmText = stringResource(if (saving) R.string.ui_misc_saving else R.string.shared_folders_add),
+            confirmEnabled = !saving,
             onCancel = onDismiss,
             onConfirm = onValidateAndConfirm,
             modifier = Modifier.padding(top = 12.dp),
@@ -525,18 +576,18 @@ private fun probeSources(
 }
 
 @Composable
-private fun PickerRow(label: String, onClick: () -> Unit) {
+private fun PickerRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 10.dp, horizontal = 6.dp),
     ) {
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+            imageVector = Icons.Rounded.Folder,
             contentDescription = null,
             modifier = Modifier.size(18.dp),
             tint = MiuixTheme.colorScheme.primary,

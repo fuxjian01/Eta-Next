@@ -21,6 +21,7 @@ import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderTypes
+import io.github.mangi.eta.data.model.normalizeExtraApiKeys
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import kotlinx.serialization.Serializable
@@ -53,6 +54,9 @@ internal data class ProviderEntity(
     val vertexProject: String = "",
     @ColumnInfo(name = "vertex_location", defaultValue = "'global'")
     val vertexLocation: String = GeminiProviderSetting.DEFAULT_VERTEX_LOCATION,
+    /** 多 Key 轮换备用 Key 列表 JSON；与主 Key 同表同等对待，OAuth 模式恒为 []。 */
+    @ColumnInfo(name = "extra_api_keys_json", defaultValue = "'[]'")
+    val extraApiKeysJson: String = "[]",
 )
 
 @Serializable
@@ -121,6 +125,9 @@ internal fun ProviderSetting.toEntity(): ProviderEntity =
         name = name,
         baseUrl = baseUrl,
         apiKey = apiKey.takeIf { authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+        extraApiKeysJson = ProviderJson.encodeStrings(
+            if (authMode == ProviderAuthModes.API_KEY) normalizeExtraApiKeys(apiKey, extraApiKeys) else emptyList(),
+        ),
         authMode = authMode,
         isEnabled = isEnabled,
         isBuiltIn = isBuiltIn,
@@ -166,6 +173,11 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
             baseUrl = provider.baseUrl,
             sourceType = sourceType,
             apiKey = provider.apiKey.takeIf { provider.authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+            extraApiKeys = if (provider.authMode == ProviderAuthModes.API_KEY) {
+                normalizeExtraApiKeys(provider.apiKey, ProviderJson.decodeStrings(provider.extraApiKeysJson))
+            } else {
+                emptyList()
+            },
             authMode = provider.authMode,
             isEnabled = provider.isEnabled,
             isBuiltIn = provider.isBuiltIn,
@@ -186,6 +198,7 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
             baseUrl = provider.baseUrl,
             sourceType = sourceType,
             apiKey = provider.apiKey,
+            extraApiKeys = normalizeExtraApiKeys(provider.apiKey, ProviderJson.decodeStrings(provider.extraApiKeysJson)),
             isEnabled = provider.isEnabled,
             isBuiltIn = provider.isBuiltIn,
             sortOrder = provider.sortOrder,
@@ -206,6 +219,11 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
             baseUrl = provider.baseUrl,
             sourceType = sourceType,
             apiKey = provider.apiKey.takeIf { provider.authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+            extraApiKeys = if (provider.authMode == ProviderAuthModes.API_KEY) {
+                normalizeExtraApiKeys(provider.apiKey, ProviderJson.decodeStrings(provider.extraApiKeysJson))
+            } else {
+                emptyList()
+            },
             authMode = provider.authMode,
             isEnabled = provider.isEnabled,
             isBuiltIn = provider.isBuiltIn,
@@ -225,6 +243,11 @@ internal fun ProviderWithModels.toDomain(): ProviderSetting {
             baseUrl = provider.baseUrl,
             sourceType = sourceType,
             apiKey = provider.apiKey.takeIf { provider.authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+            extraApiKeys = if (provider.authMode == ProviderAuthModes.API_KEY) {
+                normalizeExtraApiKeys(provider.apiKey, ProviderJson.decodeStrings(provider.extraApiKeysJson))
+            } else {
+                emptyList()
+            },
             authMode = provider.authMode,
             isEnabled = provider.isEnabled,
             isBuiltIn = provider.isBuiltIn,

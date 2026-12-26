@@ -26,10 +26,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.graphics.createBitmap
 import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.tool.requiredText
+import io.github.mangi.eta.agent.replay.TaskReplayRecorder
+import io.github.mangi.eta.config.Prefs
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.CompletableFuture
@@ -166,7 +169,7 @@ internal class AgentBrowserSession(
     private var activeActionLabel: String? = null
 
     @Volatile
-    private var viewportMode: BrowserViewportMode = BrowserViewportMode.DESKTOP
+    private var viewportMode: BrowserViewportMode = BrowserViewportMode.DEFAULT
 
     @Volatile
     private var logicalViewportWidth: Int = 1_280
@@ -246,16 +249,26 @@ internal class AgentBrowserSession(
         return result
     }
 
-    fun navigateFromUser(context: Context, url: String): BrowserToolResult {
+    fun navigateFromUser(context: Context, url: String, desktopMode: Boolean? = null): BrowserToolResult {
         val target = url.trim().let { value ->
             if (value.isNotBlank() && "://" !in value) "https://$value" else value
         }
+        val args = JSONObject().put("action", "navigate").put("url", target)
+        // Next 兼容：连接器登录流仍以 desktop_mode 传参，映射到 Browser 2.0 视口模式。
+        if (desktopMode != null) args.put("desktop_mode", desktopMode)
         return executeInternal(
             context = context,
-            args = JSONObject().put("action", "navigate").put("url", target),
+            args = args,
             userInitiated = true,
         )
     }
+
+    /** Next 兼容：旧桌面模式开关入口，内部等价于 set_viewport_mode。 */
+    fun setDesktopModeFromUser(context: Context, enabled: Boolean): BrowserToolResult =
+        setViewportModeFromUser(
+            context,
+            if (enabled) BrowserViewportMode.DESKTOP else BrowserViewportMode.MOBILE,
+        )
 
     fun goBackFromUser(): BrowserToolResult =
         executeFromExistingContext("go_back", userInitiated = true)
@@ -686,6 +699,17 @@ internal class AgentBrowserSession(
     private fun navigate(args: JSONObject): BrowserToolResult {
         val rawUrl = args.optString("url").trim()
         if (rawUrl.isBlank()) throw BrowserFailure("INVALID_ARGUMENT", "navigate 缺少 url")
+        // Next 死命令：浏览器只承载网页；「打开应用强制走虚拟屏」开启时外部应用 scheme
+        // 不得从浏览器跳出到主屏，改走 open_uri 虚拟屏（保留 Next 既有错误码与文案）。
+        if (Prefs.isEnabled(Prefs.Keys.AGENT_FORCE_VIRTUAL_DISPLAY_LAUNCH) &&
+            BrowserWebViewController.isExternalAppScheme(rawUrl)
+        ) {
+            throw BrowserFailure(
+                "VIRTUAL_DISPLAY_REQUIRED",
+                "「打开应用强制走虚拟屏」开启中：browser_use 只打开 http/https 网页，" +
+                    "外部应用链接请改用 open_uri 在虚拟屏打开，不要从浏览器跳主屏应用",
+            )
+        }
         if (BrowserWebViewController.isExternalAppScheme(rawUrl)) {
             val scheme = BrowserWebViewController.externalSchemeLabel(rawUrl)
             throw BrowserFailure(
@@ -694,6 +718,28 @@ internal class AgentBrowserSession(
             )
         }
         val view = ensureWebView()
+        // Next 兼容：desktop_mode 在加载前映射为视口模式，避免先以错误视口排版再重载。
+        if (args.has("desktop_mode") && !args.isNull("desktop_mode")) {
+            val requestedMode = if (args.optBoolean("desktop_mode", true)) {
+                BrowserViewportMode.DESKTOP
+            } else {
+                BrowserViewportMode.MOBILE
+            }
+            if (requestedMode != viewportMode) {
+                viewportMode = requestedMode
+                callOnMain {
+                    BrowserWebViewController.applyViewportAndUserAgent(view, requestedMode)
+                    val metrics = (appContext ?: view.context).resources.displayMetrics
+                    val (w, h) = BrowserWebViewController.logicalViewportPx(requestedMode, metrics)
+                    logicalViewportWidth = w
+                    logicalViewportHeight = h
+                    if (attachedContainer == null && !liveSurfaceHost.isActive) {
+                        forceLayoutOffscreenOnMain(view, w, h)
+                    }
+                    publishSnapshotOnMain()
+                }
+            }
+        }
         val epoch = activeOperationEpoch
         val waiter = LoadWaiter()
         currentLoadWaiter = waiter
@@ -1893,6 +1939,23 @@ internal class AgentBrowserSession(
         )
         val current = mutableReceipts.value
         mutableReceipts.value = (current + item).takeLast(MAX_RECEIPTS)
+        // 任务回放（1.3.1）：浏览器关键步骤复用回执缩略图落盘，任务详情可按帧回放；
+        // 用户手动操作（无 Agent run）不记，敏感步骤只留文字占位。
+        val runId = activeAgentRunId
+        val context = appContext
+        if (!runId.isNullOrBlank() && context != null) {
+            runCatching {
+                TaskReplayRecorder.recordBrowserReceipt(
+                    context = context,
+                    runId = runId,
+                    action = action,
+                    label = item.label,
+                    host = item.host,
+                    thumbnail = thumb?.asAndroidBitmap(),
+                    sensitiveSkipped = sensitive,
+                )
+            }
+        }
     }
 
     private fun parseNormalizedRect(rect: JSONObject?, vw: Float, vh: Float): BrowserNormalizedRect? {

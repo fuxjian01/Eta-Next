@@ -122,6 +122,12 @@ internal object ImageGenModelPresets {
 
     val OPENAI_COMPATIBLE: List<ImageGenModelPreset> = listOf(
         ImageGenModelPreset(
+            id = "gpt-image-2",
+            rawLabel = "GPT-Image 2",
+            noteRes = R.string.imagegen_preset_note_gpt_image_2,
+            fallbackNote = "OpenAI 主力生图 · 文生图与编辑",
+        ),
+        ImageGenModelPreset(
             id = "gpt-image-2.6-flare",
             rawLabel = "GPT-Image 2.6 Flare",
             noteRes = R.string.imagegen_preset_note_gpt_2_6_flare,
@@ -154,6 +160,12 @@ internal object ImageGenModelPresets {
     )
 
     val XAI: List<ImageGenModelPreset> = listOf(
+        ImageGenModelPreset(
+            id = "grok-2-image-1212",
+            rawLabel = "Grok-2 Image",
+            noteRes = R.string.imagegen_preset_note_xai_grok_2_image,
+            fallbackNote = "xAI 经典生图模型",
+        ),
         ImageGenModelPreset(
             id = "grok-imagine-image-2.0",
             rawLabel = "Grok Imagine 2.0",
@@ -197,6 +209,18 @@ internal object ImageGenModelPresets {
 
     val QWEN: List<ImageGenModelPreset> = listOf(
         ImageGenModelPreset(
+            id = "qwen-image-max",
+            rawLabel = "Qwen-Image Max",
+            noteRes = R.string.imagegen_preset_note_qwen_max,
+            fallbackNote = "通义旗舰 · 写实与文字渲染",
+        ),
+        ImageGenModelPreset(
+            id = "qwen-image-plus",
+            rawLabel = "Qwen-Image Plus",
+            noteRes = R.string.imagegen_preset_note_qwen_plus,
+            fallbackNote = "通义均衡版 · 速度质量兼顾",
+        ),
+        ImageGenModelPreset(
             id = "qwen-image-2.0-pro",
             rawLabel = "Qwen-Image 2.0 Pro",
             noteRes = R.string.imagegen_preset_note_qwen_2_0_pro,
@@ -236,6 +260,41 @@ internal object ImageGenModelPresets {
             noteRes = R.string.imagegen_preset_note_sf_flux_schnell,
             fallbackNote = "硅基流动 · 极速文生图",
         ),
+        ImageGenModelPreset(
+            id = "black-forest-labs/FLUX.1-dev",
+            rawLabel = "FLUX.1 Dev",
+            noteRes = R.string.imagegen_preset_note_sf_flux_dev,
+            fallbackNote = "硅基流动 · FLUX 高质量文生图",
+        ),
+        ImageGenModelPreset(
+            id = "black-forest-labs/FLUX.1-Kontext-dev",
+            rawLabel = "FLUX.1 Kontext",
+            noteRes = R.string.imagegen_preset_note_sf_flux_kontext,
+            fallbackNote = "硅基流动 · FLUX 图像编辑",
+        ),
+        ImageGenModelPreset(
+            id = "Qwen/Qwen-Image-Edit",
+            rawLabel = "Qwen-Image-Edit",
+            noteRes = R.string.imagegen_preset_note_sf_qwen_edit2,
+            fallbackNote = "硅基流动 · 通义图像编辑",
+        ),
+    )
+
+    /** 热门供应商一键预设：选完只需填该供应商 API Key。 */
+    data class ProviderPreset(
+        val label: String,
+        val backend: ImageGenBackend,
+        val baseUrl: String,
+        val model: String,
+    )
+
+    val PROVIDER_PRESETS: List<ProviderPreset> = listOf(
+        ProviderPreset("OpenAI 官方 · GPT-Image", ImageGenBackend.OPENAI_COMPATIBLE, "https://api.openai.com/v1", "gpt-image-2.6-flare"),
+        ProviderPreset("Google · Nano Banana", ImageGenBackend.GEMINI, "", "gemini-nano-banana-2.1"),
+        ProviderPreset("xAI · Grok Imagine", ImageGenBackend.XAI, "https://api.x.ai/v1", "grok-imagine-image-2.0"),
+        ProviderPreset("火山引擎 · 豆包 Seedream", ImageGenBackend.DOUBAO, "https://ark.cn-beijing.volces.com/api/v3", "doubao-seedream-5-5-261028"),
+        ProviderPreset("阿里云百炼 · 通义 Qwen-Image", ImageGenBackend.QWEN, "", "qwen-image-2.0-pro"),
+        ProviderPreset("硅基流动 · FLUX / Qwen-Image", ImageGenBackend.SILICONFLOW, "https://api.siliconflow.cn/v1", "Qwen/Qwen-Image"),
     )
 
     fun forBackend(backend: ImageGenBackend): List<ImageGenModelPreset> = when (backend) {

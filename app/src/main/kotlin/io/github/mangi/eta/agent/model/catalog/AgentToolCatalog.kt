@@ -1,5 +1,12 @@
 package io.github.mangi.eta.agent.model.catalog
 
+import io.github.mangi.eta.agent.deliverable.DeliverableToolCatalog
+import io.github.mangi.eta.agent.plugin.tool.AgentPluginToolCatalog
+import io.github.mangi.eta.agent.terminal.linux.CustomLinuxTools
+import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
+import io.github.mangi.eta.agent.cloudlink.CloudLinkToolCatalog
+import io.github.mangi.eta.agent.quark.QuarkToolCatalog
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
 import io.github.mangi.eta.config.Prefs
@@ -20,9 +27,21 @@ internal object AgentToolCatalog {
         capabilities: AgentToolCapabilities = AgentToolCapabilities(rootAvailable = true),
         localWebSearch: Boolean = true,
         disabledTools: Set<String> = emptySet(),
+        appInspectTools: Boolean = false,
+        appInspectAdvanced: Boolean = false,
     ): JSONArray =
         capabilities.project(JSONArray().also { tools ->
+            AgentTaskListToolCatalog.appendTo(tools)
+            DeliverableToolCatalog.appendTo(tools)
+            QuarkToolCatalog.appendTo(tools)
+            CloudLinkToolCatalog.appendTo(tools)
+            AgentUserQuestionToolCatalog.appendTo(tools)
             AgentContextAppToolCatalog.appendTo(tools)
+            AgentAppKnowledgeToolCatalog.appendTo(tools)
+            if (appInspectTools) {
+                AgentAppInspectToolCatalog.appendTo(tools, advanced = appInspectAdvanced)
+                AgentAppInspectToolCatalog.appendRuntimeInspect(tools, advanced = appInspectAdvanced)
+            }
             AgentGestureToolCatalog.appendTo(tools)
             AgentTextSystemToolCatalog.appendTo(tools)
             AgentDeviceToolCatalog.appendTo(
@@ -40,13 +59,25 @@ internal object AgentToolCatalog {
                 githubDiscovery = skillGitHubDiscovery,
                 githubInstall = skillGitHubInstall,
             )
+            AgentPluginToolCatalog.appendTo(tools)
             if (memoryTools) AgentMemoryToolCatalog.appendTo(tools, writable = memoryWritable)
             if (terminalTools) {
                 AgentFileVisionToolCatalog.appendTo(tools)
                 AgentTerminalToolCatalog.appendTo(tools)
                 AgentFileToolCatalog.appendTo(tools)
             }
-        }).let { projected ->
+        }).also { projected ->
+            // 自定义 Linux 工具不在静态需求表里，投影之后追加；只在 terminal 本身可见时出现，执行同样走 terminal。
+            val hasTerminalTool = (0 until projected.length()).any { index ->
+                projected.optJSONObject(index)?.optJSONObject("function")?.optString("name") == "terminal"
+            }
+            if (terminalTools && hasTerminalTool && Prefs.isToolEnabledInSet("terminal", disabledTools)) {
+                CustomLinuxTools.appendModelTools(
+                    destination = projected,
+                    isEnabled = { name -> Prefs.isToolEnabledInSet(name, disabledTools) },
+                )
+            }
+        }.let { projected ->
             if (disabledTools.isEmpty()) {
                 projected
             } else {

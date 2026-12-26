@@ -22,21 +22,14 @@ internal enum class GuiControlStatus(val wireValue: String) {
 internal class GuiControlCoordinator {
     data class State(val ownerRunId: String? = null, val userPaused: Boolean = false)
 
-    companion object {
-        /** 进程内唯一的手机操作权；Runtime 会话与 Eta MCP 服务的外部调用共用同一把锁。 */
-        val shared = GuiControlCoordinator()
-    }
-
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val waiting = ArrayDeque<RunControl>()
+    private val openControls = mutableMapOf<String, RunControl>()
     private var owner: RunControl? = null
     private var userPauseRequested = false
     private var pausedController: AgentRunController? = null
     private var generation = 0L
-    /** 最近一次取得操作权的运行；虚拟屏由它负责回收。 */
-    @Volatile var lastOwnerRunId: String? = null
-        private set
     private val mutableState = MutableStateFlow(State())
     val state: StateFlow<State> = mutableState.asStateFlow()
 
@@ -45,12 +38,19 @@ internal class GuiControlCoordinator {
         controller: AgentRunController,
         onStatusChanged: (GuiControlStatus) -> Unit = {},
     ): RunControl = RunControl(runId, controller, onStatusChanged).also { control ->
+        lock.withLock { openControls[runId] = control }
         control.bindCancellation(controller.register(control::close))
     }
 
     fun pauseForUser(runId: String): Boolean {
         val paused = lock.withLock {
-            val current = owner?.takeIf { it.runId == runId && !it.closed } ?: return false
+            // 1.6.9 接管暂停：Agent 思考/调模型时未持有 GUI 所有权，
+            // 此前 pauseForUser 直接 return false，接管后 Agent 仍继续
+            // 操作。按 runId 在全部打开的运行里找，持有与否都暂停，
+            // 交还 resumeForUser 恢复；工具层接管拦截作第二道闸。
+            val current = openControls[runId]?.takeUnless { it.closed }
+                ?: owner?.takeIf { it.runId == runId && !it.closed }
+                ?: return false
             if (userPauseRequested) return true
             userPauseRequested = true
             pausedController = current.controller
@@ -117,7 +117,6 @@ internal class GuiControlCoordinator {
                     if (owner == null && !userPauseRequested && waiting.peekFirst() === this) {
                         waiting.removeFirst()
                         owner = this
-                        lastOwnerRunId = runId
                         generation++
                         acquired = true
                         mutableState.value = State(runId)
@@ -171,6 +170,7 @@ internal class GuiControlCoordinator {
             val status = lock.withLock {
                 if (closed) return
                 closed = true
+                if (openControls[runId] === this) openControls.remove(runId)
                 cancellationBinding?.close()
                 cancellationBinding = null
                 waiting.remove(this)

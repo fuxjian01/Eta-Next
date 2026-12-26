@@ -1,0 +1,37 @@
+# Next 内置应用知识：纯文本，可被用户知识文件（filesDir/app_knowledge/douyin.txt）整体覆盖。
+# deeplink 为候选模板：直达失败自动降级为虚拟屏打开应用并按 path 节点文本复跑；
+# 成功路径会记录到用户知识并累加 success_count，下次优先复跑。
+# path 步骤：普通文本=点节点文本；输入:<文本>=输入并提交；等待:<文本>=等文本出现。
+id: douyin
+name: 抖音
+package: com.ss.android.ugc.aweme
+aliases: 抖音短视频, douyin, TikTok国内版
+keywords: 刷视频, 博主, 主页, 关注, 粉丝, 直播
+notes: 博主主页需 uid（纯数字）走深链；只有名字时走搜索路径点结果。
+
+route: profile
+title: 博主主页
+keywords: 博主, 主页, 作者, 个人主页, 关注他
+deeplink: snssdk1128://user/profile/{uid}
+path: 搜索 > 输入:{query} > 用户 > {query}
+verify: 关注, 粉丝, 获赞
+
+route: search
+title: 搜索
+keywords: 搜索, 搜, 查找, 找视频
+deeplink: snssdk1128://search?keyword={query}
+path: 搜索 > 输入:{query}
+verify: 综合, 视频, 用户
+
+route: home
+title: 首页推荐
+keywords: 首页, 推荐, 刷视频
+deeplink: snssdk1128://feed
+path: 首页
+verify: 推荐, 关注
+
+route: messages
+title: 消息
+keywords: 消息, 私信, 通知
+path: 消息
+verify: 消息, 通知

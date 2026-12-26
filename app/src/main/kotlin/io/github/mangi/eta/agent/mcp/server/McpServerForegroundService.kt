@@ -42,8 +42,12 @@ internal class McpServerForegroundService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         lastStartId = startId
         ensureForeground()
+        // 进程重启后系统拉起服务：设置仍启用但监听不在时自动恢复
+        if (!NextMcpServerHost.status.value.running) {
+            runCatching { NextMcpServerHost.applySettings(applicationContext) }
+        }
         refreshOrStop()
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -51,28 +55,36 @@ internal class McpServerForegroundService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         foregroundActive = false
-        EtaMcpServerHost.onForegroundDestroyed(applicationContext)
+        NextMcpServerHost.onForegroundDestroyed(applicationContext)
         super.onDestroy()
     }
 
     private fun ensureForeground() {
         if (foregroundActive) return
         try {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(this, EtaMcpServerHost.status.value),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
-            )
+            // FOREGROUND_SERVICE_TYPE_SPECIAL_USE 为 API 34 引入；Android 13 用两参形态。
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(this, NextMcpServerHost.status.value),
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(this, NextMcpServerHost.status.value),
+                )
+            }
             foregroundActive = true
         } catch (failure: RuntimeException) {
             AndroidAgentLogger.warn("MCP foreground service start failed: type=${failure.safeLogType()}")
-            EtaMcpServerHost.onForegroundRejected(applicationContext)
+            NextMcpServerHost.onForegroundRejected(applicationContext)
             stopSelf()
         }
     }
 
     private fun refreshOrStop() {
-        val status = EtaMcpServerHost.status.value
+        val status = NextMcpServerHost.status.value
         if (!status.running) {
             if (foregroundActive) {
                 foregroundActive = false
@@ -88,7 +100,7 @@ internal class McpServerForegroundService : Service() {
     }
 
     companion object {
-        internal const val CHANNEL_ID = "eta_mcp_server_foreground"
+        internal const val CHANNEL_ID = "next_mcp_server_foreground"
         internal const val NOTIFICATION_ID = 21_989
         private const val BRAND_COLOR = 0xFF4285F4.toInt()
         private val mainHandler = Handler(Looper.getMainLooper())
@@ -108,13 +120,13 @@ internal class McpServerForegroundService : Service() {
             mainHandler.post { instance?.refreshOrStop() }
         }
 
-        internal fun buildNotification(context: Context, status: EtaMcpServerHost.Status): Notification {
+        internal fun buildNotification(context: Context, status: NextMcpServerHost.Status): Notification {
             val port = status.port ?: McpServerHostSettingsRepository.settings.value.port
             val endpointUrl = status.lanAddresses.firstOrNull()
                 ?.let { "http://$it:$port/mcp" }
                 ?: "http://127.0.0.1:$port/mcp"
+            // 不新增 MainActivity 路由：点通知回到 Next 主界面，用户经 设置→MCP 进入服务页
             val openIntent = Intent(context, MainActivity::class.java)
-                .setAction(MainActivity.ACTION_OPEN_MCP_SERVER_HOST)
                 .addFlags(
                     Intent.FLAG_ACTIVITY_NEW_TASK or
                         Intent.FLAG_ACTIVITY_CLEAR_TOP or
@@ -129,7 +141,7 @@ internal class McpServerForegroundService : Service() {
             val stopPending = PendingIntent.getBroadcast(
                 context,
                 NOTIFICATION_ID,
-                Intent(context, McpServerActionReceiver::class.java).setAction(EtaMcpServerHost.ACTION_STOP),
+                Intent(context, McpServerActionReceiver::class.java).setAction(NextMcpServerHost.ACTION_STOP),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
             )
             return Notification.Builder(context, CHANNEL_ID)

@@ -11,7 +11,11 @@ import java.net.URI
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.util.Locale
+import java.util.concurrent.Callable
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import okhttp3.Call
 import okhttp3.HttpUrl
@@ -289,8 +293,16 @@ internal class PublicGitHubSkillSource(
         .followRedirects(false)
         .followSslRedirects(false)
         .build()
+    // 搜索/元数据专用客户端：单请求 callTimeout 约 8 秒，不拖整轮搜索；
+    // codeload 归档与 git 兜底下载仍走 client，不受此限（预览/安装不变）。
+    private val searchClient = baseClient.newBuilder()
+        .followRedirects(false)
+        .followSslRedirects(false)
+        .callTimeout(SEARCH_CALL_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
     private val cacheDirectory = File(cacheRoot, "skill-github")
     private val activeCalls = ConcurrentHashMap.newKeySet<Call>()
+    private val activeSearchCalls = ConcurrentHashMap.newKeySet<Call>()
     private val stagedArchives = ConcurrentHashMap<String, File>()
     private val closed = AtomicBoolean(false)
 
@@ -302,6 +314,108 @@ internal class PublicGitHubSkillSource(
             path = CURATED_PATH,
         ),
     )
+
+    /** 取消在途的 GitHub API 搜索/元数据请求，不影响归档下载（新搜索取消旧搜索）。 */
+    fun cancelSearchCalls() {
+        activeSearchCalls.forEach(Call::cancel)
+    }
+
+    /**
+     * GitHub 仓库搜索（未登录公开 API）：按关键词找可能含 SKILL.md 的仓库，
+     * 供技能市场扩源——精选仓库 openai/skills 覆盖不到的技能（如 ponytail）
+     * 靠这里搜到，再逐仓 inspect 确认真有技能候选。按星数排序、限量返回。
+     */
+    fun searchRepositories(query: String, limit: Int = 8): List<GitHubSkillRepository> {
+        ensureOpen()
+        val keyword = query.trim()
+        if (keyword.isBlank()) return emptyList()
+        // 多组查询合并：topic 精准源、仓库名命中、通用 skill 词。
+        // 只搜 "$keyword skill" 时，原版仓库（如 DietrichGebert/ponytail，
+        // topic=agent-skills、名=ponytail）容易被高星泛技能仓挤出前列。
+        val queries = listOf(
+            "$keyword topic:agent-skills",
+            "$keyword in:name",
+            "$keyword skill",
+        )
+        // 3 组查询并行（原串行 3 请求），按查询优先级合并去重，结果序不变。
+        val executor = Executors.newFixedThreadPool(queries.size) { runnable ->
+            Thread(runnable, "skill-github-search").apply { isDaemon = true }
+        }
+        val merged = LinkedHashMap<String, GitHubSkillRepository>()
+        var firstFailure: Throwable? = null
+        try {
+            val futures = queries.map { q ->
+                executor.submit(Callable { searchRepositoriesOnce(q, limit) })
+            }
+            for (future in futures) {
+                val found = try {
+                    future.get()
+                } catch (failure: ExecutionException) {
+                    if (firstFailure == null) firstFailure = failure.cause ?: failure
+                    continue
+                } catch (failure: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw GitHubSkillSourceException(
+                        "GITHUB_REQUEST_CANCELLED",
+                        AppStrings.get(
+                            R.string.skill_i18n_github_request_cancelled,
+                            "GitHub 请求已取消",
+                        ),
+                        failure,
+                    )
+                }
+                found.forEach { merged.putIfAbsent(it.slug.lowercase(), it) }
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+        if (merged.isEmpty()) {
+            firstFailure?.let { throw it }
+            return emptyList()
+        }
+        // 仓库名与关键词完全一致的排最前（原版优先），其余保持星数序。
+        val exact = merged.values.filter {
+            it.repository.equals(keyword, ignoreCase = true)
+        }
+        val rest = merged.values.filter {
+            !it.repository.equals(keyword, ignoreCase = true)
+        }
+        return (exact + rest).take(limit.coerceIn(1, 20))
+    }
+
+    /** 单组仓库查询：请求 + 解析过滤，[searchRepositories] 并行调用。 */
+    private fun searchRepositoriesOnce(
+        q: String,
+        limit: Int,
+    ): List<GitHubSkillRepository> {
+        val url = HttpUrl.Builder()
+            .scheme("https")
+            .host(API_HOST)
+            .addPathSegment("search")
+            .addPathSegment("repositories")
+            .addQueryParameter("q", q)
+            .addQueryParameter("sort", "stars")
+            .addQueryParameter("order", "desc")
+            .addQueryParameter("per_page", limit.coerceIn(1, 20).toString())
+            .build()
+        val json = getJson(url = url, maxBytes = MAX_METADATA_RESPONSE_BYTES * 4)
+        val items = json.optJSONArray("items") ?: return emptyList()
+        val found = mutableListOf<GitHubSkillRepository>()
+        for (index in 0 until items.length()) {
+            val item = items.optJSONObject(index) ?: continue
+            if (item.optBoolean("private") || item.optBoolean("fork")) continue
+            val fullName = item.optString("full_name").trim()
+            val branch = item.optString("default_branch").trim()
+            val parsed = runCatching {
+                val base = GitHubSkillRepositoryParser.parse(fullName)
+                if (branch.isBlank()) base else base.copy(
+                    ref = GitHubSkillRepositoryParser.normalizeRef(branch),
+                )
+            }.getOrNull() ?: continue
+            found += parsed
+        }
+        return found
+    }
 
     fun inspect(repository: GitHubSkillRepository): GitHubSkillInspection {
         ensureOpen()
@@ -640,8 +754,11 @@ internal class PublicGitHubSkillSource(
         if (ifNoneMatch != null) {
             requestBuilder.header("If-None-Match", ifNoneMatch)
         }
-        val call = client.newCall(requestBuilder.build())
+        val isSearchApi = url.host == API_HOST
+        val call = (if (isSearchApi) searchClient else client)
+            .newCall(requestBuilder.build())
         activeCalls += call
+        if (isSearchApi) activeSearchCalls += call
         if (closed.get()) call.cancel()
         return try {
             call.execute().use { response ->
@@ -663,7 +780,7 @@ internal class PublicGitHubSkillSource(
         } catch (failure: GitHubSkillSourceException) {
             throw failure
         } catch (failure: IOException) {
-            val isCancelled = closed.get()
+            val isCancelled = closed.get() || call.isCanceled()
             throw GitHubSkillSourceException(
                 code = if (isCancelled) "GITHUB_REQUEST_CANCELLED" else "GITHUB_NETWORK_ERROR",
                 message = if (isCancelled) {
@@ -681,6 +798,7 @@ internal class PublicGitHubSkillSource(
             )
         } finally {
             activeCalls -= call
+            activeSearchCalls -= call
         }
     }
 
@@ -894,6 +1012,7 @@ internal class PublicGitHubSkillSource(
         private const val USER_AGENT = "Eta-Skill-Installer"
         private const val GITHUB_API_VERSION = "2022-11-28"
         private const val MAX_CANDIDATES = 200
+        private const val SEARCH_CALL_TIMEOUT_SECONDS = 8L
         private const val MAX_METADATA_RESPONSE_BYTES = 1L * 1024 * 1024
         private const val MAX_GIT_REFS_RESPONSE_BYTES = 4L * 1024 * 1024
         private const val MAX_TREE_RESPONSE_BYTES = 8L * 1024 * 1024

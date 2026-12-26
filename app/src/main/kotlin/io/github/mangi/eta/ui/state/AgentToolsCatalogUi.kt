@@ -38,6 +38,7 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                 title = context.getString(R.string.state_web_browsing_e56105),
                 tools = listOf(
                     ToolItemUi("web_search", context.getString(R.string.tool_web_search), context.getString(R.string.tool_web_search_description)),
+                    ToolItemUi("image_search", context.getString(R.string.tool_image_search), context.getString(R.string.tool_image_search_description)),
                     ToolItemUi("fetch_url", context.getString(R.string.tool_fetch_url), context.getString(R.string.tool_fetch_url_description)),
                     ToolItemUi("browser_use", context.getString(R.string.tool_ui_agent_browser_a66bd5), context.getString(R.string.tool_ui_open_web_pages_off_screen_and_keep_a_takeover_br_72972e)),
                 ),
@@ -50,6 +51,12 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                     ToolItemUi("get_current_context", context.getString(R.string.tool_ui_time_and_location_693893), context.getString(R.string.tool_ui_read_system_time_and_recent_location_b9f4ae)),
                     ToolItemUi("launch_app", context.getString(R.string.tool_ui_open_app_7c65e7), context.getString(R.string.tool_ui_start_the_specified_package_name_or_application__beabff)),
                     ToolItemUi("open_uri", context.getString(R.string.tool_ui_open_with_app_32c24e), context.getString(R.string.tool_ui_explicitly_hand_over_links_or_deep_links_to_exte_35ff26)),
+                    ToolItemUi("app_direct", "应用直达", "按应用知识在虚拟屏深链直达目标页，失败按节点路径复跑"),
+                    ToolItemUi("app_knowledge", "应用知识库", "查询应用包名、深链模板与常见路径"),
+                    ToolItemUi("app_knowledge_record", "记录成功路径", "把走通的路径记入用户应用知识，下次直接复跑"),
+                    ToolItemUi("app_inspect", "应用运行时透视", "Root 只读透视 View 树与列表，高级档检索堆实例（设置页启用）"),
+                    ToolItemUi("skills_generate", "生成技能", "把示范或重复任务提炼成可回放技能"),
+                    ToolItemUi("skills_delete", "删除技能", "删除用户技能（含自动生成的）"),
                     ToolItemUi("press_key", context.getString(R.string.tool_ui_button_02eafa), context.getString(R.string.tool_ui_system_buttons_such_as_return_homepage_recent_ta_1b4cf0)),
                     ToolItemUi("open_system_panel", context.getString(R.string.tool_ui_system_panel_b0f7a3), context.getString(R.string.tool_ui_open_the_notification_bar_quick_settings_and_oth_5e51cf)),
                 ),
@@ -81,7 +88,12 @@ internal fun buildToolsState(context: Context): AgentToolsUiState =
                 title = context.getString(R.string.state_document_vision_6a65a7),
                 tools = listOf(
                     ToolItemUi("read_image", context.getString(R.string.tool_ui_read_pictures_ae993b), context.getString(R.string.tool_ui_read_pictures_of_known_paths_and_hand_them_over__7f9569)),
+                    ToolItemUi("show_widget", "开放式 UI", "对话内交互图示卡片（沙箱渲染）"),
                     ToolItemUi("generate_image", context.getString(R.string.tool_generate_image), context.getString(R.string.tool_generate_image_description)),
+                    ToolItemUi("generate_video", context.getString(R.string.tool_generate_video), context.getString(R.string.tool_generate_video_description)),
+                    ToolItemUi("create_deliverable", context.getString(R.string.tool_create_deliverable), context.getString(R.string.tool_create_deliverable_description)),
+                    ToolItemUi("quark_drive", context.getString(R.string.tool_quark_drive), context.getString(R.string.tool_quark_drive_description)),
+                    ToolItemUi("cloud_link", context.getString(R.string.tool_cloud_link), context.getString(R.string.tool_cloud_link_description)),
                 ),
             ),
             ToolGroupUi(

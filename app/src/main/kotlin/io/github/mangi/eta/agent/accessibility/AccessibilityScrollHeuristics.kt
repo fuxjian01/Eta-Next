@@ -53,32 +53,14 @@ internal data class ScrollSignal(
         },
     )
 
-    fun matchesTarget(
-        target: ScrollTargetIdentity,
-        allowDescendantMatch: Boolean = false,
-        axis: ScrollAxis? = null,
-    ): Boolean {
-        val exact = when {
-            target.uniqueId.isNotBlank() && sourceUniqueId.isNotBlank() ->
-                target.uniqueId == sourceUniqueId
-            target.viewId.isNotBlank() && sourceViewId.isNotBlank() ->
-                target.viewId == sourceViewId && target.className == sourceClassName
-            else ->
-                target.className == sourceClassName && target.bounds == sourceBounds
+    fun matchesTarget(target: ScrollTargetIdentity): Boolean {
+        if (target.uniqueId.isNotBlank() && sourceUniqueId.isNotBlank()) {
+            return target.uniqueId == sourceUniqueId
         }
-        if (exact) return true
-        if (!allowDescendantMatch) return false
-        if (axis != null && (axisDelta(axis) ?: 0) == 0) return false
-        return ScrollAxisContract.matchesNestedScrollBounds(
-            sourceLeft = sourceBounds.left,
-            sourceTop = sourceBounds.top,
-            sourceRight = sourceBounds.right,
-            sourceBottom = sourceBounds.bottom,
-            targetLeft = target.bounds.left,
-            targetTop = target.bounds.top,
-            targetRight = target.bounds.right,
-            targetBottom = target.bounds.bottom,
-        )
+        if (target.viewId.isNotBlank() && sourceViewId.isNotBlank()) {
+            return target.viewId == sourceViewId && target.className == sourceClassName
+        }
+        return target.className == sourceClassName && target.bounds == sourceBounds
     }
 }
 
@@ -118,8 +100,12 @@ internal object AccessibilityScrollHeuristics {
         AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_DOWN.id,
         AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_LEFT.id,
         AccessibilityNodeInfo.AccessibilityAction.ACTION_PAGE_RIGHT.id,
-        AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id,
-    )
+    ) + if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        // ACTION_SCROLL_IN_DIRECTION 为 API 34 引入，Android 13 无此字段。
+        setOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id)
+    } else {
+        emptySet()
+    }
 
     private val VERTICAL_DIRECTION_ACTION_IDS = setOf(
         AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_UP.id,
@@ -182,16 +168,11 @@ internal object AccessibilityScrollHeuristics {
         }
 
         visit(root, 0)
-        val bestIndex = ScrollAxisContract.selectBestCandidateIndex(
-            candidates.map { candidate ->
-                ScrollAxisContract.CandidateMetric(
-                    area = candidate.area,
-                    supportRank = candidate.supportRank,
-                    depth = candidate.depth,
-                )
-            },
-        )
-        return bestIndex?.let { candidates[it].node } ?: root
+        return candidates.maxWithOrNull(
+            compareBy<ScrollCandidate> { it.area }
+                .thenBy { it.supportRank }
+                .thenBy { -it.depth },
+        )?.node ?: root
     }
 
     fun AccessibilityNodeInfo.hasScrollCapability(): Boolean {
@@ -238,6 +219,9 @@ internal object AccessibilityScrollHeuristics {
                     },
                 )
             }
+        }
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return null
         }
         val inDirection = AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id
         if (inDirection in actionIds) {
@@ -361,7 +345,8 @@ internal object AccessibilityScrollHeuristics {
                 AccessibilityNodeInfo.ACTION_SCROLL_FORWARD in actions ||
                     AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD in actions
                 ) -> 2
-            AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id in actions -> 1
+            android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                AccessibilityNodeInfo.AccessibilityAction.ACTION_SCROLL_IN_DIRECTION.id in actions -> 1
             else -> 0
         }
     }
@@ -372,20 +357,10 @@ internal object AccessibilityScrollHeuristics {
         val actions = supportedActionIds()
         val hasVertical = VERTICAL_DIRECTION_ACTION_IDS.any(actions::contains)
         val hasHorizontal = HORIZONTAL_DIRECTION_ACTION_IDS.any(actions::contains)
-        if (
-            ScrollAxisContract.exposesOnlyOppositeAxis(
-                requestedAxis = direction.axis,
-                hasVerticalActions = hasVertical,
-                hasHorizontalActions = hasHorizontal,
-            )
-        ) {
-            return true
-        }
-        val hasMatchingAxis = if (direction.axis == ScrollAxis.VERTICAL) hasVertical else hasHorizontal
-        return ScrollAxisContract.isOppositeAxisContainerClass(
+        return ScrollAxisContract.exposesOnlyOppositeAxis(
             requestedAxis = direction.axis,
-            className = className?.toString().orEmpty(),
-            hasMatchingAxisActions = hasMatchingAxis,
+            hasVerticalActions = hasVertical,
+            hasHorizontalActions = hasHorizontal,
         )
     }
 

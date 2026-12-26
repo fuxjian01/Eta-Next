@@ -9,7 +9,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import org.json.JSONTokener
 
-/** Eta MCP 服务的工具来源；实现负责分级裁剪、执行与结果转换。 */
+/** Next MCP 服务的工具来源；实现负责分级裁剪、执行与结果转换。 */
 internal interface McpServerBackend {
     val instructions: String
 
@@ -29,6 +29,7 @@ internal class McpServerDispatcher(
     private val backend: McpServerBackend,
     private val access: McpServerAccess,
     private val serverVersion: String,
+    private val onEvent: (String, Boolean, String?) -> Unit = { _, _, _ -> },
 ) {
     /** 旧版协议会话 ID → 客户端名称，按访问顺序淘汰。 */
     private val legacySessions = object : LinkedHashMap<String, String>(16, 0.75f, true) {
@@ -40,9 +41,12 @@ internal class McpServerDispatcher(
         if (request.path != ENDPOINT_PATH) return McpHttpResponse(404)
         when (val decision = access.check(request)) {
             McpServerAccess.Decision.Allowed -> Unit
-            is McpServerAccess.Decision.Denied -> return httpError(
-                decision.status, JSONObject.NULL, INVALID_REQUEST, decision.message, headers = decision.headers,
-            )
+            is McpServerAccess.Decision.Denied -> {
+                onEvent("access_denied", false, decision.status.toString())
+                return httpError(
+                    decision.status, JSONObject.NULL, INVALID_REQUEST, decision.message, headers = decision.headers,
+                )
+            }
         }
         return when (request.method) {
             "POST" -> post(request)
@@ -72,7 +76,7 @@ internal class McpServerDispatcher(
         val params = message.optJSONObject("params") ?: JSONObject()
         val modernVersion = params.optJSONObject("_meta")?.optString(META_PROTOCOL_VERSION)?.takeIf { it.isNotBlank() }
         return when {
-            method == "initialize" -> initializeLegacy(id, params)
+            method == "initialize" -> { onEvent("initialize", true, null); initializeLegacy(id, params) }
             modernVersion != null -> modern(request, id, isNotification, method, params, modernVersion)
             else -> legacy(request, id, isNotification, method, params)
         }
@@ -225,7 +229,7 @@ internal class McpServerDispatcher(
 
     companion object {
         const val ENDPOINT_PATH = "/mcp"
-        const val SERVER_NAME = "Eta"
+        const val SERVER_NAME = "Next"
         val MODERN_VERSION: String = McpProtocolMode.LATEST
         /** 只支持 Streamable HTTP 时代的旧版本；2024-11-05 的 HTTP+SSE 传输不实现。 */
         val LEGACY_VERSIONS = listOf(McpProtocolMode.LEGACY, "2025-06-18", "2025-03-26")

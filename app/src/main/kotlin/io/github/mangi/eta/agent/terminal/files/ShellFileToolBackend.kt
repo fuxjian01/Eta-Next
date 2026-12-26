@@ -36,7 +36,7 @@ internal class ShellFileToolBackend(
     }
 
     override fun stat(path: String): FileToolStat {
-        val result = run(statScript(shellQuote(path)), maxOutputBytes = MAX_STAT_BYTES)
+        val result = run(statScript(shellQuote(path)), maxOutputBytes = MAX_STAT_BYTES, path = path)
         return parseStat(path, decode(result.output))
     }
 
@@ -79,6 +79,7 @@ internal class ShellFileToolBackend(
             "[ -f $quoted ] || exit 42; [ -r $quoted ] || exit 43; " +
                 "dd if=$quoted bs=$BLOCK_BYTES skip=$blockOffset count=$blocks",
             maxOutputBytes = blocks * BLOCK_BYTES,
+            path = path,
         )
         val from = prefix.coerceAtMost(result.output.size)
         return result.output.copyOfRange(from, (from + limit).coerceAtMost(result.output.size))
@@ -96,6 +97,7 @@ internal class ShellFileToolBackend(
             "[ -r $quoted ] && [ -x $quoted ] || exit 43; " +
                 "find $quoted -mindepth 1 -maxdepth 1 -print0",
             maxOutputBytes = MAX_DIRECTORY_BYTES,
+            path = path,
         )
         if (result.output.isNotEmpty() && result.output.last() != 0.toByte()) {
             fail("DIRECTORY_TOO_LARGE", "目录枚举超过预算，请缩小目录范围")
@@ -160,6 +162,7 @@ internal class ShellFileToolBackend(
                 hashCheck + "cat ${if (append) ">>" else ">"} $quoted",
             stdin = bytes,
             maxOutputBytes = 8192,
+            path = path,
         )
         return FileToolWriteResult(stat(path), atomic = false)
     }
@@ -169,6 +172,7 @@ internal class ShellFileToolBackend(
         stdin: ByteArray? = null,
         maxOutputBytes: Int,
         allowFailure: Boolean = false,
+        path: String? = null,
     ): OneShotShellResult {
         checkActive()
         val result = execute(command, stdin, maxOutputBytes)
@@ -178,9 +182,17 @@ internal class ShellFileToolBackend(
             -3 -> fail("CANCELLED", "文件操作已取消")
             -2 -> fail("FILE_TIMEOUT", "文件操作超时")
             -1 -> fail("FILE_PROCESS_FAILED", "无法启动文件操作")
-            41 -> fail("FILE_NOT_FOUND", "文件不存在或当前身份无法访问")
-            42 -> fail("NOT_REGULAR_FILE", "目标不是普通文件")
-            43 -> fail("FILE_ACCESS_DENIED", "当前身份没有文件访问权限")
+            41 -> fail(
+                "FILE_NOT_FOUND",
+                "文件不存在或当前身份无法访问（environment=$environment identity=$identity" +
+                    (path?.let { " path=$it" } ?: "") + "）",
+            )
+            42 -> fail("NOT_REGULAR_FILE", "目标不是普通文件" + (path?.let { "（path=$it）" } ?: ""))
+            43 -> fail(
+                "FILE_ACCESS_DENIED",
+                "当前身份没有文件访问权限（environment=$environment identity=$identity" +
+                    (path?.let { " path=$it" } ?: "") + "）",
+            )
             44 -> fail("FILE_CHANGED", "文件内容已变化，请重新读取后编辑")
             45 -> fail("FILE_HASH_UNAVAILABLE", "当前环境无法验证文件内容版本")
             0 -> Unit

@@ -1,3 +1,8 @@
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -5,16 +10,54 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
-val releaseStoreFile = System.getenv("ETA_RELEASE_STORE_FILE")
-val releaseStorePassword = System.getenv("ETA_RELEASE_STORE_PASSWORD")
-val releaseKeyAlias = System.getenv("ETA_RELEASE_KEY_ALIAS")
-val releaseKeyPassword = System.getenv("ETA_RELEASE_KEY_PASSWORD")
-val hasReleaseSigning = listOf(
-    releaseStoreFile,
-    releaseStorePassword,
-    releaseKeyAlias,
-    releaseKeyPassword
-).all { !it.isNullOrBlank() }
+val localKeystoreFile = rootProject.file("keystore.properties")
+val localKeystoreProps = Properties().apply {
+    if (localKeystoreFile.isFile) {
+        localKeystoreFile.inputStream().use { load(it) }
+    }
+}
+
+val envReleaseStoreFile = System.getenv("ETA_RELEASE_STORE_FILE")?.takeIf { it.isNotBlank() }
+val envReleaseStorePassword = System.getenv("ETA_RELEASE_STORE_PASSWORD")?.takeIf { it.isNotBlank() }
+val envReleaseKeyAlias = System.getenv("ETA_RELEASE_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+val envReleaseKeyPassword = System.getenv("ETA_RELEASE_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+val nextBuildTime = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+val nextVersionName = "2.2.3($nextBuildTime)"
+
+val hasEnvReleaseSigning = listOf(
+    envReleaseStoreFile,
+    envReleaseStorePassword,
+    envReleaseKeyAlias,
+    envReleaseKeyPassword
+).all { it != null }
+
+val resolvedReleaseStoreFile = if (hasEnvReleaseSigning) {
+    file(requireNotNull(envReleaseStoreFile))
+} else {
+    localKeystoreProps.getProperty("storeFile")
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() }
+        ?.let { rootProject.file(it) }
+}
+val releaseStorePassword = if (hasEnvReleaseSigning) {
+    envReleaseStorePassword
+} else {
+    localKeystoreProps.getProperty("storePassword")?.takeIf { it.isNotBlank() }
+}
+val releaseKeyAlias = if (hasEnvReleaseSigning) {
+    envReleaseKeyAlias
+} else {
+    localKeystoreProps.getProperty("keyAlias")?.trim()?.takeIf { it.isNotBlank() }
+}
+val releaseKeyPassword = if (hasEnvReleaseSigning) {
+    envReleaseKeyPassword
+} else {
+    localKeystoreProps.getProperty("keyPassword")?.takeIf { it.isNotBlank() }
+}
+val hasReleaseSigning = resolvedReleaseStoreFile?.isFile == true &&
+    !releaseStorePassword.isNullOrBlank() &&
+    !releaseKeyAlias.isNullOrBlank() &&
+    !releaseKeyPassword.isNullOrBlank()
 
 java {
     toolchain {
@@ -40,11 +83,11 @@ android {
 
     defaultConfig {
         applicationId = "io.github.mangi.eta"
-        minSdk = 34
+        minSdk = 33 // Android 13：透视回落 dumpsys，高版本 API 均加 SDK_INT 守卫
         targetSdk = 37
         // versionCode 规则：yyyyMMdd + 两位当日序号（01 起），发版时随 versionName 一起手动递增。
-        versionCode = 2026121601
-        versionName = "4.0.2"
+        versionCode = 2026122105
+        versionName = nextVersionName
 
         ndk {
             // 同时过滤本地与依赖 AAR 的原生库，确保 APK 仅包含 ARM64。
@@ -55,7 +98,7 @@ android {
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {
-                storeFile = file(requireNotNull(releaseStoreFile))
+                storeFile = requireNotNull(resolvedReleaseStoreFile)
                 storePassword = releaseStorePassword
                 keyAlias = releaseKeyAlias
                 keyPassword = releaseKeyPassword
@@ -65,6 +108,7 @@ android {
 
     buildTypes {
         debug {
+            applicationIdSuffix = ".dev"
             // 版本名带构建类型标记，设置页与 APK 文件名据此区分 Debug 包
             versionNameSuffix = "-debug" + buildMetadataSuffix
             isMinifyEnabled = false
@@ -72,13 +116,19 @@ android {
         }
         release {
             versionNameSuffix = buildMetadataSuffix
-            signingConfig = signingConfigs.findByName("release")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+        }
+        create("coexist") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".coexist"
+            versionNameSuffix = "-coexist" + buildMetadataSuffix
+            matchingFallbacks += listOf("release")
         }
     }
 
@@ -103,15 +153,20 @@ android {
         }
         jniLibs {
             useLegacyPackaging = true
-            keepDebugSymbols += setOf("**/libproot_exec.so", "**/libproot_loader.so", "**/libeta_pty.so")
+            keepDebugSymbols += setOf("**/libproot_exec.so", "**/libproot_loader.so", "**/libeta_pty.so", "**/libartseek_exec.so")
         }
         resources {
             // 合并 Xposed 模块声明，避免 release 裁剪后模块入口失效
             merges += "META-INF/xposed/*"
-            // 仅排除会引发打包冲突的签名/版本元数据，避免误伤 Compose 资源
+            // 仅排除会引发打包冲突或纯调试用途的元数据，避免误伤 Compose 资源与 Xposed 入口
+            excludes += "DebugProbesKt.bin"
             excludes += "META-INF/*.kotlin_module"
             excludes += "META-INF/INDEX.LIST"
             excludes += "META-INF/io.netty.versions.properties"
+            excludes += "META-INF/LICENSE*"
+            excludes += "META-INF/NOTICE*"
+            excludes += "META-INF/AL2.0"
+            excludes += "META-INF/LGPL2.1"
         }
     }
 
@@ -146,7 +201,7 @@ androidComponents {
     onVariants { variant ->
         // 文件名只取 versionName：构建类型标记与 CI 构建元数据都由 versionNameSuffix 带出
         variant.outputs.forEach { output ->
-            output.outputFileName.set(output.versionName.map { "Eta-v$it.apk" })
+            output.outputFileName.set(output.versionName.map { "Next-v$it.apk" })
         }
     }
 }
@@ -154,6 +209,20 @@ androidComponents {
 dependencies {
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
     implementation(libs.jsoup)
+    // All-in 内嵌网关（1.5.2）：NanoHTTPD + zstd（Codex 压缩）
+    // Muse Launcher 内置依赖：appcompat 1.7.0 全部传递依赖已逐项核对（2.0.1 崩溃修复）。
+    // 本地 vendored：appcompat/appcompat-resources/cursoradapter/drawerlayout/customview/
+    // vectordrawable/vectordrawable-animated/emoji2-views-helper/resourceinspection-annotation/androidsvg。
+    // 其余传递依赖由现有 Gradle 依赖树提供更新版本：activity 1.13.0、annotation 1.10.0、
+    // collection 1.6.0、core 1.19.1、emoji2 1.7.0、fragment 1.7.1、lifecycle 2.11.1、
+    // profileinstaller 1.4.0、savedstate 1.5.0、startup 1.2.0、concurrent-futures 1.1.0、
+    // listenablefuture 1.0、kotlin-stdlib 2.4.21。新增 vendored 必须同样核对传递依赖完整性。
+    implementation("androidx.fragment:fragment:1.7.1")
+    implementation("androidx.appcompat:appcompat:1.7.0")
+    implementation("androidx.customview:customview:1.1.0")
+    implementation(files("libs/androidsvg-1.4.jar"))
+    implementation(files("libs/nanohttpd-2.3.1.jar"))
+    implementation(files("libs/zstd-jni-1.5.7-28.aar"))
     implementation(libs.commons.compress)
     implementation(libs.xz)
     compileOnly(libs.libxposed.api)
@@ -169,10 +238,11 @@ dependencies {
     implementation(libs.miuix.ui)
     implementation(libs.miuix.blur)
     implementation(libs.miuix.glass)
-    implementation(libs.miuix.icons.symbol)
+    implementation(libs.miuix.glass.icons)
     implementation(libs.miuix.material)
     implementation(libs.miuix.nav)
     implementation(libs.miuix.preference)
+    implementation(libs.material.icons.extended)
     implementation(libs.androidx.navigationevent)
     implementation(libs.androidx.webkit)
     implementation(libs.androidx.lifecycle.runtime.compose)
@@ -200,6 +270,17 @@ dependencies {
 
     // Coroutines：显式引入，避免依赖传递版本不确定
     implementation(libs.kotlinx.coroutines.android)
+
+    // 云析 YunX 内置（AGPL-3.0）：在线预览/图片/主题色工具/README 渲染/Gopeed 桥接类
+    implementation(libs.yunx.media3.exoplayer)
+    implementation(libs.yunx.media3.ui)
+    implementation(libs.yunx.media3.hls)
+    implementation(libs.yunx.coil.compose)
+    implementation(libs.yunx.coil.network)
+    implementation(libs.yunx.material)
+    implementation(libs.yunx.material3)
+    implementation(libs.yunx.markdown)
+    implementation(files("libs/yunx-gopeed-classes.jar"))
 
     testImplementation(libs.junit)
     testImplementation(libs.json)

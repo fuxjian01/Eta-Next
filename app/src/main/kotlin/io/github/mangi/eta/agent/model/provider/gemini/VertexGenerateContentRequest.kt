@@ -1,17 +1,6 @@
 package io.github.mangi.eta.agent.model.provider.gemini
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentMessageTransforms
-import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.AgentUserContentPart
-import io.github.mangi.eta.agent.model.ProviderReplayState
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.DataUrlImage
-import io.github.mangi.eta.agent.model.provider.EndpointKind
-import io.github.mangi.eta.agent.model.provider.ProtocolCompat
-import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
-import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
@@ -19,6 +8,12 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import org.json.JSONArray
 import org.json.JSONObject
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.DataUrlImage
+import io.github.mangi.eta.agent.model.provider.ProtocolCompat
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
+import io.github.mangi.eta.agent.model.provider.providerMessageText
 
 internal object VertexGenerateContentRequest {
     private val protectedFields = setOf(
@@ -29,18 +24,11 @@ internal object VertexGenerateContentRequest {
 
     fun build(
         config: AgentModelClient.ModelConfig,
-        messages: List<AgentMessage>,
-        tools: List<AgentToolDefinition> = emptyList(),
+        messages: JSONArray,
+        tools: JSONArray,
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject {
-        val targetOrigin = ProtocolCompat.replayOrigin(EndpointKind.VERTEX_GENERATE_CONTENT, config)
-        val normalized = AgentMessageTransforms.prepareForProvider(
-            messages = messages,
-            targetOrigin = targetOrigin,
-            supportsImages = config.supportsImageInput,
-            toolResultImages = toolResultImages,
-        )
         val body = JSONObject()
         if (config.extraBodyJson.isNotBlank()) {
             val extra = JSONObject(config.extraBodyJson)
@@ -57,11 +45,12 @@ internal object VertexGenerateContentRequest {
             },
         )
 
-        body.put("contents", VertexContentHistory.contentsFromNormalized(normalized))
+        body.put("contents", VertexContentHistory.contents(messages, toolResultImages))
 
-        val system = normalized.filterIsInstance<AgentMessage.System>()
-            .mapNotNull { it.content.takeIf(String::isNotBlank) }
-            .joinToString("\n\n")
+        val system = (0 until messages.length()).mapNotNull { index ->
+            messages.optJSONObject(index)?.takeIf { it.optString("role") == "system" }
+                ?.let { providerMessageText(it.opt("content")) }?.takeIf(String::isNotBlank)
+        }.joinToString("\n\n")
         if (system.isNotBlank()) {
             body.put(
                 "systemInstruction",
@@ -70,12 +59,15 @@ internal object VertexGenerateContentRequest {
         }
 
         val declarations = JSONArray()
-        for (tool in tools) {
-            val projected = GeminiToolSchema.project(tool.parametersObject()).apply { remove("\$schema") }
+        for (index in 0 until tools.length()) {
+            val function = tools.optJSONObject(index)?.optJSONObject("function") ?: continue
+            val projected = GeminiToolSchema.project(
+                function.optJSONObject("parameters") ?: JSONObject().put("type", "object"),
+            ).apply { remove("\$schema") }
             declarations.put(
                 JSONObject()
-                    .put("name", tool.name)
-                    .put("description", tool.description)
+                    .put("name", function.getString("name"))
+                    .put("description", function.optString("description"))
                     .put("parametersJsonSchema", projected),
             )
         }
@@ -141,25 +133,11 @@ internal object VertexContentHistory {
     }
 
     fun contents(
-        rawMessages: List<AgentMessage>,
+        messages: JSONArray,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
-        supportsImages: Boolean = true,
     ): JSONArray {
-        val messages = AgentMessageTransforms.prepareForProvider(
-            messages = rawMessages,
-            targetEndpoint = EndpointKind.VERTEX_GENERATE_CONTENT,
-            supportsImages = supportsImages,
-            toolResultImages = toolResultImages,
-        )
-        return contentsFromNormalized(messages)
-    }
-
-    internal fun contentsFromNormalized(
-        messages: List<AgentMessage>,
-        endpoint: EndpointKind = EndpointKind.VERTEX_GENERATE_CONTENT,
-    ): JSONArray {
-        val start = GeminiHistoryFormatter.findRunStartIndex(messages) { assistant ->
-            nativeReplayParts(assistant, endpoint) != null
+        val start = GeminiHistoryFormatter.findRunStartIndex(messages) { message ->
+            GeminiEphemeralState.vertexParts(message) != null
         }
 
         val result = JSONArray()
@@ -224,32 +202,33 @@ internal object VertexContentHistory {
             }
         }
 
-        for ((index, message) in messages.withIndex()) {
-            if (message is AgentMessage.System) continue
-            val nativeParts = (message as? AgentMessage.Assistant)?.let { nativeReplayParts(it, endpoint) }
-            if (
-                index < start ||
-                (message is AgentMessage.Assistant && nativeParts == null) ||
-                (message is AgentMessage.ToolResult && message.toolCallId !in pendingCalls)
+        for (index in 0 until messages.length()) {
+            val message = messages.optJSONObject(index) ?: continue
+            val role = message.optString("role")
+            if (role == "system") continue
+            val nativeParts = GeminiEphemeralState.vertexParts(message)
+            if (index < start || (role == "assistant" && nativeParts == null) ||
+                (role == "tool" && message.optString("tool_call_id") !in pendingCalls)
             ) {
                 history += GeminiHistoryFormatter.formatMessage(message)
                 continue
             }
             flushHistory()
-            when (message) {
-                is AgentMessage.User -> appendUserContent(userParts(message))
-                is AgentMessage.Assistant -> if (nativeParts != null) {
+            when (role) {
+                "user" -> appendUserContent(userParts(message.opt("content")))
+                "assistant" -> if (nativeParts != null) {
                     flushActiveToolBatch()
                     val clonedParts = JSONArray()
-                    val toolCalls = message.toolCalls
+                    val toolCalls = message.optJSONArray("tool_calls")
                     var callCursor = 0
-                    for (rawPart in nativeParts) {
-                        val part = JSONObject(rawPart)
+                    for (partIndex in 0 until nativeParts.length()) {
+                        val part = JSONObject(nativeParts.getJSONObject(partIndex).toString())
                         clonedParts.put(part)
                         val fn = part.optJSONObject("functionCall")
                         if (fn != null) {
                             val originalId = fn.optString("id").takeIf(String::isNotBlank)
-                            val mappedId = requireNotNull(toolCalls.getOrNull(callCursor)?.id?.takeIf(String::isNotBlank)) {
+                            val mappedId = requireNotNull(toolCalls?.optJSONObject(callCursor)?.optString("id")
+                                ?.takeIf(String::isNotBlank)) {
                                 AppStrings.get(R.string.provider_err_vertex_tool_call_id_missing, "Vertex AI 工具调用缺少 Eta 调用标识。")
                             }
                             activeBatchOrder += mappedId
@@ -259,16 +238,16 @@ internal object VertexContentHistory {
                     }
                     appendTurn("model", TurnKind.MODEL, clonedParts)
                 }
-                is AgentMessage.ToolResult -> {
-                    val callId = message.toolCallId
+                "tool" -> {
+                    val callId = message.getString("tool_call_id")
                     val call = pendingCalls.remove(callId) ?: continue
-                    val responsePayload = parseResponseObject(message.content)
+                    val raw = providerMessageText(message.opt("content"))
+                    val responsePayload = parseResponseObject(raw)
                     val functionResponse = JSONObject()
                         .put("name", call.name)
                         .put("response", responsePayload)
                     call.originalId?.let { functionResponse.put("id", it) }
-                    val images = message.images
-                    if (images.isNotEmpty()) {
+                    toolResultImages[callId]?.takeIf { it.isNotEmpty() }?.let { images ->
                         val parts = JSONArray()
                         for (image in images) parts.put(imagePart(image.reference, image.mimeType))
                         functionResponse.put("parts", parts)
@@ -278,7 +257,6 @@ internal object VertexContentHistory {
                         flushActiveToolBatch()
                     }
                 }
-                is AgentMessage.System -> Unit
             }
         }
         flushHistory()
@@ -286,35 +264,34 @@ internal object VertexContentHistory {
         return result
     }
 
-    private fun nativeReplayParts(
-        assistant: AgentMessage.Assistant,
-        endpoint: EndpointKind,
-    ): List<String>? = when (val replay = assistant.replayState) {
-        is ProviderReplayState.VertexGenerateContent ->
-            replay.partsJson.takeIf { endpoint == EndpointKind.VERTEX_GENERATE_CONTENT }
-        is ProviderReplayState.GeminiGenerateContent ->
-            replay.partsJson.takeIf { endpoint == EndpointKind.GEMINI_GENERATE_CONTENT }
-        else -> null
-    }
-
     private fun parseResponseObject(raw: String): JSONObject {
         val trimmed = raw.trim()
         if (trimmed.startsWith("{")) {
-            val parsed = runCatching { Json.parseToJsonElement(trimmed) }.getOrNull()
-            if (parsed is JsonObject) return JSONObject(parsed.toString())
+            runCatching {
+                val parsed = Json.parseToJsonElement(trimmed)
+                if (parsed is JsonObject) return JSONObject(parsed.toString())
+            }
         }
         return JSONObject().put("result", raw)
     }
 
-    private fun userParts(user: AgentMessage.User): JSONArray {
-        if (!user.usesStructuredWireContent) {
-            return JSONArray().put(JSONObject().put("text", user.plainText("\n")))
+
+    private fun userParts(value: Any?): JSONArray {
+        if (value !is JSONArray) {
+            return JSONArray().put(JSONObject().put("text", providerMessageText(value)))
         }
         val converted = JSONArray()
-        for (part in user.parts) {
-            when (part) {
-                is AgentUserContentPart.Text -> converted.put(JSONObject().put("text", part.text))
-                is AgentUserContentPart.Image -> converted.put(imagePart(part.reference, part.mimeType))
+        for (index in 0 until value.length()) {
+            val item = value.optJSONObject(index) ?: continue
+            when (item.optString("type")) {
+                "text", "input_text" -> converted.put(JSONObject().put("text", item.optString("text")))
+                "image_url" -> {
+                    val url = item.optJSONObject("image_url")?.optString("url").orEmpty()
+                    converted.put(imagePart(url))
+                }
+                else -> throw IllegalArgumentException(
+                    AppStrings.get(R.string.provider_err_vertex_input_type_unsupported, "Vertex AI Gemini 不支持该输入内容类型。"),
+                )
             }
         }
         return converted

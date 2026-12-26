@@ -8,25 +8,27 @@ import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.GeminiProviderSetting
 import io.github.mangi.eta.data.model.AnthropicProviderSetting
-import io.github.mangi.eta.data.model.AssistantOverlaySettings
 import io.github.mangi.eta.data.model.ConversationTitleSettings
+import io.github.mangi.eta.data.model.CustomProviderSetting
 import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
+import io.github.mangi.eta.data.model.OpenAiCompatibleProviderSetting
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderSetting
-import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ProviderSourceTypes
+import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ReasoningEffort
-import io.github.mangi.eta.data.model.StartupConversationMode
 import io.github.mangi.eta.data.model.SubagentSettings
 import io.github.mangi.eta.data.model.enabledModel
+import io.github.mangi.eta.data.model.normalizeExtraApiKeys
 import io.github.mangi.eta.data.model.runtimeProviderType
 import io.github.mangi.eta.data.model.selectedOrFirstModel
 import io.github.mangi.eta.data.provider.GeminiModelCapabilities
 import io.github.mangi.eta.data.provider.ProviderSourceRegistry
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
-import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import io.github.mangi.eta.data.provider.effectiveBaseUrlFor
 import io.github.mangi.eta.data.provider.effectiveProtocolFor
+import io.github.mangi.eta.data.provider.ReasoningCapabilityResolver
 import io.github.libxposed.service.XposedService
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -45,18 +47,6 @@ internal object RuntimeConfigRepository {
 
     fun cachedSelectedModelId(): String? = SettingsDataStore.cachedSettingsOrNull()?.selectedModelId
 
-    fun startupConversationModeFlow() = SettingsDataStore.startupConversationModeFlow()
-
-    fun cachedStartupConversationMode(): StartupConversationMode? =
-        SettingsDataStore.cachedSettingsOrNull()?.startupConversationMode
-
-    suspend fun startupConversationMode(): StartupConversationMode =
-        SettingsDataStore.settings().startupConversationMode
-
-    suspend fun setStartupConversationMode(mode: StartupConversationMode) {
-        SettingsDataStore.setStartupConversationMode(mode)
-    }
-
     fun subagentSettingsFlow() = SettingsDataStore.subagentSettingsFlow()
 
     suspend fun setSubagentSettings(settings: SubagentSettings) {
@@ -69,49 +59,12 @@ internal object RuntimeConfigRepository {
         SettingsDataStore.setConversationTitleSettings(settings)
     }
 
-    fun assistantOverlaySettingsFlow() = SettingsDataStore.assistantOverlaySettingsFlow()
-
-    suspend fun setAssistantOverlaySettings(settings: AssistantOverlaySettings) {
-        SettingsDataStore.setAssistantOverlaySettings(settings)
-    }
-
     /**
-     * 解析全局对话浮窗助手（电源键 / 系统助手入口）实际运行所用的模型与思考配置。
-     *
-     * 指定了独立浮窗模型且仍启用时优先使用，否则平滑回退到全局主模型；
-     * 思考等级未显式指定时跟随全局默认思考开关与模型默认档位。
+     * 胶囊/系统助手入口强制使用当前对话模型与思考配置：
+     * 不再有独立的浮窗助手模型设置，补充指令与主对话同一模型。
      */
-    suspend fun assistantOverlayRuntimeConfig(): AgentModelClient.ModelConfig? {
-        val settings = SettingsDataStore.assistantOverlaySettings()
-        val customModelId = settings.modelId?.takeIf { it.isNotBlank() }
-        val base = if (customModelId != null) {
-            ProviderRepository.ensureBuiltInsMerged()
-            ProviderRepository.allProviders().enabledModel(customModelId)?.let { (provider, model) ->
-                buildRuntimeConfig(provider, model)
-            }
-        } else {
-            null
-        } ?: currentRuntimeConfig() ?: return null
-        return applyAssistantOverlaySettings(base, settings)
-    }
-
-    internal fun applyAssistantOverlaySettings(
-        base: AgentModelClient.ModelConfig,
-        settings: AssistantOverlaySettings,
-        defaultReasoningEffort: ReasoningEffort = Prefs.defaultReasoningEffort(),
-    ): AgentModelClient.ModelConfig {
-        val requestedEffort = settings.resolvedReasoningEffort ?: defaultReasoningEffort
-        val capabilities = base.reasoningCapabilities
-        val effort = when {
-            capabilities != null -> capabilities.normalize(requestedEffort)
-            requestedEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
-            else -> base.effectiveReasoningEffort
-        }
-        return base.copy(
-            thinkingEnabled = effort.enablesReasoning,
-            reasoningEffort = effort,
-        )
-    }
+    suspend fun assistantOverlayRuntimeConfig(): AgentModelClient.ModelConfig? =
+        currentRuntimeConfig()
 
     /**
      * 解析对话标题生成所用的模型与思考配置。
@@ -175,42 +128,25 @@ internal object RuntimeConfigRepository {
     }
 
     /**
-     * 解析 Subagent 实际运行所用的模型配置与运行护栏。
+     * 解析 Subagent 实际运行所用的模型配置。
      *
-     * - `forked = true` 时强制复用 [primaryConfig]，确保继承的父会话历史前缀缓存与思考签名一致；
-     * - `forked = false` 时若配置了工作模型（[SubagentSettings.modelId]）则路由至该模型，未配置或不可用时回退至主模型；
-     * - 工具能力开关继承父请求，子分身的递归与写边界由执行器层拦截，保持系统提示与工具 Schema 前缀稳定。
+     * 指定了独立子模型且该模型仍处于启用状态时优先使用子模型，否则平滑回退到主模型；
+     * 工具开关继承父请求，并强制关闭 `subagentTools` 防止递归派发。
      */
-    suspend fun subagentSettings(): SubagentSettings = SettingsDataStore.subagentSettings()
-
     suspend fun subagentRuntimeConfig(
         primaryConfig: AgentModelClient.ModelConfig,
-        forked: Boolean = false,
     ): AgentModelClient.ModelConfig {
         val settings = SettingsDataStore.subagentSettings()
-        return resolveSubagentModelConfig(
-            primaryConfig = primaryConfig,
-            settings = settings,
-            forked = forked,
-            resolveModel = { targetModelId ->
-                ProviderRepository.ensureBuiltInsMerged()
-                ProviderRepository.allProviders().enabledModel(targetModelId)?.let { it.provider to it.model }
-            },
-        )
-    }
-
-    internal inline fun resolveSubagentModelConfig(
-        primaryConfig: AgentModelClient.ModelConfig,
-        settings: SubagentSettings,
-        forked: Boolean = false,
-        resolveModel: (String) -> Pair<ProviderSetting, Model>?,
-    ): AgentModelClient.ModelConfig {
-        if (forked) return primaryConfig
-        val chosenPair = settings.modelId?.takeIf { it.isNotBlank() }?.let(resolveModel)
-        val base = chosenPair?.let { (provider, model) ->
+        val secondaryModelId = settings.modelId?.takeIf { it.isNotBlank() }
+        val resolvedSecondary = if (secondaryModelId != null) {
+            ProviderRepository.ensureBuiltInsMerged()
+            ProviderRepository.allProviders().enabledModel(secondaryModelId)
+        } else {
+            null
+        }
+        val base = resolvedSecondary?.let { (provider, model) ->
             buildRuntimeConfig(provider, model)
         } ?: primaryConfig
-
         val explicitEffort = settings.resolvedReasoningEffort
         val effort = when {
             explicitEffort != null -> {
@@ -221,22 +157,96 @@ internal object RuntimeConfigRepository {
                     else -> base.effectiveReasoningEffort
                 }
             }
-            chosenPair != null -> base.effectiveReasoningEffort
+            resolvedSecondary != null -> base.effectiveReasoningEffort
             else -> primaryConfig.effectiveReasoningEffort
         }
         return base.copy(
-            // 保持与父请求相同的系统提示基线与能力目录开关，使同模型子分身共享完整请求前缀缓存。
-            systemPrompt = if (chosenPair == null) primaryConfig.systemPrompt else base.systemPrompt,
             terminalTools = primaryConfig.terminalTools,
             browserTools = primaryConfig.browserTools,
             deviceDirectTools = primaryConfig.deviceDirectTools,
             deviceSensitiveReadTools = primaryConfig.deviceSensitiveReadTools,
             deviceSensitiveActionTools = primaryConfig.deviceSensitiveActionTools,
-            subagentTools = primaryConfig.subagentTools,
+            subagentTools = false,
             thinkingEnabled = effort.enablesReasoning,
             reasoningEffort = effort,
             autoCompactionEnabled = primaryConfig.autoCompactionEnabled,
         )
+    }
+
+    /**
+     * 双阶段编排执行层模型配置（2.1.7 eta 移植）：复用子代理副模型；
+     * 未配副模型且无显式思考档时，主模型思考降档换速度。工具开关继承父请求，
+     * 强制关 subagentTools 防套娃。
+     */
+    suspend fun executorRuntimeConfig(
+        primaryConfig: AgentModelClient.ModelConfig,
+    ): AgentModelClient.ModelConfig {
+        val settings = SettingsDataStore.subagentSettings()
+        val secondaryModelId = settings.modelId?.takeIf { it.isNotBlank() }
+        val resolvedSecondary = if (secondaryModelId != null) {
+            ProviderRepository.ensureBuiltInsMerged()
+            ProviderRepository.allProviders().enabledModel(secondaryModelId)
+        } else {
+            null
+        }
+        val base = resolvedSecondary?.let { (provider, model) ->
+            buildRuntimeConfig(provider, model)
+        } ?: primaryConfig
+        return resolveExecutorConfig(
+            primaryConfig = primaryConfig,
+            resolvedBase = base,
+            hasExplicitSecondaryModel = resolvedSecondary != null,
+            explicitEffort = settings.resolvedReasoningEffort,
+        )
+    }
+
+    internal fun resolveExecutorConfig(
+        primaryConfig: AgentModelClient.ModelConfig,
+        resolvedBase: AgentModelClient.ModelConfig,
+        hasExplicitSecondaryModel: Boolean,
+        explicitEffort: ReasoningEffort?,
+    ): AgentModelClient.ModelConfig {
+        val capabilities = resolvedBase.reasoningCapabilities
+        val effort = when {
+            explicitEffort != null -> when {
+                capabilities != null -> capabilities.normalize(explicitEffort)
+                explicitEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
+                else -> resolvedBase.effectiveReasoningEffort
+            }
+            hasExplicitSecondaryModel -> resolvedBase.effectiveReasoningEffort
+            else -> downshiftEffortForExecutor(primaryConfig.effectiveReasoningEffort, capabilities)
+        }
+        return resolvedBase.copy(
+            terminalTools = primaryConfig.terminalTools,
+            browserTools = primaryConfig.browserTools,
+            deviceDirectTools = primaryConfig.deviceDirectTools,
+            deviceSensitiveReadTools = primaryConfig.deviceSensitiveReadTools,
+            deviceSensitiveActionTools = primaryConfig.deviceSensitiveActionTools,
+            subagentTools = false,
+            thinkingEnabled = effort.enablesReasoning,
+            reasoningEffort = effort,
+            autoCompactionEnabled = primaryConfig.autoCompactionEnabled,
+        )
+    }
+
+    private fun downshiftEffortForExecutor(
+        primaryEffort: ReasoningEffort,
+        capabilities: ModelReasoningCapabilities?,
+    ): ReasoningEffort {
+        val shouldDownshift = primaryEffort in setOf(
+            ReasoningEffort.DEFAULT,
+            ReasoningEffort.HIGH,
+            ReasoningEffort.XHIGH,
+            ReasoningEffort.MAX,
+        )
+        if (!shouldDownshift || capabilities == null || capabilities.mandatory) return primaryEffort
+        val selectable = capabilities.selectableEfforts
+        return when {
+            ReasoningEffort.LOW in selectable -> ReasoningEffort.LOW
+            primaryEffort.rank > ReasoningEffort.MEDIUM.rank && ReasoningEffort.MEDIUM in selectable ->
+                ReasoningEffort.MEDIUM
+            else -> primaryEffort
+        }
     }
 
     suspend fun selectedProvider(): ProviderSetting? {
@@ -316,7 +326,10 @@ internal object RuntimeConfigRepository {
     }
 
     fun runtimeConfigJson(config: AgentModelClient.ModelConfig): String =
-        json.encodeToString(if (config.authMode == ProviderAuthModes.API_KEY) config else config.copy(apiKey = ""))
+        json.encodeToString(
+            if (config.authMode == ProviderAuthModes.API_KEY) config
+            else config.copy(apiKey = "", extraApiKeys = emptyList()),
+        )
 
     fun buildRuntimeConfig(provider: ProviderSetting, model: Model): AgentModelClient.ModelConfig {
         val systemPrompt = provider.systemPrompt.orEmpty().trim()
@@ -330,7 +343,12 @@ internal object RuntimeConfigRepository {
             providerType = effectiveProtocol.runtimeProviderType,
             providerSourceType = sourceType,
             baseUrl = effectiveBaseUrl,
-            apiKey = provider.apiKey.trim().takeIf { provider.authMode == ProviderAuthModes.API_KEY }.orEmpty(),
+            apiKey = provider.apiKey,
+            extraApiKeys = if (provider.authMode == ProviderAuthModes.API_KEY) {
+                normalizeExtraApiKeys(provider.apiKey, provider.extraApiKeys)
+            } else {
+                emptyList()
+            },
             authMode = provider.authMode,
             model = model.modelId.trim(),
             modelDisplayName = model.displayName.trim(),

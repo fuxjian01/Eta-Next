@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- All-in 面板入场时宿主退场：轻微左移视差，同 420ms 同缓动 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <translate
+        android:fromXDelta="0%"
+        android:toXDelta="-12%"
+        android:duration="420"
+        android:interpolator="@android:anim/decelerate_interpolator" />
+</set>

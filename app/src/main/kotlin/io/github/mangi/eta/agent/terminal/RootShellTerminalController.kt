@@ -16,6 +16,9 @@ import io.github.mangi.eta.agent.terminal.files.LocalFileToolBackend
 import io.github.mangi.eta.agent.terminal.files.ShellFileToolBackend
 import io.github.mangi.eta.agent.terminal.linux.LinuxEnvironmentPaths
 import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
+import io.github.mangi.eta.agent.virtualdisplay.TerminalAppLaunchGuard
+import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
+import io.github.mangi.eta.config.Prefs
 
 internal class RootShellTerminalController(
     private val logger: AgentLogger,
@@ -30,50 +33,29 @@ internal class RootShellTerminalController(
     },
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
     executionContext: TerminalExecutionContext? = null,
+    private val forceVirtualDisplayLaunch: () -> Boolean = {
+        Prefs.isEnabled(Prefs.Keys.AGENT_FORCE_VIRTUAL_DISPLAY_LAUNCH)
+    },
+    /** 当前活跃虚拟屏 id（无/正在移交主屏为 null），供 input 命令自愈路由。 */
+    private val activeVirtualDisplayId: () -> Int? = {
+        VirtualDisplayController.snapshots.value
+            .takeIf { it.active && !it.materializingToMain && it.displayId > 0 }
+            ?.displayId
+    },
+    /** 当前模型上下文窗口（token），用于 read_file 自适应预算；未知为 null。 */
+    private val contextWindow: Int? = null,
+    /** 文件检查点快照根目录（filesDir/file_checkpoints）；null 时不快照。 */
+    private val fileCheckpointRoot: File? = null,
+    /** 本轮 runId，快照归组用（整批回滚）。 */
+    private val fileCheckpointRunId: String = "",
 ) : AutoCloseable {
-    companion object {
-        private const val USER_STORAGE = "/storage/emulated/0"
-        private const val MAX_TIMEOUT_SECONDS = 180
-        private const val MAX_OUTPUT_CHARS = 16_000
-        private const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
-
-        internal fun androidCommandNotFoundHint(
-            environment: TerminalEnvironment,
-            exitCode: Int,
-            linuxReady: Boolean,
-        ): String? = if (environment == TerminalEnvironment.ANDROID && exitCode == 127 && linuxReady) {
-            "当前在 Android Shell 中未找到该命令；完整 Linux 环境已就绪，开发、脚本或数据处理请显式传 environment=\"linux\"。"
-        } else {
-            null
-        }
-
-        internal fun attachLinuxPathHintIfNeeded(
-            rawResult: String,
-            environment: TerminalEnvironment,
-            args: JSONObject,
-            linuxReady: Boolean,
-        ): String {
-            if (environment != TerminalEnvironment.ANDROID || !linuxReady) return rawResult
-            val candidatePath = args.optString("path").ifBlank { args.optString("cwd") }.trim()
-            if (!looksLikeLinuxGuestPath(candidatePath)) return rawResult
-            val json = runCatching { JSONObject(rawResult) }.getOrNull() ?: return rawResult
-            if (json.optBoolean("ok") || json.optString("code") != "FILE_NOT_FOUND" || json.has("hint")) {
-                return rawResult
-            }
-            return json.put(
-                "hint",
-                "路径 \"$candidatePath\" 属于 Linux 环境，当前为 environment=\"android\"；请显式传入 environment=\"linux\" 重试。",
-            ).toString()
-        }
-
-        private fun looksLikeLinuxGuestPath(path: String): Boolean =
-            path == "/workspace" ||
-                path.startsWith("/workspace/") ||
-                path == "/root" ||
-                path.startsWith("/root/") ||
-                path.startsWith("/home/") ||
-                path.startsWith("/usr/") ||
-                path.startsWith("/opt/")
+    /** 单次运行内的文件读缓存/索引，随控制器生命周期，不跨会话。 */
+    private val fileReadCache = io.github.mangi.eta.agent.terminal.files.FileReadCache()
+    private companion object {
+        const val USER_STORAGE = "/storage/emulated/0"
+        const val MAX_TIMEOUT_SECONDS = 180
+        const val MAX_OUTPUT_CHARS = 16_000
+        const val MAX_COMMAND_OUTPUT_BYTES = 256 * 1024
     }
 
     private val sessions = linkedMapOf<String, TerminalSession>()
@@ -90,11 +72,67 @@ internal class RootShellTerminalController(
         )
     }
 
-    fun executeTool(name: String, args: JSONObject): String = when (name) {
-        "terminal" -> terminal(args)
-        "terminal_job" -> terminalJob(args)
-        "terminal_daemon" -> terminalDaemon(args)
-        else -> errorJson("UNKNOWN_TOOL", "未知终端工具：$name")
+    fun executeTool(name: String, args: JSONObject): String {
+        // 死命令终端侧强制：exec/后台任务/守护任务提交的命令先过启动动词拦截，
+        // 覆盖会话 exec 与延迟执行，避免 am start/monkey/input 主屏点击绕过 launch_app 路由。
+        val command = when (name) {
+            "terminal" -> args.optString("command")
+            "terminal_job", "terminal_daemon" ->
+                if (args.optString("action").equals("start", ignoreCase = true)) {
+                    args.optString("command")
+                } else {
+                    ""
+                }
+            else -> ""
+        }
+        var effectiveArgs = args
+        var routedDisplayId: Int? = null
+        if (command.isNotBlank() && forceVirtualDisplayLaunch()) {
+            TerminalAppLaunchGuard.inspect(command)?.let { blocked ->
+                // 自愈：简单 input 变更命令在虚拟屏活跃时自动补 -d 路由到虚拟屏，
+                // 不报错、更不放行主屏；打开应用类命令仍拦截改走 launch_app。
+                val virtualId = activeVirtualDisplayId()
+                val rewritten = virtualId?.let {
+                    TerminalAppLaunchGuard.rewriteInputToVirtualDisplay(command, it)
+                }
+                if (rewritten == null) {
+                    logger.warn("Agent terminal action=blocked_launch verb=${blocked.verb}")
+                    return JSONObject()
+                        .put("ok", false)
+                        .put("tool", name)
+                        .put("code", "VIRTUAL_DISPLAY_REQUIRED")
+                        .put(
+                            "message",
+                            "「打开应用强制走虚拟屏」开启中：终端命令 ${blocked.verb} 会在物理主屏打开/操作应用，已拦截未执行。" +
+                                "打开应用请改用 launch_app，打开链接/deep link 请改用 open_uri（均自动走虚拟屏）；" +
+                                "虚拟屏内点击请用 GUI 工具，不要用终端 input/am/monkey 切主屏",
+                        )
+                        .put("blocked_verb", blocked.verb)
+                        .put("forced_virtual_display", true)
+                        .toString()
+                }
+                logger.info(
+                    "Agent terminal action=self_heal_route verb=${blocked.verb} " +
+                        "display=$virtualId",
+                )
+                effectiveArgs = JSONObject(args.toString()).put("command", rewritten)
+                routedDisplayId = virtualId
+            }
+        }
+        val result = when (name) {
+            "terminal" -> terminal(effectiveArgs)
+            "terminal_job" -> terminalJob(effectiveArgs)
+            "terminal_daemon" -> terminalDaemon(effectiveArgs)
+            else -> errorJson("UNKNOWN_TOOL", "未知终端工具：$name")
+        }
+        val routed = routedDisplayId ?: return result
+        return runCatching {
+            JSONObject(result)
+                .put("self_healed", true)
+                .put("routed_to_virtual_display", true)
+                .put("display_id", routed)
+                .toString()
+        }.getOrDefault(result)
     }
 
     private fun terminal(args: JSONObject): String = when (args.optString("action", "exec").lowercase()) {
@@ -463,10 +501,6 @@ internal class RootShellTerminalController(
             .put("stderr_truncated", !mergeStderr && result.stderr.length > MAX_OUTPUT_CHARS)
             .put("output_truncated", rawStdout.length > MAX_OUTPUT_CHARS || (!mergeStderr && result.stderr.length > MAX_OUTPUT_CHARS))
             .put("session_closed", result.timedOut || session.closed)
-            .also { json ->
-                androidCommandNotFoundHint(session.environment, result.exitCode, executionContext.linuxReady)
-                    ?.let { json.put("hint", it) }
-            }
             .toString()
     }
 
@@ -618,10 +652,6 @@ internal class RootShellTerminalController(
             .put("stdout_truncated", result.outputTruncated || rawStdout.length > MAX_OUTPUT_CHARS || (mergeStderr && result.stderrTruncated))
             .put("stderr_truncated", !mergeStderr && (result.stderrTruncated || result.stderr.length > MAX_OUTPUT_CHARS))
             .put("output_truncated", result.outputTruncated || result.stderrTruncated || rawStdout.length > MAX_OUTPUT_CHARS || result.stderr.length > MAX_OUTPUT_CHARS)
-            .also { json ->
-                androidCommandNotFoundHint(environment, result.exitCode, executionContext.linuxReady)
-                    ?.let { json.put("hint", it) }
-            }
             .toString()
     }
 
@@ -629,14 +659,52 @@ internal class RootShellTerminalController(
         fileToolResult(name, args).content
 
     fun fileToolResult(name: String, args: JSONObject): AgentModelClient.ToolResult {
+        // 先按路径所属命名空间解析实际环境：模型常在 Linux 终端解压到 /tmp 后
+        // 忘记给 read_file 传 environment=linux，或把附件的 Android 宿主路径
+        // 直接传给 environment=linux。混用时自动换算，而不是报“文件不存在”。
+        var resolution: ToolPathResolution? = null
+        var effectiveIdentity: String? = null
         return try {
-            val environment = normalizeEnvironment(args.optString("environment", "android"))
+            val environmentExplicit = args.optString("environment").isNotBlank()
+            val requestedEnvironment = normalizeEnvironment(args.optString("environment", "android"))
+            val identityExplicit = args.optString("identity").isNotBlank()
+            val requestedIdentity = args.optString("identity").takeIf(String::isNotBlank)?.let(::normalizeIdentity)
+            val mapping = mappingContext()
+            val pathArg = args.optString("path")
+            val cwdArg = args.optString("cwd")
+            // path 为相对路径或省略时，环境由绝对 cwd 决定（如 cwd=/tmp/x 而 path=文件.md）。
+            val resolved = if (!pathArg.startsWith('/') && cwdArg.startsWith('/')) {
+                val cwdResolution = mapping.resolveToolPath(
+                    requestedPath = cwdArg,
+                    environmentExplicit = environmentExplicit,
+                    requestedLinux = requestedEnvironment.isLinux,
+                    identityExplicit = identityExplicit,
+                    requestedIdentity = requestedIdentity,
+                    linuxReady = mapping.linuxReady,
+                )
+                ToolPathResolution(
+                    linux = cwdResolution.linux,
+                    path = pathArg,
+                    requestedPath = pathArg,
+                    autoSelectedLinux = cwdResolution.autoSelectedLinux,
+                    note = cwdResolution.note,
+                )
+            } else {
+                mapping.resolveToolPath(
+                    requestedPath = pathArg,
+                    environmentExplicit = environmentExplicit,
+                    requestedLinux = requestedEnvironment.isLinux,
+                    identityExplicit = identityExplicit,
+                    requestedIdentity = requestedIdentity,
+                    linuxReady = mapping.linuxReady,
+                )
+            }
+            resolution = resolved
+            val environment = if (resolved.linux) executionContext.linuxEnvironment else TerminalEnvironment.ANDROID
             val rootfsPath = rootfsPathFor(environment)
-            val identity = args.optString("identity").ifBlank {
-                defaultIdentity(environment)
-            }.let(::normalizeIdentity)
+            val identity = (requestedIdentity ?: defaultIdentity(environment)).also { effectiveIdentity = it }
             environmentPreflight(identity, environment, rootfsPath)?.let {
-                return AgentModelClient.ToolResult(it)
+                return AgentModelClient.ToolResult(enrichFileToolResult(it, resolved, identity, mapping))
             }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
             fun checkActive() {
@@ -644,7 +712,11 @@ internal class RootShellTerminalController(
                 if (identity == "root" && !rootAvailable()) throw FileToolException("ROOT_REQUIRED", "Root 授权已不可用")
                 if (System.nanoTime() >= deadline) throw FileToolException("FILE_TIMEOUT", "文件操作达到时间预算，请缩小范围")
             }
-            val cwd = normalizeCwd(args.optString("cwd").takeIf(String::isNotEmpty), environment, identity)
+            val cwd = normalizeCwd(
+                mapping.translateCwd(args.optString("cwd").takeIf(String::isNotEmpty), resolved.linux),
+                environment,
+                identity,
+            )
             val backend = if (environment == TerminalEnvironment.ANDROID && identity == "user") {
                 LocalFileToolBackend(
                     workspace = File(cwd),
@@ -674,19 +746,39 @@ internal class RootShellTerminalController(
                     )
                 }
             }
-            val detailed = FileToolDispatcher.executeDetailed(backend, name, args)
-            val content = attachLinuxPathHintIfNeeded(
-                rawResult = detailed.content,
-                environment = environment,
-                args = args,
-                linuxReady = executionContext.linuxReady,
+            val effectiveArgs = if (pathArg.startsWith('/') && resolved.path != resolved.requestedPath) {
+                JSONObject(args.toString()).put("path", resolved.path)
+            } else {
+                args
+            }
+            val detailed = FileToolDispatcher.executeDetailed(
+                backend,
+                name,
+                effectiveArgs,
+                contextWindow,
+                fileReadCache,
+                // 文件检查点（1.3.2）：write_file/edit_file 改前自动快照，可一键回滚。
+                checkpointHook = fileCheckpointRoot?.let { root ->
+                    io.github.mangi.eta.agent.checkpoint.FileCheckpointHook.create(
+                        root = root,
+                        runId = fileCheckpointRunId,
+                    )
+                },
             )
             AgentModelClient.ToolResult(
-                content = content,
+                content = enrichFileToolResult(detailed.content, resolved, identity, mapping),
                 command = detailed.activityPayload?.encodeForWire(),
             )
         } catch (failure: FileToolException) {
-            AgentModelClient.ToolResult(errorJson(failure.code, failure.message ?: "文件操作失败"))
+            val base = errorJson(failure.code, failure.message ?: "文件操作失败")
+            val resolved = resolution
+            AgentModelClient.ToolResult(
+                if (resolved != null) {
+                    enrichFileToolResult(base, resolved, effectiveIdentity ?: "unknown", mappingContext())
+                } else {
+                    base
+                },
+            )
         } catch (_: IllegalArgumentException) {
             AgentModelClient.ToolResult(errorJson("INVALID_ARGUMENT", "文件环境、路径或参数无效"))
         } catch (failure: org.json.JSONException) {
@@ -697,6 +789,70 @@ internal class RootShellTerminalController(
         } catch (_: java.io.IOException) {
             AgentModelClient.ToolResult(errorJson("FILE_IO_ERROR", "文件环境不可访问"))
         }
+    }
+
+    /** 路径换算用的上下文：共享文件夹以实时配置为准，执行上下文快照为空时回退到快照。 */
+    private fun mappingContext(): TerminalExecutionContext {
+        val liveMounts = runCatching { linuxSharedMountsProvider() }.getOrDefault(emptyList())
+        return if (liveMounts.isNotEmpty()) executionContext.copy(sharedMounts = liveMounts) else executionContext
+    }
+
+    /**
+     * 给文件工具结果补上路径解析信息。成功且发生自动选环境/换算时标注来源，
+     * 让模型下次直接用对 environment；失败时给出原始路径、实际尝试的
+     * environment/identity/路径与另一命名空间的等价路径，不再只有一句“不存在”。
+     */
+    private fun enrichFileToolResult(
+        content: String,
+        resolved: ToolPathResolution,
+        identity: String,
+        mapping: TerminalExecutionContext,
+    ): String {
+        val json = runCatching { JSONObject(content) }.getOrNull() ?: return content
+        val environmentName = if (resolved.linux) "linux" else "android"
+        if (json.optBoolean("ok", false)) {
+            if (!resolved.autoSelectedLinux && !resolved.translated) return content
+            json.put("requested_path", resolved.requestedPath)
+            if (resolved.autoSelectedLinux) json.put("environment_auto_selected", environmentName)
+            if (resolved.translated) json.put("path_translated_from", resolved.requestedPath)
+            resolved.note?.let { json.put("path_note", it) }
+            return json.toString()
+        }
+        json.put("requested_path", resolved.requestedPath)
+        json.put("attempted_path", resolved.path)
+        json.put("environment", environmentName)
+        json.put("identity", identity)
+        if (resolved.autoSelectedLinux) json.put("environment_auto_selected", environmentName)
+        if (resolved.translated) json.put("path_translated_from", resolved.requestedPath)
+        val equivalent = if (resolved.linux) {
+            mapping.androidPathOf(resolved.path)?.also { json.put("android_equivalent_path", it) }
+        } else {
+            mapping.linuxPathOf(resolved.path)?.also { json.put("linux_equivalent_path", it) }
+        }
+        val code = json.optString("code")
+        if (code in setOf("FILE_NOT_FOUND", "FILE_ACCESS_DENIED", "NOT_REGULAR_FILE", "NOT_DIRECTORY")) {
+            val detail = buildString {
+                append("实际尝试：environment=").append(environmentName)
+                append(" identity=").append(identity)
+                append(" path=").append(JSONObject.quote(resolved.path))
+                if (resolved.requestedPath != resolved.path) {
+                    append("（原始路径 ").append(JSONObject.quote(resolved.requestedPath)).append(" 已换算）")
+                }
+                append("；存在性/权限检查在该命名空间内未通过")
+                if (equivalent != null && equivalent != resolved.path) {
+                    append("；另一命名空间等价路径为 ").append(JSONObject.quote(equivalent))
+                }
+                resolved.note?.let { append("；").append(it) }
+                if (code == "FILE_ACCESS_DENIED") {
+                    append("；若文件由另一身份创建（如 Linux root 解压），请改用对应 environment/identity 访问，不要反复重试同一组合")
+                }
+            }
+            val message = json.optString("message")
+            json.put("message", if (message.isBlank()) detail else "$message。$detail")
+        } else {
+            resolved.note?.let { json.put("path_note", it) }
+        }
+        return json.toString()
     }
 
     private fun normalizeIdentity(identity: String): String {
@@ -746,7 +902,12 @@ internal class RootShellTerminalController(
 
     private fun normalizeCwd(cwd: String?, environment: TerminalEnvironment, identity: String): String {
         val defaultCwd = if (environment.isLinux) executionContext.effectiveLinuxCwd else executionContext.androidCwdFor(identity)
-        val requested = cwd.orEmpty().ifEmpty { defaultCwd }
+        // cwd 写错命名空间时换算到目标环境（如 linux 终端传附件的 Android 宿主目录、
+        // android 终端传 /tmp/...）；无法换算时原样保留。命令字符串内的路径不改写。
+        val translatedCwd = cwd?.takeIf { it.isNotBlank() }?.let {
+            mappingContext().translateCwd(it, environment.isLinux)
+        }
+        val requested = translatedCwd.orEmpty().ifEmpty { defaultCwd }
         require('\u0000' !in requested && requested.length <= 4096) { "工作目录无效或过长" }
         val environmentPath = when {
             requested == "~" || requested.startsWith("~/") || requested.startsWith("/") -> requested

@@ -2,11 +2,6 @@ package io.github.mangi.eta.ui.components.chat
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,6 +19,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
@@ -37,18 +37,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.animation.MotionTokens
+import io.github.mangi.eta.ui.model.QueuedMessageStatus
 import io.github.mangi.eta.ui.model.QueuedMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.icon.symbol.Rocket
-import top.yukonga.miuix.kmp.icon.symbol.Send
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.label
@@ -84,10 +80,11 @@ internal fun AgentChatQueueStrip(
     }
     val chevronRotation by animateFloatAsState(
         targetValue = if (expanded) 180f else 0f,
-        animationSpec = tween(durationMillis = 180),
+        animationSpec = MotionTokens.fast(),
         label = "queue_chevron",
     )
     val first = queuedMessages.first()
+    val sendingCount = queuedMessages.count { it.status == QueuedMessageStatus.STEER_SENDING }
 
     Column(
         modifier = modifier
@@ -130,7 +127,9 @@ internal fun AgentChatQueueStrip(
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = when {
-                        first.immediateInterrupt -> stringResource(R.string.chat_queue_interrupting)
+                        sendingCount > 0 && hasMultiple ->
+                            stringResource(R.string.chat_queue_interrupting_count, sendingCount, queuedMessages.size)
+                        sendingCount > 0 -> stringResource(R.string.chat_queue_interrupting)
                         hasMultiple -> stringResource(R.string.chat_queue_status_count, queuedMessages.size)
                         else -> stringResource(R.string.chat_queue_status)
                     },
@@ -141,7 +140,7 @@ internal fun AgentChatQueueStrip(
                 if (hasMultiple) {
                     Spacer(modifier = Modifier.width(2.dp))
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                        imageVector = Icons.Rounded.ExpandMore,
                         contentDescription = null,
                         modifier = Modifier
                             .size(14.dp)
@@ -171,8 +170,8 @@ internal fun AgentChatQueueStrip(
 
         AnimatedVisibility(
             visible = expanded && hasMultiple,
-            enter = fadeIn(tween(150)) + expandVertically(tween(180)),
-            exit = fadeOut(tween(110)) + shrinkVertically(tween(150)),
+            enter = MotionTokens.ExpandFastEnter,
+            exit = MotionTokens.CollapseFastExit,
         ) {
             Column(
                 modifier = Modifier
@@ -202,6 +201,18 @@ internal fun AgentChatQueueStrip(
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
                         Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = stringResource(
+                                if (item.status == QueuedMessageStatus.STEER_SENDING) {
+                                    R.string.chat_queue_interrupting
+                                } else {
+                                    R.string.chat_queue_status
+                                },
+                            ),
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = MiuixTheme.colorScheme.primary,
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         QueuedMessagePreviewText(
                             item = item,
                             onClick = { onRecall(item.id) },
@@ -237,7 +248,13 @@ private fun QueuedMessagePreviewText(
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .clickable(onClick = onClick)
+            .then(
+                if (item.status == QueuedMessageStatus.STEER_SENDING) {
+                    Modifier
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                },
+            )
             .padding(horizontal = 4.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Start,
@@ -268,6 +285,7 @@ private fun QueuedMessageItemActions(
     onSteer: () -> Unit,
     onRemove: () -> Unit,
 ) {
+    if (item.status == QueuedMessageStatus.STEER_SENDING) return
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (!item.immediateInterrupt) {
             IconButton(
@@ -276,7 +294,7 @@ private fun QueuedMessageItemActions(
                 minHeight = QueueActionSize,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(if (isStreaming) MiuixIcons.Symbol.Rocket else MiuixIcons.Symbol.Send),
+                    imageVector = if (isStreaming) Icons.Rounded.Bolt else Icons.Rounded.ArrowUpward,
                     contentDescription = stringResource(R.string.chat_queue_steer_now),
                     modifier = Modifier.size(15.dp),
                     tint = MiuixTheme.colorScheme.primary,
@@ -289,7 +307,7 @@ private fun QueuedMessageItemActions(
             minHeight = QueueActionSize,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                imageVector = Icons.Rounded.Close,
                 contentDescription = stringResource(R.string.chat_queue_remove),
                 modifier = Modifier.size(14.dp),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,

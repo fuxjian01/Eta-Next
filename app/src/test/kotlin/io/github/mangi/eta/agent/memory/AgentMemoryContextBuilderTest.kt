@@ -17,23 +17,25 @@ class AgentMemoryContextBuilderTest {
     }
 
     @Test
-    fun injectsOnlyCoreSectionAndBoundedHeadingIndex() {
-        val content = "# 核心记忆\n长期偏好\n## 关系\n家人\n# 详细背景\n不应自动注入"
-        val context = AgentMemoryContextBuilder.build(snapshot(content), 128_000)
+    fun injectsRelevantAndStandingPointsWithinBudget() {
+        val content = "# 核心记忆\n- 长期偏好简短回复\n# 详细背景\n- 不应自动注入的细节"
+        val context = AgentMemoryContextBuilder.build(snapshot(content), 128_000, query = "回复风格")
 
-        assertEquals("# 核心记忆\n长期偏好\n## 关系\n家人", context.coreContent)
+        assertTrue(context.coreContent.contains("长期偏好简短回复"))
         assertFalse(context.coreContent.contains("不应自动注入"))
-        assertEquals("# 核心记忆\n## 关系\n# 详细背景", context.headingIndex)
-        assertFalse(context.coreTruncated)
+        assertTrue(context.coreContent.length <= AgentMemoryContextBuilder.DEFAULT_INJECT_BUDGET_CHARS)
+        assertTrue(context.headingIndex.length <= 240)
+        assertTrue(context.coreTruncated)
     }
 
     @Test
-    fun oversizedCoreIsTruncatedWithoutDroppingRevision() {
-        val content = "# 核心记忆\n" + "a".repeat(10_000)
+    fun oversizedMemoryIsLimitedWithoutDroppingRevision() {
+        val content = "# 核心记忆\n" + (1..200).joinToString("\n") { "- 要点$it " + "a".repeat(50) }
         val snapshot = snapshot(content)
         val context = AgentMemoryContextBuilder.build(snapshot, null)
 
-        assertEquals(8_000, context.coreContent.length)
+        assertTrue(context.coreContent.length <= AgentMemoryContextBuilder.DEFAULT_INJECT_BUDGET_CHARS)
+        assertEquals(AgentMemoryContextBuilder.DEFAULT_INJECT_BUDGET_CHARS, context.coreBudgetChars)
         assertTrue(context.coreTruncated)
         assertEquals(snapshot.revision, context.revision)
     }
@@ -47,6 +49,7 @@ class AgentMemoryContextBuilderTest {
 
         assertEquals("", context.coreContent)
         assertEquals("# 项目", context.headingIndex)
+        assertTrue(context.coreTruncated)
     }
 
     private fun snapshot(content: String): AgentMemorySnapshot = AgentMemorySnapshot(

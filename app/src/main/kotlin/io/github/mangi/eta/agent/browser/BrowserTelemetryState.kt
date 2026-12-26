@@ -8,6 +8,9 @@ internal enum class BrowserViewportMode(val wireName: String) {
     DESKTOP("desktop");
 
     companion object {
+        /** 未设置时的默认视口：电脑版（桌面 UA、1280x800）；手机版仍可切换。 */
+        val DEFAULT: BrowserViewportMode = DESKTOP
+
         fun fromWire(value: String?): BrowserViewportMode? = when (value?.trim()?.lowercase()) {
             "mobile" -> MOBILE
             "desktop" -> DESKTOP
@@ -141,7 +144,9 @@ internal data class BrowserSessionSnapshot(
     val isAgentActive: Boolean = false,
     val activeAction: String? = null,
     val activeActionLabel: String? = null,
-    val viewportMode: BrowserViewportMode = BrowserViewportMode.DESKTOP,
+    val viewportMode: BrowserViewportMode = BrowserViewportMode.DEFAULT,
+    // Next 兼容：旧桌面模式开关的派生视图，与 viewportMode 保持一致。
+    val isDesktopMode: Boolean = viewportMode == BrowserViewportMode.DESKTOP,
     val viewportWidth: Int = 1_280,
     val viewportHeight: Int = 800,
     val pendingDialog: BrowserPendingDialogState? = null,

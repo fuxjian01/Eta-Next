@@ -171,6 +171,8 @@ internal data class ImageGenRuntimeConfig(
     val openAiQuality: String = "auto",
     val watermark: Boolean = false,
     val promptExtend: Boolean = true,
+    /** 自动/手动关联到的已有供应商名（独立 Key 时为空），设置页状态与报错指路用。 */
+    val linkedProviderName: String = "",
 ) {
     val capability: ImageGenModelCapability
         get() = ImageGenModelCapability.resolve(backend, model, baseUrl)

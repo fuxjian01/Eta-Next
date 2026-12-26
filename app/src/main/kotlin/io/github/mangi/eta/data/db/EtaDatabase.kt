@@ -27,8 +27,8 @@ import androidx.room.migration.Migration
         UserPersonaEntity::class,
         ScheduledTaskEntity::class,
         ScheduledTaskRunEntity::class,
+        TokenUsageEntity::class,
         ProjectEntity::class,
-        SubagentSessionEntity::class,
     ],
     version = 37,
     exportSchema = false,
@@ -41,8 +41,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
     abstract fun mcpServerDao(): McpServerDao
     abstract fun characterDao(): CharacterDao
     abstract fun scheduledTaskDao(): ScheduledTaskDao
+    abstract fun tokenUsageDao(): TokenUsageDao
     abstract fun projectDao(): ProjectDao
-    abstract fun subagentSessionDao(): SubagentSessionDao
 
     companion object {
         @Volatile
@@ -89,14 +89,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_36_37,
                     )
                     .addCallback(object : Callback() {
-                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                            createTextChunkCleanup(db)
-                            createSubagentCleanup(db)
-                        }
-                        override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) {
-                            createTextChunkCleanup(db)
-                            createSubagentCleanup(db)
-                        }
+                        override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
+                        override fun onOpen(db: androidx.sqlite.db.SupportSQLiteDatabase) { createTextChunkCleanup(db) }
                     })
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
@@ -109,6 +103,31 @@ internal abstract class EtaDatabase : RoomDatabase() {
                 instance?.close()
                 instance = null
             }
+        }
+
+        // Next 1.3.2 P2 多 Key 轮换：model_providers 增加备用 Key 列表 JSON 列。
+        // 若并行分块也占用 37，集成时须合并迁移（见 P2 分块报告）。
+        internal val MIGRATION_36_37 = Migration(36, 37) { database ->
+            database.execSQL(
+                "ALTER TABLE model_providers ADD COLUMN extra_api_keys_json TEXT NOT NULL DEFAULT '[]'",
+            )
+        }
+
+        // Next 1.2.8 分块2（Eta 4.0.2 模型协议）：provider_models 增加单模型协议/Base URL 覆写、
+        // 最大输出与推理回放字段。Eta 上游分 32→33/33→34/34→35/36→37 四步，Next 库已分叉至 35，
+        // 故合并为单步 35→36；与其它分块若也占用 36，集成时须合并迁移（见分块报告）。
+        internal val MIGRATION_35_36 = Migration(35, 36) { database ->
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER")
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens_override INTEGER")
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN api_protocol_override TEXT")
+            database.execSQL("ALTER TABLE provider_models ADD COLUMN base_url_override TEXT")
+        }
+
+        // REA/stdio MCP：mcp_servers 增加传输方式与 stdio 启动配置（env 明文不入 Room，见 McpStdioEnvSecrets）。
+        internal val MIGRATION_34_35 = Migration(34, 35) { database ->
+            database.execSQL("ALTER TABLE mcp_servers ADD COLUMN transport TEXT NOT NULL DEFAULT 'http'")
+            database.execSQL("ALTER TABLE mcp_servers ADD COLUMN stdio_config_json TEXT")
         }
 
         internal val MIGRATION_19_20 = Migration(19, 20) { database ->
@@ -246,6 +265,59 @@ internal abstract class EtaDatabase : RoomDatabase() {
 
         internal val MIGRATION_31_32 = Migration(31, 32) { database ->
             database.execSQL(
+                "ALTER TABLE conversation_messages ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0"
+            )
+        }
+
+        internal val MIGRATION_32_33 = Migration(32, 33) { database ->
+            database.execSQL(
+                "CREATE TABLE IF NOT EXISTS token_usage_ledger (" +
+                    "id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                    "entry_key TEXT NOT NULL, " +
+                    "conversation_id TEXT NOT NULL, " +
+                    "conversation_title TEXT NOT NULL, " +
+                    "message_id TEXT NOT NULL, " +
+                    "provider_id TEXT NOT NULL, " +
+                    "provider_name TEXT NOT NULL, " +
+                    "model_id TEXT NOT NULL, " +
+                    "model_name TEXT NOT NULL, " +
+                    "request_kind TEXT NOT NULL, " +
+                    "input_tokens INTEGER NOT NULL, " +
+                    "output_tokens INTEGER NOT NULL, " +
+                    "reasoning_tokens INTEGER NOT NULL, " +
+                    "cached_tokens INTEGER NOT NULL, " +
+                    "cache_write_tokens INTEGER NOT NULL, " +
+                    "context_tokens INTEGER NOT NULL, " +
+                    "step_count INTEGER NOT NULL, " +
+                    "llm_ms INTEGER NOT NULL, " +
+                    "tool_ms INTEGER NOT NULL, " +
+                    "ttft_ms INTEGER NOT NULL, " +
+                    "ttft_steps INTEGER NOT NULL, " +
+                    "decode_ms INTEGER NOT NULL, " +
+                    "decode_tokens INTEGER NOT NULL, " +
+                    "timestamp_ms INTEGER NOT NULL, " +
+                    "day_key TEXT NOT NULL)"
+            )
+            database.execSQL(
+                "CREATE UNIQUE INDEX IF NOT EXISTS index_token_usage_ledger_entry_key " +
+                    "ON token_usage_ledger (entry_key)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_token_usage_ledger_timestamp_ms " +
+                    "ON token_usage_ledger (timestamp_ms)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_token_usage_ledger_day_key " +
+                    "ON token_usage_ledger (day_key)"
+            )
+            database.execSQL(
+                "CREATE INDEX IF NOT EXISTS index_token_usage_ledger_conversation_id " +
+                    "ON token_usage_ledger (conversation_id)"
+            )
+        }
+
+        internal val MIGRATION_33_34 = Migration(33, 34) { database ->
+            database.execSQL(
                 "CREATE TABLE IF NOT EXISTS projects (" +
                     "id TEXT NOT NULL PRIMARY KEY, " +
                     "name TEXT NOT NULL, " +
@@ -261,91 +333,14 @@ internal abstract class EtaDatabase : RoomDatabase() {
             )
         }
 
-        internal val MIGRATION_32_33 = Migration(32, 33) { database ->
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN api_protocol_override TEXT")
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN base_url_override TEXT")
-        }
-
-        internal val MIGRATION_33_34 = Migration(33, 34) { database ->
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens INTEGER")
-        }
-
-        internal val MIGRATION_34_35 = Migration(34, 35) { database ->
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
-        }
-
-        internal val MIGRATION_35_36 = Migration(35, 36) { database ->
-            database.execSQL(
-                "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
-                    "id TEXT NOT NULL, " +
-                    "session_scope_key TEXT NOT NULL, " +
-                    "subagent_id TEXT NOT NULL, " +
-                    "conversation_id TEXT, " +
-                    "parent_tool_call_id TEXT NOT NULL, " +
-                    "description TEXT NOT NULL, " +
-                    "prompt TEXT NOT NULL, " +
-                    "readonly_mode INTEGER NOT NULL, " +
-                    "forked_context INTEGER NOT NULL, " +
-                    "model_id TEXT NOT NULL, " +
-                    "model_display_name TEXT NOT NULL, " +
-                    "status TEXT NOT NULL, " +
-                    "stop_reason TEXT NOT NULL, " +
-                    "transcript_json TEXT NOT NULL, " +
-                    "steps_json TEXT NOT NULL, " +
-                    "output_text TEXT NOT NULL, " +
-                    "error_text TEXT, " +
-                    "usage_json TEXT NOT NULL, " +
-                    "total_tool_steps INTEGER NOT NULL, " +
-                    "has_sensitive_reads INTEGER NOT NULL, " +
-                    "created_at INTEGER NOT NULL, " +
-                    "updated_at INTEGER NOT NULL, " +
-                    "PRIMARY KEY(id))"
-            )
-            database.execSQL(
-                "CREATE UNIQUE INDEX IF NOT EXISTS index_subagent_sessions_session_scope_key_subagent_id " +
-                    "ON subagent_sessions(session_scope_key, subagent_id)"
-            )
-            database.execSQL(
-                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_conversation_id " +
-                    "ON subagent_sessions(conversation_id)"
-            )
-            database.execSQL(
-                "CREATE INDEX IF NOT EXISTS index_subagent_sessions_updated_at " +
-                    "ON subagent_sessions(updated_at)"
-            )
-            createTextChunkCleanup(database)
-            createSubagentCleanup(database)
-        }
-
-        internal val MIGRATION_36_37 = Migration(36, 37) { database ->
-            database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens_override INTEGER")
-        }
-
-        private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
-            if (!hasTable(database, "subagent_sessions")) return
-            database.execSQL(
-                "CREATE TRIGGER IF NOT EXISTS conversations_subagent_cleanup AFTER DELETE ON conversations " +
-                    "BEGIN DELETE FROM subagent_sessions WHERE conversation_id = OLD.id OR session_scope_key = OLD.id; END"
-            )
-        }
-
-        private fun hasTable(database: androidx.sqlite.db.SupportSQLiteDatabase, name: String): Boolean =
-            database.query(
-                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
-                arrayOf(name),
-            ).use { it.moveToFirst() }
-
         private fun createTextChunkCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {
             mapOf("runtime_results" to "run_id", "runtime_archive_runs" to "archive_run_id",
                 "runtime_inflight_runs" to "run_id", "conversation_context_checkpoints" to "conversation_id",
                 "conversation_messages" to "id", "conversations" to "id",
                 "mcp_servers" to "id")
-                .plus(if (database.version >= 21 || hasTable(database, "roleplay_characters")) {
-                    mapOf("roleplay_characters" to "id", "roleplay_user_persona" to "id")
-                } else emptyMap())
-                .plus(if (database.version >= 36 || hasTable(database, "subagent_sessions")) {
-                    mapOf("subagent_sessions" to "id")
-                } else emptyMap())
+                .plus(if (database.version >= 21 || database.query(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'roleplay_characters'"
+                ).use { it.moveToFirst() }) mapOf("roleplay_characters" to "id", "roleplay_user_persona" to "id") else emptyMap())
                 .forEach { (table, key) ->
                     database.execSQL("CREATE TRIGGER IF NOT EXISTS ${table}_text_cleanup AFTER DELETE ON $table " +
                         "BEGIN DELETE FROM agent_text_chunks WHERE owner_table = '$table' AND owner_id = OLD.$key; END")

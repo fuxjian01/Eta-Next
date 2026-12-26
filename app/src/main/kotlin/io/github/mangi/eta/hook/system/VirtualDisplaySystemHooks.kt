@@ -43,6 +43,16 @@ internal object VirtualDisplaySystemHooks {
     }
 
     private fun installDisplayManagerHooks(module: XposedModule, hooks: HookRegistrar, classLoader: ClassLoader) {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // VirtualDisplayConfig 为 API 34 引入；Android 13 的 DMS 创建签名不同，
+            // 跳过所有权升级钩子，虚拟屏走旧签名创建（受信任标志由创建方 flags 决定）。
+            hooks.missing(
+                id = "system.virtual-display-create",
+                description = "DisplayManagerService.createVirtualDisplay",
+                detail = "Android 13 无 VirtualDisplayConfig，跳过虚拟屏创建钩子",
+            )
+            return
+        }
         val dmsClass = HookSupport.findClassOrNull(classLoader, DMS_CLASS)
         val binderClass = HookSupport.findClassOrNull(classLoader, DMS_BINDER_CLASS)
         val createMethod = binderClass?.let { clazz ->
@@ -86,7 +96,9 @@ internal object VirtualDisplaySystemHooks {
             val args = chain.args.toMutableList()
             val config = args.getOrNull(0) as? VirtualDisplayConfig
             val packageName = args.getOrNull(3) as? String
-            val isEta = (packageName == ModuleConfig.ETA_PACKAGE || packageName == "android") &&
+            val isEta = (packageName == ModuleConfig.CURRENT_ETA_PACKAGE ||
+                packageName == ModuleConfig.ETA_PACKAGE ||
+                packageName == "android") &&
                 config != null &&
                 config.name == CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME
             if (!isEta) {
@@ -271,7 +283,7 @@ internal object VirtualDisplaySystemHooks {
         val callingUid = Binder.getCallingUid()
         return runCatching {
             context.packageManager.getPackagesForUid(callingUid)
-                ?.any { it == ModuleConfig.ETA_PACKAGE } == true
+                ?.any { it == ModuleConfig.CURRENT_ETA_PACKAGE || it == ModuleConfig.ETA_PACKAGE } == true
         }.getOrDefault(false)
     }
 }

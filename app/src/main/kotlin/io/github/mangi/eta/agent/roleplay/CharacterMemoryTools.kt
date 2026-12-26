@@ -65,7 +65,7 @@ internal class CharacterMemoryTools(
         }
     }
 
-    private fun result(value: JSONObject) = AgentModelClient.ToolResult(value.toString())
+    private fun result(value: JSONObject) = AgentModelClient.ToolResult(value.toString(), sensitive = true)
 
     private fun error(code: String, message: String) =
         JSONObject().put("ok", false).put("code", code).put("message", message)
@@ -76,7 +76,7 @@ internal class CharacterMemoryTools(
         val NAMES = setOf(GET, WRITE)
 
         fun appendSchemas(tools: JSONArray) {
-            val schemas = JSONArray().also { AgentMemoryToolCatalog.appendTo(it) }
+            val schemas = JSONArray().also { AgentMemoryToolCatalog.appendTo(it, structured = false) }
             for (index in 0 until schemas.length()) {
                 val schema = schemas.getJSONObject(index)
                 val function = schema.getJSONObject("function")

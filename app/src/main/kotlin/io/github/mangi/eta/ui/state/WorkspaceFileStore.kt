@@ -50,8 +50,12 @@ internal class WorkspaceFileStore(
         entries.sortedWith(compareByDescending<WorkspaceEntry> { it.directory }.thenBy { it.name.lowercase() })
     }
 
-    suspend fun importFile(uri: Uri): Boolean = withContext(Dispatchers.IO) {
-        AgentFileReferenceGateway.importDocumentUri(appContext, uri) is AgentFileReferenceGateway.Resolution.Success
+    /** 返回 null 表示成功，否则返回可映射为用户提示的失败原因（不再只给布尔值）。 */
+    suspend fun importFile(uri: Uri): AgentFileReferenceGateway.Error? = withContext(Dispatchers.IO) {
+        when (val resolution = AgentFileReferenceGateway.importDocumentUri(appContext, uri)) {
+            is AgentFileReferenceGateway.Resolution.Success -> null
+            is AgentFileReferenceGateway.Resolution.Failure -> resolution.error
+        }
     }
 
     suspend fun exportFile(path: String, destination: Uri) = withContext(Dispatchers.IO) {

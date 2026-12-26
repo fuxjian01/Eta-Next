@@ -65,6 +65,11 @@ internal fun validateSpeechSettings(
                 SpeechErrorCode.CONFIGURATION,
                 AppStrings.get(R.string.voice_i18n_config_tts_required, "请先在设置中配置语音播报"),
             )
+            TtsProvider.SYSTEM -> {
+                if (settings.systemTts.speechRate !in 0.5f..2.0f || settings.systemTts.pitch !in 0.5f..2.0f) {
+                    throw SpeechFailure(SpeechErrorCode.CONFIGURATION, "系统语音语速与音调须在 0.5～2 倍之间")
+                }
+            }
             TtsProvider.QWEN -> {
                 required(secrets.qwenTts, R.string.voice_i18n_field_qwen_tts_api_key, "千问播报 API Key")
                 required(resolved.modelId, R.string.voice_i18n_field_tts_model, "语音模型")

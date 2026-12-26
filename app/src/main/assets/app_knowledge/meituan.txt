@@ -1,0 +1,27 @@
+# Next 内置应用知识：纯文本，可被用户知识文件整体覆盖。深链为候选，失败降级路径复跑。
+id: meituan
+name: 美团
+package: com.sankuai.meituan
+aliases: meituan, 美团外卖
+keywords: 外卖, 团购, 酒店, 订餐, 点餐, 订单
+notes: 点餐/下单涉及付款确认时按既有规则移交用户确认，不在虚拟屏代付。
+
+route: search
+title: 搜索商家
+keywords: 搜索, 搜, 找店, 点餐, 外卖
+deeplink: imeituan://www.meituan.com/search?query={query}
+path: 搜索 > 输入:{query}
+verify: 综合排序, 距离
+
+route: orders
+title: 我的订单
+keywords: 订单, 外卖订单, 历史订单
+path: 订单
+verify: 全部订单, 待评价
+
+route: home
+title: 首页
+keywords: 首页, 外卖首页
+deeplink: imeituan://www.meituan.com/home
+path: 首页
+verify: 外卖, 美食

@@ -6,18 +6,13 @@ import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +26,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.key
@@ -48,9 +48,12 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.TextStyle
@@ -60,7 +63,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.overlay.toolDisplayName
+import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
+import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
+import io.github.mangi.eta.agent.tasklist.TaskListSnapshot
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
+import io.github.mangi.eta.ui.animation.MotionTokens
+import io.github.mangi.eta.ui.app.LocalAppearanceSettings
+import io.github.mangi.eta.ui.components.chat.shell.resolveChatMessageCardBorder
+import io.github.mangi.eta.ui.components.chat.shell.resolveChatMessageCardSurface
 import io.github.mangi.eta.ui.markdown.StreamingMarkdownState
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
@@ -69,15 +80,11 @@ import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Maintenance
-import top.yukonga.miuix.kmp.icon.symbol.MemoryFunction
-import top.yukonga.miuix.kmp.icon.symbol.MultiSelect
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import io.github.mangi.eta.ui.components.StatusError
+import io.github.mangi.eta.ui.components.TaskLineTone
+import io.github.mangi.eta.ui.components.taskLineColor
+import io.github.mangi.eta.ui.components.taskLineStatusColors
+import io.github.mangi.eta.ui.components.taskLineToneColor
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.iconForTool
 import io.github.mangi.eta.ui.components.label
@@ -93,6 +100,7 @@ internal fun AgentWorkProcess(
     id: String,
     messages: List<AgentChatMessageUi>,
     assistantOverlay: Boolean = false,
+    mergeBottomWithAssistant: Boolean = false,
     onOpenBrowser: () -> Unit,
     currentBrowserMessageId: String?,
     retainedStreamingStates: Map<String, StreamingMarkdownState>,
@@ -113,10 +121,70 @@ internal fun AgentWorkProcess(
     // 条目插入落在同一帧，不经 LaunchedEffect 晚一帧收起。语音浮层空间有限，自动模式不展开。
     val bodyVisible = manualExpanded ?: (active && !assistantOverlay)
 
+    val chatBg = LocalAppearanceSettings.current.chatBackground
+    val isDark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
+    val cardSurface = if (assistantOverlay) null else resolveChatMessageCardSurface(chatBg, isDark)
+    val cardBorder = if (assistantOverlay) Color.Transparent else resolveChatMessageCardBorder(chatBg, isDark)
+    val borderPath = remember { Path() }
+    val containerModifier = when {
+        cardSurface != null && mergeBottomWithAssistant -> {
+            val topJoinedShape = RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = 0.dp,
+                bottomEnd = 0.dp,
+            )
+            modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 0.dp)
+                .clip(topJoinedShape)
+                .background(cardSurface, topJoinedShape)
+                .drawBehind {
+                    val r = 18.dp.toPx()
+                    val stroke = 0.5.dp.toPx()
+                    if (cardBorder.alpha > 0f) {
+                        borderPath.rewind()
+                        borderPath.apply {
+                            moveTo(0f, size.height)
+                            lineTo(0f, r)
+                            quadraticTo(0f, 0f, r, 0f)
+                            lineTo(size.width - r, 0f)
+                            quadraticTo(size.width, 0f, size.width, r)
+                            lineTo(size.width, size.height)
+                        }
+                        drawPath(borderPath, color = cardBorder, style = Stroke(width = stroke))
+                        val inset = 16.dp.toPx()
+                        if (size.width > inset * 2f) {
+                            drawLine(
+                                color = cardBorder.copy(alpha = cardBorder.alpha * 0.65f),
+                                start = Offset(inset, size.height - stroke / 2f),
+                                end = Offset(size.width - inset, size.height - stroke / 2f),
+                                strokeWidth = stroke,
+                            )
+                        }
+                    }
+                }
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 4.dp)
+        }
+        cardSurface != null -> {
+            val cardShape = RoundedCornerShape(16.dp)
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 4.dp)
+                .clip(cardShape)
+                .background(cardSurface, cardShape)
+                .border(0.5.dp, cardBorder, cardShape)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
+        }
+        else -> {
+            modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (assistantOverlay) 16.dp else 20.dp, vertical = 2.dp)
+        }
+    }
+
     Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (assistantOverlay) 16.dp else 20.dp, vertical = 2.dp),
+        modifier = containerModifier,
     ) {
         AgentWorkHeader(
             messages = messages,
@@ -138,6 +206,7 @@ internal fun AgentWorkProcess(
                     key(step.key) {
                         AgentWorkStepNode(
                             step = step,
+                            previousTone = steps.getOrNull(index - 1)?.nodeTone(),
                             isLast = index == steps.lastIndex,
                             onOpenBrowser = onOpenBrowser,
                             currentBrowserMessageId = currentBrowserMessageId,
@@ -191,8 +260,14 @@ private fun AgentWorkHeader(
         else -> workSummaryText(summary)
     }
     val colors = MiuixTheme.colorScheme
-    val mutedInk = colors.onSurfaceVariantSummary
-    val iconInk = colors.onSurfaceVariantSummary
+    val isDark = colors.surface.luminance() < 0.5f
+    val mutedInk = colors.onSurface.copy(alpha = if (isDark) 0.56f else 0.52f)
+    // 汇总行是整段工作过程的状态文字：进行中保持主题色+扫光，收尾后成功原样墨色、
+    // 有失败红、只有未知/等待则灰，与下方节点同色。
+    val headerTone = workHeaderTone(messages, working)
+    val headerInk = if (working) mutedInk else taskLineToneColor(headerTone, isDark)
+    // 成功只图标绿、文字不变色；失败文字仍红（1.7.7）。
+    val headerTextInk = if (!working && headerTone == TaskLineTone.Success) mutedInk else headerInk
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -202,16 +277,15 @@ private fun AgentWorkHeader(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(modifier = Modifier.width(WorkGutterWidth), contentAlignment = Alignment.Center) {
-            val headerIcon = when {
-                runningTool != null -> iconForTool(runningTool.toolName)
-                working -> MiuixIcons.Symbol.MemoryFunction
-                else -> MiuixIcons.Symbol.MultiSelect
-            }
             Icon(
-                painter = rememberSymbolPainter(headerIcon),
+                imageVector = when {
+                    runningTool != null -> iconForTool(runningTool.toolName)
+                    working -> Icons.Rounded.Lightbulb
+                    else -> Icons.Rounded.Checklist
+                },
                 contentDescription = null,
                 modifier = Modifier.size(14.5.dp),
-                tint = if (working) colors.primary else iconInk,
+                tint = if (working) colors.primary else headerInk,
             )
         }
         Spacer(modifier = Modifier.width(WorkGutterGap))
@@ -219,7 +293,7 @@ private fun AgentWorkHeader(
             text = text,
             active = working,
             style = MiuixTheme.textStyles.body2.copy(fontSize = 13.5.sp),
-            color = mutedInk,
+            color = headerTextInk,
             modifier = Modifier.weight(1f, fill = false),
         )
         ExpandChevron(
@@ -251,6 +325,7 @@ private fun workSummaryText(summary: AgentWorkSummary): String {
 @Composable
 private fun AgentWorkStepNode(
     step: AgentWorkStep,
+    previousTone: WorkNodeTone?,
     isLast: Boolean,
     onOpenBrowser: () -> Unit,
     currentBrowserMessageId: String?,
@@ -259,11 +334,8 @@ private fun AgentWorkStepNode(
     when (step) {
         is AgentWorkStep.ToolGroup -> WorkTimelineNode(
             icon = iconForTool(step.toolName),
-            tone = when {
-                step.running -> WorkNodeTone.Running
-                step.failedCount > 0 -> WorkNodeTone.Failed
-                else -> WorkNodeTone.Done
-            },
+            tone = step.nodeTone(),
+            previousTone = previousTone,
             isLast = isLast,
         ) {
             ToolGroupRow(group = step, onOpenBrowser = onOpenBrowser)
@@ -272,7 +344,8 @@ private fun AgentWorkStepNode(
         is AgentWorkStep.Single -> when (val message = step.message) {
             is ToolActivityMessageUi -> WorkTimelineNode(
                 icon = iconForTool(message.toolName),
-                tone = message.status.nodeTone(),
+                tone = step.nodeTone(),
+                previousTone = previousTone,
                 isLast = isLast,
             ) {
                 ToolActivityRow(
@@ -283,8 +356,9 @@ private fun AgentWorkStepNode(
             }
 
             is ThinkingMessageUi -> WorkTimelineNode(
-                icon = MiuixIcons.Symbol.MemoryFunction,
+                icon = Icons.Rounded.Lightbulb,
                 tone = if (message.isStreaming) WorkNodeTone.Running else WorkNodeTone.Done,
+                previousTone = previousTone,
                 isLast = isLast,
             ) {
                 ThinkingRow(
@@ -295,8 +369,9 @@ private fun AgentWorkStepNode(
             }
 
             is ToolSummaryMessageUi -> WorkTimelineNode(
-                icon = MiuixIcons.Symbol.Maintenance,
+                icon = Icons.Rounded.Build,
                 tone = WorkNodeTone.Done,
+                previousTone = previousTone,
                 isLast = isLast,
             ) {
                 ChatMessageItem(
@@ -314,30 +389,102 @@ private fun AgentWorkStepNode(
     }
 }
 
-internal enum class WorkNodeTone { Running, Done, Failed }
+internal enum class WorkNodeTone { Running, Done, Failed, Waiting }
 
 internal fun ToolActivityStatusUi.nodeTone(): WorkNodeTone = when (this) {
     ToolActivityStatusUi.Running -> WorkNodeTone.Running
     ToolActivityStatusUi.Failed -> WorkNodeTone.Failed
-    ToolActivityStatusUi.Success, ToolActivityStatusUi.Unknown -> WorkNodeTone.Done
+    ToolActivityStatusUi.Success -> WorkNodeTone.Done
+    // 未知/已取消不是成功：灰色等待态，不冒充完成。
+    ToolActivityStatusUi.Unknown -> WorkNodeTone.Waiting
+    // 插话跳过未执行：灰色等待态，不冒充失败也不冒充完成。
+    ToolActivityStatusUi.Skipped -> WorkNodeTone.Waiting
+}
+
+/**
+ * 工具节点的真实状态：任务清单与子代理的工具本身常是 Success，
+ * 节点颜色要看快照内部结果，否则清单里有失败步骤节点却亮绿。
+ */
+internal fun ToolActivityMessageUi.nodeTone(): WorkNodeTone {
+    when (toolName) {
+        AgentTaskListToolCatalog.TOOL_NAME -> TaskListSnapshot.decode(command)?.let { snapshot ->
+            return when {
+                status == ToolActivityStatusUi.Running || snapshot.currentRunningItem != null ->
+                    WorkNodeTone.Running
+                snapshot.failedCount > 0 -> WorkNodeTone.Failed
+                snapshot.isSettled -> WorkNodeTone.Done
+                else -> WorkNodeTone.Waiting
+            }
+        }
+        AgentSubagentToolCatalog.TOOL_NAME -> SubagentActivitySnapshot.decode(command)?.let { snapshot ->
+            return when (snapshot.status) {
+                SubagentActivitySnapshot.STATUS_RUNNING -> WorkNodeTone.Running
+                SubagentActivitySnapshot.STATUS_FAILED -> WorkNodeTone.Failed
+                SubagentActivitySnapshot.STATUS_COMPLETED -> WorkNodeTone.Done
+                else -> WorkNodeTone.Waiting
+            }
+        }
+    }
+    return status.nodeTone()
+}
+
+/** 节点状态语义，供连线取上一节点颜色与徽章着色共用。 */
+internal fun AgentWorkStep.nodeTone(): WorkNodeTone = when (this) {
+    is AgentWorkStep.ToolGroup -> when {
+        running -> WorkNodeTone.Running
+        failedCount > 0 -> WorkNodeTone.Failed
+        calls.all {
+            it.status == ToolActivityStatusUi.Unknown || it.status == ToolActivityStatusUi.Skipped
+        } -> WorkNodeTone.Waiting
+        else -> WorkNodeTone.Done
+    }
+    is AgentWorkStep.Single -> when (val message = message) {
+        is ToolActivityMessageUi -> message.nodeTone()
+        is ThinkingMessageUi ->
+            if (message.isStreaming) WorkNodeTone.Running else WorkNodeTone.Done
+        is ToolSummaryMessageUi -> WorkNodeTone.Done
+        else -> WorkNodeTone.Waiting
+    }
+}
+
+internal fun WorkNodeTone.taskLineTone(): TaskLineTone = when (this) {
+    WorkNodeTone.Running -> TaskLineTone.Running
+    WorkNodeTone.Done -> TaskLineTone.Success
+    WorkNodeTone.Failed -> TaskLineTone.Failed
+    WorkNodeTone.Waiting -> TaskLineTone.Waiting
+}
+
+/** 汇总行状态：有失败红、全部收尾成功原样墨色、只有未知/等待灰。 */
+internal fun workHeaderTone(messages: List<AgentChatMessageUi>, working: Boolean): TaskLineTone {
+    if (working) return TaskLineTone.Running
+    val tones = messages.toWorkSteps().map { it.nodeTone() }
+    return when {
+        WorkNodeTone.Failed in tones -> TaskLineTone.Failed
+        WorkNodeTone.Done in tones -> TaskLineTone.Success
+        else -> TaskLineTone.Waiting
+    }
 }
 
 /**
  * 时间线节点：左侧固定宽度的槽位放轻量状态图标，细导引线在绘制阶段画出，不参与测量。
- * 已完成节点去掉灰底圆球外壳以降低视觉噪音；仅运行或失败态保留柔和光晕。
+ * 已完成节点去掉灰底圆球外壳、图标原样墨色以降低视觉噪音；仅运行或失败态保留柔和光晕。
  */
 @Composable
 internal fun WorkTimelineNode(
-    icon: VariableSymbol,
+    icon: ImageVector,
     tone: WorkNodeTone,
     isLast: Boolean,
     connectTop: Boolean = true,
+    previousTone: WorkNodeTone? = null,
     content: @Composable () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
     val isDark = colors.surface.luminance() < 0.5f
-    val lineColor = colors.onSurface.copy(alpha = if (isDark) 0.12f else 0.085f)
-    val hasHalo = tone != WorkNodeTone.Done
+    // 连线按状态着色：上半段承接上一节点、下半段延续本节点，状态交界落在节点处；
+    // 颜色在组合期取好，绘制期只读捕获值，不进 Canvas lambda 调 @Composable。
+    val topLineColor = taskLineColor((previousTone ?: tone).taskLineTone(), isDark)
+    val bottomLineColor = taskLineColor(tone.taskLineTone(), isDark)
+    val hasHalo = tone == WorkNodeTone.Running || tone == WorkNodeTone.Failed
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -350,7 +497,7 @@ internal fun WorkTimelineNode(
                 val nodeBottom = nodeTop + visualSize
                 if (connectTop && nodeTop - gap > 0f) {
                     drawLine(
-                        color = lineColor,
+                        color = topLineColor,
                         start = Offset(x, 0f),
                         end = Offset(x, nodeTop - gap),
                         strokeWidth = stroke,
@@ -359,7 +506,7 @@ internal fun WorkTimelineNode(
                 }
                 if (!isLast && size.height > nodeBottom + gap) {
                     drawLine(
-                        color = lineColor,
+                        color = bottomLineColor,
                         start = Offset(x, nodeBottom + gap),
                         end = Offset(x, size.height),
                         strokeWidth = stroke,
@@ -384,45 +531,52 @@ internal fun WorkTimelineNode(
 }
 
 @Composable
-private fun WorkNodeBadge(icon: VariableSymbol, tone: WorkNodeTone, isDark: Boolean) {
+private fun WorkNodeBadge(icon: ImageVector, tone: WorkNodeTone, isDark: Boolean) {
     val colors = MiuixTheme.colorScheme
     val pulse = rememberDrawPhasePulse(active = tone == WorkNodeTone.Running)
-    val iconPainter = rememberSymbolPainter(icon)
     when (tone) {
         WorkNodeTone.Running -> Box(
             modifier = Modifier
                 .size(WorkNodeHaloSize)
                 .graphicsLayer { alpha = pulse?.value ?: 1f }
                 .clip(CircleShape)
-                .background(colors.primary.copy(alpha = 0.12f)),
+                .background(taskLineStatusColors(isDark).success.copy(alpha = 0.12f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = iconPainter,
+                imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
-                tint = colors.primary,
+                tint = taskLineStatusColors(isDark).success,
             )
         }
         WorkNodeTone.Failed -> Box(
             modifier = Modifier
                 .size(WorkNodeHaloSize)
                 .clip(CircleShape)
-                .background(StatusError.copy(alpha = 0.10f)),
+                .background(taskLineStatusColors(isDark).failure.copy(alpha = 0.10f)),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = iconPainter,
+                imageVector = icon,
                 contentDescription = null,
                 modifier = Modifier.size(12.dp),
-                tint = StatusError,
+                tint = taskLineStatusColors(isDark).failure,
             )
         }
+        // 成功完成：图标原样墨色（不加光晕）；等待/未知/跳过保持灰。
         WorkNodeTone.Done -> Icon(
-            painter = iconPainter,
+            imageVector = icon,
             contentDescription = null,
             modifier = Modifier.size(WorkDoneIconSize),
-            tint = colors.onSurfaceVariantActions,
+            tint = taskLineStatusColors(isDark).success,
+        )
+        // 等待节点与成功节点统一天蓝色，与竖线同色（失败仍红）。
+        WorkNodeTone.Waiting -> Icon(
+            imageVector = icon,
+            contentDescription = null,
+            modifier = Modifier.size(WorkDoneIconSize),
+            tint = taskLineStatusColors(isDark).success,
         )
     }
 }
@@ -502,16 +656,16 @@ internal fun ExpandChevron(
 ) {
     val rotation by animateFloatAsState(
         targetValue = if (expanded) 90f else 0f,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+        animationSpec = MotionTokens.spatial(),
         label = "expand_chevron",
     )
     Icon(
-        painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+        imageVector = Icons.Rounded.ChevronRight,
         contentDescription = contentDescription,
         modifier = modifier
             .size(13.dp)
             .graphicsLayer { rotationZ = rotation },
-        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+        tint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f),
     )
 }
 
@@ -528,18 +682,6 @@ private val WorkDoneIconSize: Dp = 13.5.dp
  */
 internal val LocalOnChatItemExpand = staticCompositionLocalOf<() -> Unit> { {} }
 
-internal val ExpandDownEnter: EnterTransition = fadeIn(tween(160)) + expandVertically(
-    animationSpec = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    ),
-    expandFrom = Alignment.Top,
-)
+internal val ExpandDownEnter: EnterTransition = MotionTokens.ExpandEnter
 
-internal val CollapseUpExit: ExitTransition = fadeOut(tween(120)) + shrinkVertically(
-    animationSpec = spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = Spring.StiffnessMediumLow,
-    ),
-    shrinkTowards = Alignment.Top,
-)
+internal val CollapseUpExit: ExitTransition = MotionTokens.CollapseExit

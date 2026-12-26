@@ -1,5 +1,6 @@
 package io.github.mangi.eta.ui.components.chat
 
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
 import io.github.mangi.eta.ui.model.ThinkingMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
@@ -42,23 +43,6 @@ class AgentWorkStepsTest {
 
         assertEquals(2, steps.size)
         assertTrue(steps.all { it is AgentWorkStep.Single })
-    }
-
-    @Test
-    fun parallelSubagentCallsFormGroupWhileSingleStaysIndividual() {
-        val singleSteps = listOf(tool("s1", "subagent")).toWorkSteps()
-        assertEquals(1, singleSteps.size)
-        assertTrue(singleSteps.single() is AgentWorkStep.Single)
-
-        val parallelSteps = listOf(
-            tool("s1", "subagent", status = ToolActivityStatusUi.Running),
-            tool("s2", "subagent", status = ToolActivityStatusUi.Running),
-        ).toWorkSteps()
-        assertEquals(1, parallelSteps.size)
-        val group = parallelSteps.single() as AgentWorkStep.ToolGroup
-        assertEquals("subagent", group.toolName)
-        assertEquals(listOf("s1", "s2"), group.calls.map { it.id })
-        assertTrue(group.running)
     }
 
     @Test
@@ -109,6 +93,45 @@ class AgentWorkStepsTest {
     @Test
     fun runningToolHasNoOutcome() {
         assertNull(tool("t1", "read_file", status = ToolActivityStatusUi.Running, resultSummary = "x").outcomeLine())
+    }
+
+    @Test
+    fun repeatedTaskListUpdatesCollapseToLatestEntry() {
+        val messages = listOf(
+            tool("task1", AgentTaskListToolCatalog.TOOL_NAME),
+            tool("r1", "read_file"),
+            tool("task2", AgentTaskListToolCatalog.TOOL_NAME),
+            tool("r2", "read_memory"),
+            tool("task3", AgentTaskListToolCatalog.TOOL_NAME),
+        )
+        val steps = messages.toWorkSteps()
+
+        assertEquals(listOf("r1", "r2", "task3"), steps.map { it.key })
+        val summary = messages.workSummary()
+        assertEquals(2, summary.toolCount)
+    }
+
+    @Test
+    fun skippedCallsAreNotCountedAsFailures() {
+        val messages = listOf(
+            tool("t1", "run_command", ToolActivityStatusUi.Skipped, "已因插话跳过"),
+            tool("t2", "run_command", ToolActivityStatusUi.Skipped, "已因插话跳过"),
+            tool("t3", "run_command", ToolActivityStatusUi.Failed, "失败 · boom"),
+        )
+        assertEquals(1, messages.workSummary().failedCount)
+        val group = messages.toWorkSteps().single() as AgentWorkStep.ToolGroup
+        assertEquals(1, group.failedCount)
+        assertEquals(2, group.skippedCount)
+        assertEquals("已因插话跳过", messages.first().outcomeLine())
+    }
+
+    fun workSummaryCountsSingleTaskListWhenNoOtherToolsExist() {
+        val summary = listOf(
+            tool("task1", AgentTaskListToolCatalog.TOOL_NAME),
+            tool("task2", AgentTaskListToolCatalog.TOOL_NAME),
+        ).workSummary()
+
+        assertEquals(1, summary.toolCount)
     }
 
     private fun tool(

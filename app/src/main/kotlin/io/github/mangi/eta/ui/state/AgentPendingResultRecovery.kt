@@ -1,5 +1,7 @@
 package io.github.mangi.eta.ui.state
 
+import io.github.mangi.eta.core.readableErrorMessage
+
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
@@ -10,6 +12,7 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
+import io.github.mangi.eta.ui.model.SteeringMessageState
 import io.github.mangi.eta.ui.model.UserMessageUi
 
 /** 将 Runtime outbox 的结果幂等折叠回 App 会话。 */
@@ -66,22 +69,13 @@ internal object AgentPendingResultRecovery {
                 )), false)
         }
 
-        val interruptedUsage = stateWithSupplements.messages
-            .filterIsInstance<SystemNoticeMessageUi>()
-            .lastOrNull { it.id == interruptedNoticeId(runId) }
-            ?.usage
         val messagesWithResult = stateWithSupplements.messages
             .filterNot { it is SystemNoticeMessageUi && it.id == interruptedNoticeId(runId) }
             .toMutableList()
             .also { messages ->
             val assistantIndex = AgentRunMessageProjector.resultTargetIndex(runId, messages, includeNotices = true)
             val resultId = AgentRunMessageProjector.resultFallbackId(runId, messages)
-            val existingMessage = messages.getOrNull(assistantIndex)
-            val existingAgent = existingMessage as? AgentMessageUi
-            val existingNotice = existingMessage as? SystemNoticeMessageUi
-            val preservedUsage = state.liveTurnUsage?.usage ?: existingAgent?.usage ?: existingNotice?.usage ?: interruptedUsage
-            val preservedSources = existingAgent?.sources.orEmpty()
-            val targetRound = existingAgent
+            val targetRound = (messages.getOrNull(assistantIndex) as? AgentMessageUi)
                 ?.id
                 ?.assistantRound(runId)
             val sameRoundBlocks = targetRound?.let { round ->
@@ -99,19 +93,19 @@ internal object AgentPendingResultRecovery {
                     },
                     isStreaming = false,
                     renderMarkdown = true,
-                    usage = preservedUsage,
-                    sources = preservedSources,
+                    createdAt = (messages.getOrNull(assistantIndex) as? AgentMessageUi)
+                        ?.createdAt
+                        ?.takeIf { it > 0L }
+                        ?: System.currentTimeMillis(),
                 )
                 result.ok -> SystemNoticeMessageUi(
                     id = resultId,
                     code = SystemNoticeCode.EmptyResult,
-                    usage = preservedUsage,
                 )
                 else -> SystemNoticeMessageUi(
                     id = resultId,
                     code = SystemNoticeCode.RuntimeFailed,
-                    detail = result.error,
-                    usage = preservedUsage,
+                    detail = result.error?.let { readableErrorMessage(it, "运行失败，请重试") },
                 )
             }
             if (assistantIndex >= 0) {
@@ -131,7 +125,6 @@ internal object AgentPendingResultRecovery {
                 history = history.state.history,
                 appliedRuntimeRunIds = history.state.appliedRuntimeRunIds,
                 isStreaming = false,
-                liveTurnUsage = null,
             ).let { RoleplayConversationReducer.linkRun(it, runId) },
             alreadyApplied = false,
         )
@@ -153,7 +146,13 @@ internal object AgentPendingResultRecovery {
         supplements.sortedBy { it.index }.forEach { supplement ->
             val id = supplementMessageId(runId, supplement.index)
             if (updated.any { it.id == id }) return@forEach
-            val userMessage = UserMessageUi(id = id, content = supplement.text)
+            val userMessage = UserMessageUi(
+                id = id,
+                content = supplement.text,
+                createdAt = System.currentTimeMillis(),
+                // 恢复路径的插话已进入运行时上下文，按已采纳展示。
+                steeringState = SteeringMessageState.ADOPTED,
+            )
             val assistantIndex = updated.indexOfLast {
                 it is AgentMessageUi &&
                     it.isAssistantForRun(runId) &&

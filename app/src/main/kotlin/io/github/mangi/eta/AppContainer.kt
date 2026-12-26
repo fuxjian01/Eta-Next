@@ -8,9 +8,11 @@ import io.github.mangi.eta.agent.voice.asr.SpeechOssUpload
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.datastore.SettingsDataStore
+import io.github.mangi.eta.data.lore.ContextExtensionsRepository
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
 import io.github.mangi.eta.data.repository.AppearanceSettingsRepository
 import io.github.mangi.eta.data.repository.LinuxEnvironmentSettingsRepository
+import io.github.mangi.eta.agent.mcp.McpStdioProcessPool
 import io.github.mangi.eta.data.repository.McpServerRepository
 import io.github.mangi.eta.data.repository.ProviderRepository
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
@@ -57,15 +59,19 @@ internal class AppContainer(
         agentMemoryRepository.init(appContext)
         providerRepository.init(appContext)
         mcpServerRepository.init(appContext)
+        McpStdioProcessPool.initialize(appContext)
         scheduledTaskRepository.init(appContext)
+        // 世界书 / 正则 / 快捷消息（Maple Code 移植）：只登记文件位置，读取在后台预热。
+        ContextExtensionsRepository.init(appContext)
 
         scheduleBackgroundWarmup()
     }
 
     private fun scheduleBackgroundWarmup() {
+        applicationScope.launch { ContextExtensionsRepository.preload() }
         applicationScope.launch {
-            // 先等 Root 探测结果：启动时与探测抢跑会把无法确认的 root 任务当作运行中。
-            RootAccess.awaitOrRetryIfPreviouslyGranted(appContext)
+            // 先完成 Root 探测再恢复后台命令，避免无法探活的 root 任务在启动阶段被误判或漏判。
+            runCatching { RootAccess.refresh(appContext) }
             TerminalRuntime.backgroundJobs(appContext).resume()
         }
         applicationScope.launch {

@@ -56,6 +56,7 @@ internal data class ScheduledTaskRunContext(
         val triggerDesc = when (triggerSource) {
             ScheduledTaskTriggerSource.SCHEDULE -> "按计划准点自动触发"
             ScheduledTaskTriggerSource.MANUAL -> "由用户手动点击「立即试跑」触发"
+            ScheduledTaskTriggerSource.EVENT -> "由条件工作流事件（充电状态变化或指定通知）自动触发"
             ScheduledTaskTriggerSource.MISFIRE_CATCHUP -> {
                 val scheduledText = scheduledForAt?.let {
                     Instant.ofEpochMilli(it).atZone(zone).format(DATETIME_FORMATTER)

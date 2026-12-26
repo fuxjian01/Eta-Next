@@ -17,6 +17,8 @@ internal object ConversationMemoryPins {
     private class Pin(
         val context: AgentMemoryContext,
         val contextWindow: Int?,
+        val query: String,
+        val budgetChars: Int,
         var knownRevision: String,
     )
 
@@ -27,15 +29,26 @@ internal object ConversationMemoryPins {
     }
 
     @Synchronized
-    fun contextFor(conversationId: String?, snapshot: AgentMemorySnapshot, contextWindow: Int?): AgentMemoryContext {
+    fun contextFor(
+        conversationId: String?,
+        snapshot: AgentMemorySnapshot,
+        contextWindow: Int?,
+        query: String = "",
+        budgetChars: Int = AgentMemoryContextBuilder.DEFAULT_INJECT_BUDGET_CHARS,
+    ): AgentMemoryContext {
         if (conversationId != null) {
             val pin = pins[conversationId]
-            if (pin != null && pin.knownRevision == snapshot.revision && pin.contextWindow == contextWindow) {
+            // 相关要点随本轮问题变化：问题或预算变了就重新检索，相同则沿用快照保缓存。
+            if (pin != null && pin.knownRevision == snapshot.revision &&
+                pin.contextWindow == contextWindow && pin.query == query && pin.budgetChars == budgetChars
+            ) {
                 return pin.context
             }
         }
-        val context = AgentMemoryContextBuilder.build(snapshot, contextWindow)
-        if (conversationId != null) pins[conversationId] = Pin(context, contextWindow, snapshot.revision)
+        val context = AgentMemoryContextBuilder.build(snapshot, contextWindow, query, budgetChars)
+        if (conversationId != null) {
+            pins[conversationId] = Pin(context, contextWindow, query, budgetChars, snapshot.revision)
+        }
         return context
     }
 

@@ -2,9 +2,10 @@ package io.github.mangi.eta.ui.markdown
 
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,17 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Feedback
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Report
+import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -42,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
@@ -62,24 +75,36 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.StatusWarning
+import io.github.mangi.eta.ui.markdown.rich.ChartKind
+import io.github.mangi.eta.ui.markdown.rich.EtaBarChart
+import io.github.mangi.eta.ui.markdown.rich.EtaDocumentCard
+import io.github.mangi.eta.ui.markdown.rich.EtaDonutChart
+import io.github.mangi.eta.ui.markdown.rich.EtaImageGridCard
+import io.github.mangi.eta.ui.markdown.rich.EtaInteractiveUiCard
+import io.github.mangi.eta.ui.markdown.rich.EtaLineChart
+import io.github.mangi.eta.ui.markdown.rich.EtaTaskStatusCard
+import io.github.mangi.eta.ui.markdown.rich.EtaVideoCard
+import io.github.mangi.eta.ui.markdown.rich.MermaidPreviewCard
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.Error2
-import top.yukonga.miuix.kmp.icon.symbol.Feedback2
-import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.QuickNotes
-import top.yukonga.miuix.kmp.icon.symbol.Report
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import top.yukonga.miuix.kmp.glass.GlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.glass.Download
 
 /**
  * 绘制一份已解析的 [MarkdownDocument]。
@@ -227,6 +252,83 @@ private fun MarkdownBlockView(block: MarkdownBlock, scope: MarkdownRenderScope) 
                 .height(0.5.dp)
                 .background(scope.style.ruleColor),
         )
+        is MarkdownMermaid -> DisableSelection {
+            MermaidPreviewCard(
+                spec = block.spec,
+                style = scope.style,
+                isStreamingOpen = block.isStreamingOpen,
+            )
+        }
+        is MarkdownChart -> DisableSelection {
+            when (block.spec.kind) {
+                ChartKind.Bar -> EtaBarChart(spec = block.spec, style = scope.style)
+                ChartKind.Line -> EtaLineChart(spec = block.spec, style = scope.style)
+                ChartKind.Donut -> EtaDonutChart(spec = block.spec, style = scope.style)
+            }
+        }
+        is MarkdownImageGrid -> DisableSelection {
+            EtaImageGridCard(spec = block.spec, style = scope.style)
+        }
+        is MarkdownTaskCard -> DisableSelection {
+            EtaTaskStatusCard(spec = block.spec, style = scope.style)
+        }
+        is MarkdownRichPlaceholder -> DisableSelection {
+            MarkdownRichPlaceholderCard(block = block, style = scope.style)
+        }
+        is MarkdownInteractiveUi -> DisableSelection {
+            EtaInteractiveUiCard(
+                spec = block.spec,
+                blockOffset = block.offset,
+                style = scope.style,
+            )
+        }
+        is MarkdownDocumentCard -> DisableSelection {
+            EtaDocumentCard(
+                spec = block.spec,
+                blockOffset = block.offset,
+                style = scope.style,
+            )
+        }
+        is MarkdownVideoCard -> DisableSelection {
+            EtaVideoCard(
+                spec = block.spec,
+                style = scope.style,
+            )
+        }
+    }
+}
+
+@Composable
+private fun MarkdownRichPlaceholderCard(
+    block: MarkdownRichPlaceholder,
+    style: MarkdownStyle,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .squircleSurface(color = style.codeBackground, cornerRadius = 14.dp)
+            .squircleBorder(width = 0.5.dp, color = style.subtleBorderColor, cornerRadius = 14.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.rich_placeholder_generating, block.kindLabel),
+            style = MiuixTheme.textStyles.footnote1.copy(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+            ),
+            color = style.secondaryColor,
+        )
+        val preview = block.rawPreview.trim()
+        if (preview.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = preview,
+                style = style.code.copy(fontSize = 11.5.sp, lineHeight = 17.sp),
+                color = style.secondaryColor,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
     }
 }
 
@@ -354,7 +456,7 @@ private fun CopyButton(text: String, tint: Color) {
         minHeight = 32.dp,
     ) {
         Icon(
-            painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
+            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
             contentDescription = stringResource(if (copied) R.string.copy_copied else R.string.copy_code),
             modifier = Modifier.size(14.dp),
             tint = if (copied) MiuixTheme.colorScheme.primary else tint,
@@ -426,7 +528,7 @@ private fun MarkdownAlertBlock(block: MarkdownAlert, scope: MarkdownRenderScope)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(
-                painter = rememberSymbolPainter(block.kind.icon),
+                imageVector = block.kind.icon,
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
                 tint = accent,
@@ -448,13 +550,13 @@ private fun MarkdownAlertBlock(block: MarkdownAlert, scope: MarkdownRenderScope)
     }
 }
 
-private val MarkdownAlertKind.icon: VariableSymbol
+private val MarkdownAlertKind.icon: ImageVector
     get() = when (this) {
-        MarkdownAlertKind.Note -> MiuixIcons.Symbol.Info
-        MarkdownAlertKind.Tip -> MiuixIcons.Symbol.QuickNotes
-        MarkdownAlertKind.Important -> MiuixIcons.Symbol.Feedback2
-        MarkdownAlertKind.Warning -> MiuixIcons.Symbol.Error2
-        MarkdownAlertKind.Caution -> MiuixIcons.Symbol.Report
+        MarkdownAlertKind.Note -> Icons.Rounded.Info
+        MarkdownAlertKind.Tip -> Icons.Rounded.Lightbulb
+        MarkdownAlertKind.Important -> Icons.Rounded.Feedback
+        MarkdownAlertKind.Warning -> Icons.Rounded.Warning
+        MarkdownAlertKind.Caution -> Icons.Rounded.Report
     }
 
 private val MarkdownAlertKind.label: Int
@@ -584,29 +686,12 @@ private fun RowScope.ListMarker(
                     .height(lineHeight),
                 contentAlignment = Alignment.CenterStart,
             ) {
-                val checkboxShape = RoundedCornerShape(4.dp)
-                if (item.checked) {
-                    Box(
-                        modifier = Modifier
-                            .size(15.dp)
-                            .clip(checkboxShape)
-                            .background(MiuixTheme.colorScheme.primary, checkboxShape),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
-                            contentDescription = null,
-                            modifier = Modifier.size(11.dp),
-                            tint = MiuixTheme.colorScheme.onPrimary,
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(15.dp)
-                            .border(1.4.dp, style.markerColor, checkboxShape),
-                    )
-                }
+                Icon(
+                    imageVector = if (item.checked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+                    contentDescription = null,
+                    modifier = Modifier.size(17.dp),
+                    tint = if (item.checked) MiuixTheme.colorScheme.primary else style.markerColor,
+                )
             }
         }
         ordered -> Text(
@@ -671,102 +756,185 @@ internal fun listMarkerVisible(
 @Composable
 private fun MarkdownTableBlock(block: MarkdownTable, scope: MarkdownRenderScope) {
     val style = scope.style
+    // 用户要求：所有表格文字水平、垂直居中，线框统一黑色。
     val bodyStyles = remember(style, block.alignments) {
-        block.alignments.map { align -> style.table.copy(textAlign = align.textAlign) }
+        block.alignments.map { style.table.copy(textAlign = TextAlign.Center) }
     }
     val headerStyles = remember(bodyStyles, style.strongColor) {
         bodyStyles.map { it.copy(fontWeight = FontWeight.Bold, color = style.strongColor) }
     }
     var grid by remember { mutableStateOf(TableGrid.Empty) }
-    val borderColor = style.subtleBorderColor
-    val rowLineColor = style.subtleBorderColor
-    val columnLineColor = style.subtleBorderColor.copy(alpha = style.subtleBorderColor.alpha * 0.65f)
+    val borderColor = Color.Black
+    val rowLineColor = Color.Black
+    val columnLineColor = Color.Black
     val headerColor = style.tableHeaderBackground
     val columns = block.header.size
     val rows = remember(block) { listOf(block.header) + block.rows }
-
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val availableWidth = constraints.maxWidth
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
-        ) {
-            Layout(
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scopeCoroutine = androidx.compose.runtime.rememberCoroutineScope()
+    var showDownload by remember { mutableStateOf(false) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val availableWidth = constraints.maxWidth
+            Box(
                 modifier = Modifier
-                    .squircleBorder(width = 0.5.dp, color = borderColor, cornerRadius = 12.dp)
-                    .squircleClip(cornerRadius = 12.dp)
-                    .drawBehind {
-                        val current = grid
-                        val headerHeight = current.rowHeights.firstOrNull() ?: return@drawBehind
-                        drawRect(headerColor, size = Size(size.width, headerHeight.toFloat()))
-                        val stroke = 0.5.dp.toPx()
-                        var y = 0f
-                        current.rowHeights.dropLast(1).forEach { height ->
-                            y += height
-                            drawLine(rowLineColor, Offset(0f, y), Offset(size.width, y), stroke)
-                        }
-                        var x = 0f
-                        current.columnWidths.dropLast(1).forEach { width ->
-                            x += width
-                            drawLine(columnLineColor, Offset(x, 0f), Offset(x, size.height), stroke)
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+            ) {
+                Layout(
+                    modifier = Modifier
+                        .squircleBorder(width = 1.dp, color = borderColor, cornerRadius = 12.dp)
+                        .squircleClip(cornerRadius = 12.dp)
+                        .drawBehind {
+                            val current = grid
+                            val headerHeight = current.rowHeights.firstOrNull() ?: return@drawBehind
+                            drawRect(headerColor, size = Size(size.width, headerHeight.toFloat()))
+                            val stroke = 1.dp.toPx()
+                            var y = 0f
+                            current.rowHeights.dropLast(1).forEach { height ->
+                                y += height
+                                drawLine(rowLineColor, Offset(0f, y), Offset(size.width, y), stroke)
+                            }
+                            var x = 0f
+                            current.columnWidths.dropLast(1).forEach { width ->
+                                x += width
+                                drawLine(columnLineColor, Offset(x, 0f), Offset(x, size.height), stroke)
+                            }
+                        },
+                    content = {
+                        rows.forEachIndexed { rowIndex, row ->
+                            row.forEachIndexed { column, cell ->
+                                MarkdownText(
+                                    block = cell,
+                                    style = if (rowIndex == 0) headerStyles[column] else bodyStyles[column],
+                                    scope = scope,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    maxInlineMathWidth = TableMaxColumnWidth - 24.dp,
+                                )
+                            }
                         }
                     },
-                content = {
-                    rows.forEachIndexed { rowIndex, row ->
-                        row.forEachIndexed { column, cell ->
-                            MarkdownText(
-                                block = cell,
-                                style = if (rowIndex == 0) headerStyles[column] else bodyStyles[column],
-                                scope = scope,
-                                // 单元格以固定宽度测量，不需要 fill；fill 会干扰列宽的固有尺寸查询。
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                                maxInlineMathWidth = TableMaxColumnWidth - 24.dp,
-                            )
-                        }
+                ) { measurables, _ ->
+                    val rowCount = measurables.size / columns
+                    val minWidth = TableMinColumnWidth.roundToPx()
+                    val maxWidth = TableMaxColumnWidth.roundToPx()
+                    val widths = IntArray(columns) { column ->
+                        (0 until rowCount).maxOf { row ->
+                            measurables[row * columns + column].maxIntrinsicWidth(Constraints.Infinity)
+                        }.coerceIn(minWidth, maxWidth)
                     }
-                },
-            ) { measurables, _ ->
-                val rowCount = measurables.size / columns
-                val minWidth = TableMinColumnWidth.roundToPx()
-                val maxWidth = TableMaxColumnWidth.roundToPx()
-                val widths = IntArray(columns) { column ->
-                    (0 until rowCount).maxOf { row ->
-                        measurables[row * columns + column].maxIntrinsicWidth(Constraints.Infinity)
-                    }.coerceIn(minWidth, maxWidth)
-                }
-                val natural = widths.sum()
-                if (natural in 1 until availableWidth) {
-                    val extra = availableWidth - natural
-                    var assigned = 0
-                    for (column in 0 until columns) {
-                        val share = if (column == columns - 1) {
-                            extra - assigned
-                        } else {
-                            (extra.toLong() * widths[column] / natural).toInt()
-                        }
-                        widths[column] += share
-                        assigned += share
-                    }
-                }
-                val placeables = measurables.mapIndexed { index, measurable ->
-                    measurable.measure(Constraints.fixedWidth(widths[index % columns]))
-                }
-                val heights = IntArray(rowCount) { row ->
-                    (0 until columns).maxOf { column -> placeables[row * columns + column].height }
-                }
-                val next = TableGrid(widths.toList(), heights.toList())
-                if (next != grid) grid = next
-                layout(widths.sum(), heights.sum()) {
-                    var y = 0
-                    for (row in 0 until rowCount) {
-                        var x = 0
+                    val natural = widths.sum()
+                    if (natural in 1 until availableWidth) {
+                        val extra = availableWidth - natural
+                        var assigned = 0
                         for (column in 0 until columns) {
-                            placeables[row * columns + column].place(x, y)
-                            x += widths[column]
+                            val share = if (column == columns - 1) {
+                                extra - assigned
+                            } else {
+                                (extra.toLong() * widths[column] / natural).toInt()
+                            }
+                            widths[column] += share
+                            assigned += share
                         }
-                        y += heights[row]
                     }
+                    val placeables = measurables.mapIndexed { index, measurable ->
+                        measurable.measure(Constraints.fixedWidth(widths[index % columns]))
+                    }
+                    val heights = IntArray(rowCount) { row ->
+                        (0 until columns).maxOf { column -> placeables[row * columns + column].height }
+                    }
+                    val next = TableGrid(widths.toList(), heights.toList())
+                    if (next != grid) grid = next
+                    layout(widths.sum(), heights.sum()) {
+                        var y = 0
+                        for (row in 0 until rowCount) {
+                            var x = 0
+                            for (column in 0 until columns) {
+                                val placeable = placeables[row * columns + column]
+                                // 上下居中：在行高内垂直居中放置单元格。
+                                placeable.place(x, y + (heights[row] - placeable.height) / 2)
+                                x += widths[column]
+                            }
+                            y += heights[row]
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(32.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { showDownload = true },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Glass.Download,
+                    contentDescription = "下载表格",
+                    modifier = Modifier.size(18.dp),
+                    tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                )
+            }
+        }
+    }
+
+    if (showDownload) {
+        GlassDialog(
+            show = true,
+            backdrop = null,
+            title = "下载表格",
+            summary = "选择保存白底黑字截图，或导出原始表格数据。",
+            onDismissRequest = { showDownload = false },
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                GlassDialogButton(
+                    onClick = {
+                        showDownload = false
+                        scopeCoroutine.launch(Dispatchers.IO) {
+                            val name = "table-${System.currentTimeMillis()}.png"
+                            val ok = saveTableToDownloads(context, name, "image/png") { output ->
+                                renderTableBitmap(context, rows).compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+                            }
+                            withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (ok) "已保存到 Download/$name" else "表格截图保存失败",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                    role = GlassDialogButtonRole.Primary,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("保存截图", style = MiuixTheme.textStyles.button)
+                }
+                Spacer(Modifier.height(8.dp))
+                GlassDialogButton(
+                    onClick = {
+                        showDownload = false
+                        scopeCoroutine.launch(Dispatchers.IO) {
+                            val name = "table-${System.currentTimeMillis()}.html"
+                            val ok = saveTableToDownloads(context, name, "text/html") { output ->
+                                output.bufferedWriter().use { writer -> writer.write(tableHtml(rows)) }
+                            }
+                            withContext(Dispatchers.Main) {
+                                android.widget.Toast.makeText(
+                                    context,
+                                    if (ok) "已保存到 Download/$name" else "表格数据导出失败",
+                                    android.widget.Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                    role = GlassDialogButtonRole.Normal,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("下载原始数据", style = MiuixTheme.textStyles.button)
                 }
             }
         }
@@ -790,3 +958,138 @@ private val MarkdownColumnAlign.textAlign: TextAlign
 
 private val TableMinColumnWidth = 72.dp
 private val TableMaxColumnWidth = 260.dp
+
+
+private fun saveTableToDownloads(
+    context: android.content.Context,
+    fileName: String,
+    mimeType: String,
+    write: (java.io.OutputStream) -> Unit,
+): Boolean = runCatching {
+    val resolver = context.contentResolver
+    val values = android.content.ContentValues().apply {
+        put(android.provider.MediaStore.Downloads.DISPLAY_NAME, fileName)
+        put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeType)
+        put(android.provider.MediaStore.Downloads.RELATIVE_PATH, android.os.Environment.DIRECTORY_DOWNLOADS)
+        put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
+    }
+    val uri = resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        ?: return@runCatching false
+    resolver.openOutputStream(uri)?.use(write) ?: return@runCatching false
+    values.clear()
+    values.put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
+    resolver.update(uri, values, null, null)
+    true
+}.getOrDefault(false)
+
+private fun csvCell(value: String): String {
+    val escaped = value.replace("\"", "\"\"")
+    return if (escaped.any { it == ',' || it == '"' || it == '\n' }) "\"$escaped\"" else escaped
+}
+
+/** 用 Android Canvas 重绘白底黑字表格，保证导出的截图与页面数据一致且完整。 */
+private fun renderTableBitmap(
+    context: android.content.Context,
+    rows: List<List<MarkdownTableCell>>,
+): android.graphics.Bitmap {
+    val density = context.resources.displayMetrics.density
+    val paddingX = 12f * density
+    val paddingY = 9f * density
+    val baseTextSize = 14f * density
+    val minColumn = 72f * density
+    val maxColumn = 300f * density
+    val columns = rows.maxOfOrNull { it.size } ?: 0
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        textSize = baseTextSize
+    }
+    // 先按最长内容与上限确定列宽，再把超宽文本按字符换行，保证截图完整不裁切。
+    val columnWidths = FloatArray(columns)
+    for (column in 0 until columns) {
+        var widest = 0f
+        rows.forEach { row ->
+            val text = row.getOrNull(column)?.text?.text.orEmpty()
+            widest = maxOf(widest, paint.measureText(text))
+        }
+        columnWidths[column] = (widest + paddingX * 2f).coerceIn(minColumn, maxColumn)
+    }
+    val wrappedRows = rows.map { row ->
+        (0 until columns).map { column ->
+            val text = row.getOrNull(column)?.text?.text.orEmpty()
+            wrapText(paint, text.ifEmpty { " " }, columnWidths[column] - paddingX * 2f)
+        }
+    }
+    val lineHeight = baseTextSize * 1.35f
+    val rowHeights = wrappedRows.map { cells ->
+        val maxLines = cells.maxOfOrNull { it.size } ?: 1
+        maxLines * lineHeight + paddingY * 2f
+    }
+    val totalWidth = columnWidths.sum().toInt().coerceAtLeast(1)
+    val totalHeight = rowHeights.sum().toInt().coerceAtLeast(1)
+    val bitmap = android.graphics.Bitmap.createBitmap(totalWidth, totalHeight, android.graphics.Bitmap.Config.ARGB_8888)
+    val canvas = android.graphics.Canvas(bitmap)
+    canvas.drawColor(android.graphics.Color.WHITE)
+    val linePaint = android.graphics.Paint().apply {
+        color = android.graphics.Color.BLACK
+        strokeWidth = 1f * density
+        style = android.graphics.Paint.Style.STROKE
+    }
+    var y = 0f
+    wrappedRows.forEachIndexed { rowIndex, cells ->
+        paint.typeface = if (rowIndex == 0) android.graphics.Typeface.DEFAULT_BOLD else android.graphics.Typeface.DEFAULT
+        paint.textSize = baseTextSize
+        val rowHeight = rowHeights[rowIndex]
+        var x = 0f
+        for (column in 0 until columns) {
+            val width = columnWidths[column]
+            val lines = cells[column]
+            val totalTextHeight = lines.size * lineHeight
+            var baseline = y + (rowHeight - totalTextHeight) / 2f - (paint.descent() + paint.ascent()) / 2f + lineHeight
+            for (line in lines) {
+                val textWidth = paint.measureText(line)
+                // 水平居中：按实际文字宽度计算起点，而不是从单元格左内边距起绘。
+                canvas.drawText(line, x + (width - textWidth) / 2f, baseline, paint)
+                baseline += lineHeight
+            }
+            canvas.drawRect(x, y, x + width, y + rowHeight, linePaint)
+            x += width
+        }
+        y += rowHeight
+    }
+    return bitmap
+}
+
+private fun wrapText(paint: android.graphics.Paint, text: String, maxWidth: Float): List<String> {
+    if (text.isEmpty()) return listOf("")
+    if (paint.measureText(text) <= maxWidth) return listOf(text)
+    val lines = mutableListOf<String>()
+    var start = 0
+    while (start < text.length) {
+        val count = paint.breakText(text, start, text.length, true, maxWidth, null)
+        if (count <= 0) break
+        lines += text.substring(start, start + count)
+        start += count
+    }
+    return lines.ifEmpty { listOf(text) }
+}
+
+private fun tableHtml(rows: List<List<MarkdownTableCell>>): String = buildString {
+    append("<!doctype html><html><head><meta charset=\"utf-8\">")
+    append("<style>table{border-collapse:collapse;margin:16px auto;}")
+    append("td,th{border:1px solid #000;padding:8px 12px;text-align:center;vertical-align:middle;}")
+    append("th{font-weight:700;}</style></head><body><table>")
+    rows.forEachIndexed { index, row ->
+        append("<tr>")
+        row.forEach { cell ->
+            val tag = if (index == 0) "th" else "td"
+            append("<$tag>").append(htmlEscape(cell.text.text)).append("</$tag>")
+        }
+        append("</tr>")
+    }
+    append("</table></body></html>")
+}
+
+private fun htmlEscape(value: String): String = value
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")

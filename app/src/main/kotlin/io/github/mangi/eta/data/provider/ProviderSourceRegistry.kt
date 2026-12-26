@@ -25,6 +25,7 @@ internal object ProviderSourceRegistry {
         ProviderSourceTypes.SILICONFLOW,
         ProviderSourceTypes.OPENROUTER,
         ProviderSourceTypes.MISTRAL,
+        ProviderSourceTypes.META_MUSE,
     )
 
     fun normalize(sourceType: String?): String {
@@ -89,15 +90,13 @@ internal object ProviderSourceRegistry {
             BuiltinProviders.ANTHROPIC_ID -> ProviderSourceTypes.ANTHROPIC
             BuiltinProviders.BAILIAN_ID -> ProviderSourceTypes.BAILIAN
             BuiltinProviders.DEEPSEEK_ID -> ProviderSourceTypes.DEEPSEEK
-            BuiltinProviders.VOLCENGINE_ID -> ProviderSourceTypes.VOLCENGINE
-            BuiltinProviders.ZHIPU_ID -> ProviderSourceTypes.ZHIPU
-            BuiltinProviders.HUNYUAN_ID -> ProviderSourceTypes.HUNYUAN
             BuiltinProviders.KIMI_ID -> ProviderSourceTypes.MOONSHOT
             BuiltinProviders.MIMO_ID -> ProviderSourceTypes.MIMO
             BuiltinProviders.MINIMAX_ID -> ProviderSourceTypes.MINIMAX
             BuiltinProviders.STEPFUN_ID -> ProviderSourceTypes.STEPFUN
             BuiltinProviders.SILICONFLOW_ID -> ProviderSourceTypes.SILICONFLOW
             BuiltinProviders.OPENROUTER_ID -> ProviderSourceTypes.OPENROUTER
+            BuiltinProviders.MUSE_ID -> ProviderSourceTypes.META_MUSE
             else -> null
         }
 
@@ -124,6 +123,7 @@ internal object ProviderSourceRegistry {
             httpUrl.host == "api.siliconflow.cn" -> ProviderSourceTypes.SILICONFLOW
             httpUrl.host == "openrouter.ai" -> ProviderSourceTypes.OPENROUTER
             httpUrl.host == "api.mistral.ai" -> ProviderSourceTypes.MISTRAL
+            httpUrl.host == "api.meta.ai" -> ProviderSourceTypes.META_MUSE
             else -> null
         }
     }

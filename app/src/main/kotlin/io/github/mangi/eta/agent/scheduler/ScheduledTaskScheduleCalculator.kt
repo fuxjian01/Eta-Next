@@ -116,6 +116,27 @@ internal object ScheduledTaskScheduleCalculator {
                 val parsed = parseCron(schedule.cronExpression) ?: return null
                 findNextCronOccurrence(parsed, afterMs, zone, quietHours)
             }
+            // 事件型触发（充电/通知）不排闹钟，nextRunAt 恒为 null，由事件分发器唤醒。
+            ScheduledTaskTriggerKind.CHARGING_CONNECTED,
+            ScheduledTaskTriggerKind.CHARGING_DISCONNECTED,
+            ScheduledTaskTriggerKind.NOTIFICATION,
+            ScheduledTaskTriggerKind.BATTERY_LOW,
+            ScheduledTaskTriggerKind.BATTERY_OKAY,
+            ScheduledTaskTriggerKind.BATTERY_FULL,
+            ScheduledTaskTriggerKind.SCREEN_ON,
+            ScheduledTaskTriggerKind.SCREEN_OFF,
+            ScheduledTaskTriggerKind.USER_PRESENT,
+            ScheduledTaskTriggerKind.HEADSET_CONNECTED,
+            ScheduledTaskTriggerKind.HEADSET_DISCONNECTED,
+            ScheduledTaskTriggerKind.WIFI_CONNECTED,
+            ScheduledTaskTriggerKind.WIFI_DISCONNECTED,
+            ScheduledTaskTriggerKind.BLUETOOTH_ON,
+            ScheduledTaskTriggerKind.BLUETOOTH_OFF,
+            ScheduledTaskTriggerKind.AIRPLANE_ON,
+            ScheduledTaskTriggerKind.AIRPLANE_OFF,
+            ScheduledTaskTriggerKind.DND_ON,
+            ScheduledTaskTriggerKind.DND_OFF,
+            ScheduledTaskTriggerKind.APP_OPENED -> null
         }
     }
 
@@ -185,6 +206,37 @@ internal object ScheduledTaskScheduleCalculator {
                         )
                     else -> null
                 }
+            }
+            ScheduledTaskTriggerKind.CHARGING_CONNECTED,
+            ScheduledTaskTriggerKind.CHARGING_DISCONNECTED,
+            ScheduledTaskTriggerKind.BATTERY_LOW,
+            ScheduledTaskTriggerKind.BATTERY_OKAY,
+            ScheduledTaskTriggerKind.BATTERY_FULL,
+            ScheduledTaskTriggerKind.SCREEN_ON,
+            ScheduledTaskTriggerKind.SCREEN_OFF,
+            ScheduledTaskTriggerKind.USER_PRESENT,
+            ScheduledTaskTriggerKind.HEADSET_CONNECTED,
+            ScheduledTaskTriggerKind.HEADSET_DISCONNECTED,
+            ScheduledTaskTriggerKind.WIFI_CONNECTED,
+            ScheduledTaskTriggerKind.WIFI_DISCONNECTED,
+            ScheduledTaskTriggerKind.BLUETOOTH_ON,
+            ScheduledTaskTriggerKind.BLUETOOTH_OFF,
+            ScheduledTaskTriggerKind.AIRPLANE_ON,
+            ScheduledTaskTriggerKind.AIRPLANE_OFF,
+            ScheduledTaskTriggerKind.DND_ON,
+            ScheduledTaskTriggerKind.DND_OFF -> null
+            ScheduledTaskTriggerKind.APP_OPENED -> {
+                if (schedule.notificationPackage.isBlank()) {
+                    "请填写要监听的应用包名"
+                } else null
+            }
+            ScheduledTaskTriggerKind.NOTIFICATION -> {
+                if (schedule.notificationPackage.isBlank() && schedule.notificationKeyword.isBlank()) {
+                    AppStrings.get(
+                        R.string.scheduled_error_notification_target_required,
+                        "应用包名和关键词至少填一个",
+                    )
+                } else null
             }
         }
     }
@@ -303,6 +355,39 @@ internal object ScheduledTaskScheduleCalculator {
                 }
             }
             ScheduledTaskTriggerKind.INTERVAL -> formatInterval(schedule.intervalMinutes)
+            ScheduledTaskTriggerKind.CHARGING_CONNECTED ->
+                AppStrings.get(R.string.scheduled_schedule_charging_connected, "开始充电时")
+            ScheduledTaskTriggerKind.CHARGING_DISCONNECTED ->
+                AppStrings.get(R.string.scheduled_schedule_charging_disconnected, "断开充电时")
+            ScheduledTaskTriggerKind.NOTIFICATION -> {
+                val keyword = schedule.notificationKeyword.trim()
+                if (keyword.isNotEmpty()) {
+                    AppStrings.get(
+                        R.string.scheduled_schedule_notification_keyword,
+                        "通知含「%1\$s」时",
+                        keyword,
+                    )
+                } else {
+                    AppStrings.get(R.string.scheduled_schedule_notification, "收到指定通知时")
+                }
+            }
+            ScheduledTaskTriggerKind.BATTERY_LOW -> "电量低时"
+            ScheduledTaskTriggerKind.BATTERY_OKAY -> "电量恢复时"
+            ScheduledTaskTriggerKind.BATTERY_FULL -> "充满电时"
+            ScheduledTaskTriggerKind.SCREEN_ON -> "亮屏时"
+            ScheduledTaskTriggerKind.SCREEN_OFF -> "熄屏时"
+            ScheduledTaskTriggerKind.USER_PRESENT -> "解锁时"
+            ScheduledTaskTriggerKind.HEADSET_CONNECTED -> "耳机插入时"
+            ScheduledTaskTriggerKind.HEADSET_DISCONNECTED -> "耳机拔出时"
+            ScheduledTaskTriggerKind.WIFI_CONNECTED -> "WiFi 连接时"
+            ScheduledTaskTriggerKind.WIFI_DISCONNECTED -> "WiFi 断开时"
+            ScheduledTaskTriggerKind.BLUETOOTH_ON -> "蓝牙开启时"
+            ScheduledTaskTriggerKind.BLUETOOTH_OFF -> "蓝牙关闭时"
+            ScheduledTaskTriggerKind.AIRPLANE_ON -> "飞行模式开启时"
+            ScheduledTaskTriggerKind.AIRPLANE_OFF -> "飞行模式关闭时"
+            ScheduledTaskTriggerKind.DND_ON -> "勿扰开启时"
+            ScheduledTaskTriggerKind.DND_OFF -> "勿扰关闭时"
+            ScheduledTaskTriggerKind.APP_OPENED -> "指定应用打开时"
             ScheduledTaskTriggerKind.CRON -> {
                 val expr = schedule.cronExpression.trim().ifBlank {
                     AppStrings.get(R.string.scheduled_cron_unset, "未配置")

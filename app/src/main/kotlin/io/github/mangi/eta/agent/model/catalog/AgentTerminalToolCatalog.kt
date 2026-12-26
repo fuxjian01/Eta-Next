@@ -16,9 +16,12 @@ internal object AgentTerminalToolCatalog {
                     "已知文件的读写、编辑和搜索优先使用对应文件工具。",
                 parameters = parameters(
                     commandProperties()
-                        .put("action", action("exec", "open", "close", "check_root")
+                        .put("action", action("exec", "open", "close", "check_root", "build", "build_status")
                             .put("description", "默认 exec 执行命令；open 创建持久 Shell；close 关闭会话；check_root 用固定的 su -c 'id -u' 检测并更新 Root 授权，不需要 command，可能显示系统授权请求。"))
-                        .put("session_id", text("open 返回的会话 ID。exec 沿用会话的目录、环境和身份；切换目录请在会话中执行 cd。")),
+                        .put("session_id", text("open 返回的会话 ID。exec 沿用会话的目录、环境和身份；切换目录请在会话中执行 cd。"))
+                        .put("project_path", text("action=build 必填：Linux 内项目路径。软件层自动跑预检→环境固定→编译→对齐签名→门禁→落盘，不调模型；完成通知后 action=build_status 读结果表验收。"))
+                        .put("gradle_task", text("action=build 可选：Gradle 任务，默认 :app:assembleRelease。"))
+                        .put("job_id", text("action=build_status 使用：build 返回的 job_id。")),
                 ),
             ),
         )
@@ -61,11 +64,11 @@ internal object AgentTerminalToolCatalog {
     }
 
     private fun executionProperties(): JSONObject = JSONObject()
-        .put("environment", text("执行环境（默认 android；开发/脚本/包管理/Linux 路径传 linux）。")
+        .put("environment", text("执行环境（默认 android）：操作 Android 系统/应用/设备状态用 android；Git、写代码、运行 Python/Node 脚本、jq/rg/curl、包管理与 APK 分析请显式传 linux。工作区与共享目录在两端映射同一物理文件夹，按命令性质选环境并使用对应路径。")
             .put("enum", JSONArray(listOf("android", "linux"))))
-        .put("identity", text("可选宿主身份（android 已授 Root 默认 root，否则 user；linux 模拟 root 无宿主特权）。")
+        .put("identity", text("可选的宿主执行身份；Android 已确认 Root 授权时默认 root，否则 user。已授权时无需先尝试 user 或重复检测；显式 user 使用 Next App UID。Linux 内模拟 root 不提供 Android 特权。")
             .put("enum", JSONArray(listOf("user", "root"))))
-        .put("cwd", text("可选工作目录，默认当前环境工作区。"))
+        .put("cwd", text("可选工作目录；省略时使用当前环境默认工作区，相对路径也以默认工作区为基准。cwd 写成另一环境的路径时会自动换算（如 linux 终端传 Android 工作区宿主目录）；command 字符串内的路径不会改写，必须写目标环境内的路径。"))
 
     private fun commandProperties(): JSONObject = executionProperties()
         .put("command", text("要执行的命令，使用实际环境支持的 Shell 语法。"))

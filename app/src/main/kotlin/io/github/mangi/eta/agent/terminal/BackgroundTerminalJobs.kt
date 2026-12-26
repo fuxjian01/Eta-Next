@@ -17,7 +17,6 @@ internal class BackgroundTerminalJobs(
     private val releaseLease: () -> Unit = {},
     private val onCompleted: (DetachedTask) -> Unit = {},
     private val completionNotificationsEnabled: () -> Boolean = { true },
-    /** 可观测的运行中任务变化时回调，用于前台通知展示；只在任务集合变化时触发。 */
     private val onActiveChanged: (List<DetachedTask>) -> Unit = {},
     private val rootAvailable: () -> Boolean = { TerminalRuntime.rootAvailable },
 ) : AutoCloseable {

@@ -6,6 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,10 +22,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,10 +36,9 @@ import io.github.mangi.eta.data.model.McpAuthorizationType
 import io.github.mangi.eta.data.model.McpOAuthCredential
 import io.github.mangi.eta.ui.components.ChoiceChip
 import io.github.mangi.eta.ui.components.DialogActions
-import io.github.mangi.eta.ui.components.SecretVisibilityToggleButton
 import io.github.mangi.eta.ui.components.SecureTextField
 import io.github.mangi.eta.ui.components.glassOverlayTextFieldColors
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
@@ -48,10 +46,6 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassTextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.CollapseList
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private val OAuthAsciiKeyboardOptions = KeyboardOptions(
@@ -121,9 +115,7 @@ internal fun McpOAuthAdvancedFields(
                 color = MiuixTheme.colorScheme.primary,
             )
             Icon(
-                painter = rememberSymbolPainter(
-                    if (expanded) MiuixIcons.Symbol.CollapseList else MiuixIcons.Symbol.ExpandList,
-                ),
+                imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
                 tint = MiuixTheme.colorScheme.primary,
@@ -152,7 +144,6 @@ private fun McpOAuthOverrideInputs(
     scopeState: TextFieldState,
     enabled: Boolean,
 ) {
-    var secretVisible by remember { mutableStateOf(false) }
     GlassTextField(
         state = clientIdState,
         lineLimits = TextFieldLineLimits.SingleLine,
@@ -161,20 +152,13 @@ private fun McpOAuthOverrideInputs(
         enabled = enabled,
         modifier = Modifier.fillMaxWidth(),
     )
+    // Next 的 SecureTextField 尚无可见性切换与键盘选项参数，密钥始终遮蔽显示
     SecureTextField(
         state = clientSecretState,
         label = stringResource(R.string.mcp_oauth_client_secret_optional),
         colors = glassOverlayTextFieldColors(),
-        keyboardOptions = OAuthAsciiKeyboardOptions,
         enabled = enabled,
-        visible = secretVisible,
-        trailingIcon = {
-            SecretVisibilityToggleButton(
-                visible = secretVisible,
-                enabled = enabled,
-                onToggle = { secretVisible = !secretVisible },
-            )
-        },
+        visible = false,
         modifier = Modifier.fillMaxWidth(),
     )
     GlassTextField(

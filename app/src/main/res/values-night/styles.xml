@@ -1,14 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.Eta" parent="@android:style/Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#FF000000</item>
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowActionBar">false</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLightNavigationBar">false</item>
-        <item name="android:windowSplashScreenBackground">#FF000000</item>
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/avd_splash_mascot</item>
-        <item name="android:windowSplashScreenBehavior">icon_preferred</item>
     </style>
 
     <style name="Theme.EtaVoiceAssistBridge" parent="@android:style/Theme.Material.NoActionBar">
@@ -23,5 +19,9 @@
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowSoftInputMode">adjustNothing</item>
+    </style>
+    <!-- All-in 面板：实底窗口背景防透明闪屏（1.5.3） -->
+    <style name="Theme.Next.AllInPanel" parent="@style/Theme.Eta">
+        <item name="android:windowBackground">#000000</item>
     </style>
 </resources>

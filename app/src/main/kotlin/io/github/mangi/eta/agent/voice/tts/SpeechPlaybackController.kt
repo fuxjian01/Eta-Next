@@ -6,6 +6,7 @@ import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import java.io.Closeable
 import kotlinx.coroutines.CancellationException
@@ -30,7 +31,46 @@ import io.github.mangi.eta.agent.voice.audio.SpeechSegmentFade
 import io.github.mangi.eta.agent.voice.audio.speechFailure
 import io.github.mangi.eta.agent.voice.audio.validateSpeechSettings
 
-internal data class SpeechPlaybackState(val messageId: String? = null, val loading: Boolean = false, val error: String? = null)
+internal data class SpeechPlaybackState(
+    val messageId: String? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+    /** 长按连播进行中；[queuePosition] 为当前条在队列中的序号（从 1 起），[queueMessageIds] 为整队顺序。 */
+    val queueActive: Boolean = false,
+    val queuePosition: Int = 0,
+    val queueTotal: Int = 0,
+    val queueMessageIds: List<String> = emptyList(),
+)
+
+/** 连播队列中的一条 AI 回复（正文为原始 Markdown，朗读前统一经 [SpeechText.readable] 清洗）。 */
+internal data class SpeechQueueEntry(val messageId: String, val text: String)
+
+/** 从 [messageId] 起截取本会话 AI 回复队列；会话快照里找不到该条时只播这一条。 */
+internal fun speechQueueFrom(
+    answers: List<SpeechQueueEntry>,
+    messageId: String,
+    fallbackText: String,
+): List<SpeechQueueEntry> {
+    val start = answers.indexOfFirst { it.messageId == messageId }
+    if (start < 0) return listOf(SpeechQueueEntry(messageId, fallbackText))
+    // 首条用按键处最新正文，避免快照落后于刚编辑/刚完成的内容。
+    return answers.drop(start).mapIndexed { index, entry ->
+        if (index == 0) entry.copy(text = fallbackText) else entry
+    }.filter { it.text.isNotBlank() }
+}
+
+/**
+ * 连播期间会话是否出现了新消息：以开播时的消息 id 顺序为基线，
+ * 基线之后追加了新 id（新发送/新回复/重新生成）或基线消息已整体不在列表里（切换会话）都算打断；
+ * 向前加载更早历史只是往头部补 id，不打断。
+ */
+internal fun speechQueueInterrupted(baselineIds: List<String>, currentIds: List<String>): Boolean {
+    if (baselineIds.isEmpty()) return false
+    val baseline = baselineIds.toSet()
+    val lastBaselineIndex = currentIds.indexOfLast { it in baseline }
+    if (lastBaselineIndex < 0) return true
+    return currentIds.drop(lastBaselineIndex + 1).any { it !in baseline }
+}
 
 internal class SpeechPlaybackController(
     private val context: Context,
@@ -50,11 +90,87 @@ internal class SpeechPlaybackController(
     private var output: SpeechAudioOutput? = null
     private var lease: SpeechAudioLease? = null
     private var playbackActive = false
+    // 当前会话快照（聊天页随消息变化上报）：连播取队列、新消息打断都以它为准。
+    private var sessionAnswers: List<SpeechQueueEntry> = emptyList()
+    private var sessionMessageIds: List<String> = emptyList()
+    private var queueBaselineIds: List<String> = emptyList()
+    // 2.2.0 长按自动跟播：从当前条往后播，后续新完成的 AI 回复自动续播，
+    // 不重读整条会话；再点任意朗读键 stop() 退出跟播。
+    private var followMode = false
+    private var followKnownAnswerIds: Set<String> = emptySet()
+
+    /**
+     * 聊天页上报当前会话：[answers] 为已完成的 AI 回复（不含思考/工具/用户消息），
+     * [messageIds] 为全部消息 id 顺序。连播中出现新消息或切换会话时立即打断。
+     */
+    fun updateSession(answers: List<SpeechQueueEntry>, messageIds: List<String>) {
+        sessionAnswers = answers
+        sessionMessageIds = messageIds
+        if (followMode) {
+            val fresh = answers.filter { it.messageId !in followKnownAnswerIds }
+            if (fresh.isNotEmpty()) {
+                followKnownAnswerIds = followKnownAnswerIds + fresh.map { it.messageId }
+                // 正在播时新回复先记账，播完由 play 收尾处续播；空闲直接播。
+                if (!mutableState.value.queueActive && job?.isActive != true) {
+                    play(fresh, queue = true, null, null)
+                }
+            }
+            return
+        }
+        if (mutableState.value.queueActive && speechQueueInterrupted(queueBaselineIds, messageIds)) {
+            stop()
+        }
+    }
 
     fun speak(messageId: String, text: String, settings: SpeechSettings? = null, credentials: SpeechCredentials? = null) {
-        stop()
+        play(listOf(SpeechQueueEntry(messageId, text)), queue = false, settings, credentials)
+    }
+
+    /** 长按自动跟播：从 [messageId] 起播后续回复，之后新回复自动续播。 */
+    fun speakQueueFrom(
+        messageId: String,
+        text: String,
+        settings: SpeechSettings? = null,
+        credentials: SpeechCredentials? = null,
+    ) {
+        followMode = true
+        followKnownAnswerIds = sessionAnswers.map { it.messageId }.toSet()
+        play(speechQueueFrom(sessionAnswers, messageId, text), queue = true, settings, credentials)
+    }
+
+    fun speakQueue(
+        entries: List<SpeechQueueEntry>,
+        settings: SpeechSettings? = null,
+        credentials: SpeechCredentials? = null,
+    ) {
+        play(entries.filter { it.text.isNotBlank() }, queue = true, settings, credentials)
+    }
+
+    /**
+     * 单条与连播共用同一条管线：设置/凭据、音频租约与焦点整队只取一次，
+     * 云端整队共用一个 PCM 输出逐条合成播放，系统 TTS 逐条走引擎；逐条推进状态供按键显示。
+     * 连播中纯代码/表格/链接的回复清洗后为空则跳过，超长回复分片续播不截断；
+     * 单条保持原有报错。合成失败整队停止并报错，不静默跳条。
+     */
+    private fun play(
+        entries: List<SpeechQueueEntry>,
+        queue: Boolean,
+        settings: SpeechSettings?,
+        credentials: SpeechCredentials?,
+    ) {
+        if (entries.isEmpty()) return
+        stopInternal()
         val session = generation
-        mutableState.value = SpeechPlaybackState(messageId, loading = true)
+        queueBaselineIds = sessionMessageIds
+        fun stateFor(index: Int, loading: Boolean) = SpeechPlaybackState(
+            messageId = entries[index].messageId,
+            loading = loading,
+            queueActive = queue,
+            queuePosition = if (queue) index + 1 else 0,
+            queueTotal = if (queue) entries.size else 0,
+            queueMessageIds = if (queue) entries.map { it.messageId } else emptyList(),
+        )
+        mutableState.value = stateFor(0, loading = true)
         job = scope.launch(Dispatchers.Main.immediate) {
             try {
                 lease = SpeechAudioLease(context, interruptOnScreenOff) { stop() }.also { it.acquire(playback = false) }
@@ -62,30 +178,72 @@ internal class SpeechPlaybackController(
                 val rawSecrets = credentials ?: SpeechSettingsRepository.credentials(context)
                 val (config, secrets) = SpeechSettingsRepository.resolveDeepSeekFallback(rawConfig, rawSecrets)
                 validateSpeechSettings(config, secrets, synthesis = true)
-                val readable = withContext(Dispatchers.Default) { SpeechText.readable(text) }
-                if (readable.isBlank()) {
+                // 焦点与播放器等第一条真有可朗读正文时再取，纯代码/表格队列不白抢焦点。
+                var player: SpeechAudioOutput? = null
+                var playedAny = false
+                for ((index, entry) in entries.withIndex()) {
+                    if (session != generation) return@launch
+                    mutableState.value = stateFor(index, loading = true)
+                    // SpeechText 已去掉代码块/表格/链接网址/图片，只留可朗读正文。
+                    val readable = withContext(Dispatchers.Default) { SpeechText.readable(entry.text) }
+                    if (readable.isBlank()) {
+                        if (!queue) {
+                            throw SpeechFailure(
+                                SpeechErrorCode.NO_SPEECH,
+                                AppStrings.get(R.string.voice_i18n_playback_no_readable_text, "这条消息没有可朗读的正文"),
+                            )
+                        }
+                        continue
+                    }
+                    if (!queue && readable.length > 30_000) {
+                        throw SpeechFailure(
+                            SpeechErrorCode.CONFIGURATION,
+                            AppStrings.get(R.string.voice_i18n_playback_text_too_long, "正文过长，请选择较短的回答朗读"),
+                        )
+                    }
+                    if (!playedAny) {
+                        lease?.requestPlaybackFocus { beforePlayback(); playbackActive = true }
+                        if (config.tts != TtsProvider.SYSTEM) player = createOutput().also { output = it }
+                    }
+                    playedAny = true
+                    val onFirstAudio = {
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (session == generation) mutableState.value = stateFor(index, loading = false)
+                        }
+                        Unit
+                    }
+                    // 连播超长回复按 30000 字分片续播；单条不超限，一片即整篇。
+                    for (part in SpeechText.chunks(readable, limit = 30_000)) {
+                        val activePlayer = player
+                        if (activePlayer == null) {
+                            // 系统 TTS（2.1.6 eta 移植）：免 Key，引擎直出，不走 PCM 管线。
+                            playSystemSpeech(context, config, SpeechText.chunks(part), onFirstAudio)
+                        } else {
+                            playChunks(config, secrets, SpeechText.chunks(part), activePlayer, onFirstAudio)
+                        }
+                    }
+                }
+                if (!playedAny) {
                     throw SpeechFailure(
                         SpeechErrorCode.NO_SPEECH,
                         AppStrings.get(R.string.voice_i18n_playback_no_readable_text, "这条消息没有可朗读的正文"),
                     )
                 }
-                if (readable.length > 30_000) {
-                    throw SpeechFailure(
-                        SpeechErrorCode.CONFIGURATION,
-                        AppStrings.get(R.string.voice_i18n_playback_text_too_long, "正文过长，请选择较短的回答朗读"),
-                    )
+                player?.let { activePlayer ->
+                    activePlayer.finish()
+                    withTimeout(180_000) { while (!activePlayer.drained()) delay(20) }
                 }
-                lease?.requestPlaybackFocus { beforePlayback(); playbackActive = true }
-                val player = createOutput()
-                output = player
-                playChunks(config, secrets, SpeechText.chunks(readable), player) {
-                    scope.launch(Dispatchers.Main.immediate) {
-                        if (session == generation) mutableState.value = SpeechPlaybackState(messageId)
+                if (session == generation) {
+                    stopInternal()
+                    // 跟播：播期间新到的回复接着播。
+                    if (followMode) {
+                        val fresh = sessionAnswers.filter { it.messageId !in followKnownAnswerIds }
+                        if (fresh.isNotEmpty()) {
+                            followKnownAnswerIds = followKnownAnswerIds + fresh.map { it.messageId }
+                            play(fresh, queue = true, settings, credentials)
+                        }
                     }
                 }
-                player.finish()
-                withTimeout(180_000) { while (!player.drained()) delay(20) }
-                if (session == generation) stop()
             } catch (error: Exception) {
                 if (error is CancellationException && error !is kotlinx.coroutines.TimeoutCancellationException) throw error
                 if (session == generation) {
@@ -95,7 +253,7 @@ internal class SpeechPlaybackController(
                     mutableState.value = SpeechPlaybackState(error = failure.userMessage)
                 }
             } finally {
-                if (session == generation) stop()
+                if (session == generation && job?.isActive != true) stopInternal()
             }
         }
     }
@@ -170,7 +328,14 @@ internal class SpeechPlaybackController(
     }
 
     fun stop() {
+        followMode = false
+        followKnownAnswerIds = emptySet()
+        stopInternal()
+    }
+
+    private fun stopInternal() {
         generation++
+        queueBaselineIds = emptyList()
         output?.close(); output = null
         job?.cancel(); job = null
         lease?.close(); lease = null

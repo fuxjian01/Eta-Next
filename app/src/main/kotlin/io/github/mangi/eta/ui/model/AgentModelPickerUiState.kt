@@ -43,37 +43,37 @@ internal data class SessionStatsSummaryUi(
     val ttftMs: Long = 0L,
     val ttftSteps: Int = 0,
     val decodeMs: Long = 0L,
-    val decodeTokens: Long = 0L,
-    val promptTokens: Long = 0L,
-    val uncachedInputTokens: Long = 0L,
-    val cacheWriteTokens: Long = 0L,
+    val decodeTokens: Int = 0,
+    val promptTokens: Int = 0,
+    val uncachedInputTokens: Int = 0,
+    val cacheWriteTokens: Int = 0,
     val hasCacheWriteTokens: Boolean = false,
-    val cachedTokens: Long = 0L,
-    val outputTokens: Long = 0L,
-    val reasoningTokens: Long = 0L,
+    val cachedTokens: Int = 0,
+    val outputTokens: Int = 0,
+    val reasoningTokens: Int = 0,
     val compactionCount: Int = 0,
-    val compactionPromptTokens: Long = 0L,
-    val compactionUncachedTokens: Long = 0L,
-    val compactionCacheWriteTokens: Long = 0L,
-    val compactionCachedTokens: Long = 0L,
-    val compactionOutputTokens: Long = 0L,
-    val lastCompactionPromptTokens: Long? = null,
-    val lastCompactionCachedTokens: Long? = null,
-    val lastCompactionCacheWriteTokens: Long? = null,
-    val lastCompactionOutputTokens: Long? = null,
+    val compactionPromptTokens: Int = 0,
+    val compactionUncachedTokens: Int = 0,
+    val compactionCacheWriteTokens: Int = 0,
+    val compactionCachedTokens: Int = 0,
+    val compactionOutputTokens: Int = 0,
+    val lastCompactionPromptTokens: Int? = null,
+    val lastCompactionCachedTokens: Int? = null,
+    val lastCompactionCacheWriteTokens: Int? = null,
+    val lastCompactionOutputTokens: Int? = null,
     val lastCompactionArchiveId: String = "",
     val lastCompactionPaybackTurns: Int? = null,
     val lastCompactionTurnsAfter: Int = 0,
     val lastCompactionPaidBack: Boolean = false,
     val subagentCount: Int = 0,
-    val subagentPromptTokens: Long = 0L,
-    val subagentCachedTokens: Long = 0L,
-    val subagentOutputTokens: Long = 0L,
-    val ttlOrPrefixMissTokens: Long = 0L,
-    val compactionRepayTokens: Long = 0L,
+    val subagentPromptTokens: Int = 0,
+    val subagentCachedTokens: Int = 0,
+    val subagentOutputTokens: Int = 0,
+    val ttlOrPrefixMissTokens: Int = 0,
+    val compactionRepayTokens: Int = 0,
     val hasTokenUsage: Boolean = false,
 ) {
-    val totalTokens: Long
+    val totalTokens: Int
         get() = promptTokens +
             outputTokens +
             compactionPromptTokens +
@@ -82,7 +82,7 @@ internal data class SessionStatsSummaryUi(
             subagentOutputTokens
 
     val hasPerformanceStats: Boolean
-        get() = llmMs > 0L || toolMs > 0L || ttftSteps > 0 || (decodeMs > 0L && decodeTokens > 0L)
+        get() = llmMs > 0L || toolMs > 0L || ttftSteps > 0 || (decodeMs > 0L && decodeTokens > 0)
 }
 
 @Immutable
@@ -181,19 +181,21 @@ internal fun latestContextUsage(
     selectedModel: AgentModelOptionUi?,
     earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
     liveTurnUsage: LiveTurnUsageUi? = null,
-): AgentContextUsageUi = SessionStatsFold(earlierStatsPrefix)
-    .acceptMessages(messages)
-    .acceptLiveTurnUsage(liveTurnUsage)
-    .toContextUsage(selectedModel?.contextWindow)
+): AgentContextUsageUi =
+    SessionStatsFold(earlierStatsPrefix)
+        .acceptMessages(messages)
+        .acceptLiveTurnUsage(liveTurnUsage)
+        .toContextUsage(selectedModel?.contextWindow)
 
 internal fun deriveSessionStatsSummary(
     messages: List<AgentChatMessageUi>,
     earlierStatsPrefix: SessionStatsPrefixState = SessionStatsPrefixState.Empty,
     liveTurnUsage: LiveTurnUsageUi? = null,
-): SessionStatsSummaryUi = SessionStatsFold(earlierStatsPrefix)
-    .acceptMessages(messages)
-    .acceptLiveTurnUsage(liveTurnUsage)
-    .toSummary()
+): SessionStatsSummaryUi =
+    SessionStatsFold(earlierStatsPrefix)
+        .acceptMessages(messages)
+        .acceptLiveTurnUsage(liveTurnUsage)
+        .toSummary()
 
 internal fun contextUsageProgress(contextTokens: Int?, contextWindow: Int?): Float? {
     if (contextTokens == null || contextTokens < 0 || contextWindow == null || contextWindow <= 0) {

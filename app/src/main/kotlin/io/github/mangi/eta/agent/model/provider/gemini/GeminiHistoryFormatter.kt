@@ -1,13 +1,14 @@
 package io.github.mangi.eta.agent.model.provider.gemini
 
-import io.github.mangi.eta.agent.model.AgentMessage
+import io.github.mangi.eta.agent.model.provider.providerMessageText
 import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Gemini 协议族（Interactions / Vertex GenerateContent）共用的持久历史降级文本格式化。
+ * Gemini 协议族（Interactions / GenerateContent / Vertex）共用的持久历史降级文本格式化。
  *
  * 缺少当轮原生签名步骤的历史消息统一折叠为带边界提示的纯文本摘要，避免伪造无签名的工具调用链。
+ * Next 适配：消息为 JSONArray/JSONObject，run-start 与瞬态观察用既有 _eta_ 标记判定。
  */
 internal object GeminiHistoryFormatter {
     private const val HISTORY_PREFIX =
@@ -15,64 +16,53 @@ internal object GeminiHistoryFormatter {
     private const val HISTORY_SUFFIX = "\n[历史记录结束]"
 
     fun findRunStartIndex(
-        messages: List<AgentMessage>,
-        hasNativeReplay: (AgentMessage.Assistant) -> Boolean = { it.replayState != null },
+        messages: JSONArray,
+        hasNativeReplay: (JSONObject) -> Boolean,
     ): Int {
-        messages.indexOfFirst { it is AgentMessage.User && it.isRunStart }
-            .takeIf { it >= 0 }
-            ?.let { return it }
+        (0 until messages.length()).firstOrNull { index ->
+            messages.optJSONObject(index)?.let(GeminiEphemeralState::isRunStart) == true
+        }?.let { return it }
 
-        // 无显式 isRunStart（如压缩后）但尾部已有当轮原生回放助手时，起点锚定在它之前的用户消息，
+        // 无显式 run-start（如压缩后）但尾部已有当轮原生回放助手时，起点锚定在它之前的用户消息，
         // 避免后续 steering 补充将正在进行的工具调用链与结果误降级为纯文本历史。
-        val lastHistoryAssistant = messages.indexOfLast {
-            it is AgentMessage.Assistant && !hasNativeReplay(it)
-        }
+        fun isAssistant(index: Int): Boolean =
+            messages.optJSONObject(index)?.optString("role") == "assistant"
+        fun hasNative(index: Int): Boolean =
+            messages.optJSONObject(index)?.let(hasNativeReplay) == true
+        fun isRealUser(index: Int): Boolean = messages.optJSONObject(index)?.let {
+            it.optString("role") == "user" && !it.optBoolean("_eta_observation")
+        } == true
+
+        val lastHistoryAssistant = (messages.length() - 1 downTo 0).firstOrNull { index ->
+            isAssistant(index) && !hasNative(index)
+        } ?: -1
         val searchFrom = lastHistoryAssistant + 1
-        val firstNativeAssistant = (searchFrom until messages.size).firstOrNull { index ->
-            val message = messages[index]
-            message is AgentMessage.Assistant && hasNativeReplay(message)
+        val firstNativeAssistant = (searchFrom until messages.length()).firstOrNull { index ->
+            isAssistant(index) && hasNative(index)
         }
         if (firstNativeAssistant != null) {
             for (index in firstNativeAssistant - 1 downTo searchFrom) {
-                val message = messages[index]
-                if (message is AgentMessage.User && !message.isTransientObservation) {
-                    return index
-                }
+                if (isRealUser(index)) return index
             }
             if (lastHistoryAssistant >= 0) {
                 return firstNativeAssistant
             }
         }
 
-        return messages.indexOfLast { it is AgentMessage.User && !it.isTransientObservation }
-            .takeIf { it >= 0 }
-            ?: messages.size
+        return (messages.length() - 1 downTo 0).firstOrNull { isRealUser(it) }
+            ?: messages.length()
     }
 
     fun wrapHistoryBlock(entries: List<String>): String =
         HISTORY_PREFIX + entries.joinToString("\n\n") + HISTORY_SUFFIX
 
-    fun formatMessage(message: AgentMessage): String = when (message) {
-        is AgentMessage.System -> "[system] ${message.content}"
-        is AgentMessage.User -> "[user] ${message.plainText("\n")}"
-        is AgentMessage.Assistant -> buildString {
-            append("[assistant] ").append(message.textContent)
-            val calls = message.toolCalls
-            if (calls.isNotEmpty()) {
-                val callsJson = JSONArray().also { arr ->
-                    calls.forEach { call ->
-                        arr.put(
-                            JSONObject()
-                                .put("id", call.id)
-                                .put("type", "function")
-                                .put("function", JSONObject().put("name", call.name).put("arguments", call.argumentsJson)),
-                        )
-                    }
-                }
-                append("\n工具调用记录：").append(callsJson)
-            }
+    fun formatMessage(message: JSONObject): String = buildString {
+        append('[').append(message.optString("role")).append("] ")
+        append(providerMessageText(message.opt("content")))
+        val calls = message.optJSONArray("tool_calls")
+        if (calls != null && calls.length() > 0) append("\n工具调用记录：").append(calls)
+        if (message.optString("role") == "tool") {
+            append("\n调用标识：").append(message.optString("tool_call_id"))
         }
-        is AgentMessage.ToolResult ->
-            "[tool] ${message.content}\n调用标识：${message.toolCallId}"
     }
 }

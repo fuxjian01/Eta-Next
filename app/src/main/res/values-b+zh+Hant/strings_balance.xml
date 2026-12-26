@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="balance_capsule_title">餘額懸浮膠囊</string>
+    <string name="balance_capsule_summary">在聊天頁懸浮顯示目前供應商餘額（統一 ¥）與 token 用量，可拖動貼邊</string>
+    <string name="balance_capsule_refresh_interval">餘額重新整理間隔</string>
+    <string name="balance_capsule_refresh_manual">手動</string>
+    <string name="balance_capsule_refresh_1m">1 分鐘</string>
+    <string name="balance_capsule_refresh_5m">5 分鐘</string>
+    <string name="balance_capsule_display_content">膠囊顯示內容</string>
+    <string name="balance_capsule_display_balance">僅餘額</string>
+    <string name="balance_capsule_display_token">僅 Token</string>
+    <string name="balance_capsule_display_both">餘額 + Token</string>
+    <string name="balance_capsule_rate_title">美元匯率（USD → CNY）</string>
+    <string name="balance_capsule_rate_summary">目前 1 美元 = ¥%1$s，手動設定，不連網取得</string>
+    <string name="balance_capsule_rate_dialog_title">設定美元匯率</string>
+    <string name="balance_capsule_rate_dialog_summary">輸入 1 美元兌換的人民幣金額，美元餘額統一按此換算為 ¥ 顯示。</string>
+    <string name="balance_capsule_rate_hint">例如 7.20</string>
+    <string name="balance_capsule_official_unsupported">官方無餘額介面</string>
+    <string name="balance_capsule_official_unsupported_summary">該供應商官方未提供餘額查詢，僅顯示 token 用量</string>
+    <string name="balance_capsule_no_api_key">未設定 API Key</string>
+    <string name="balance_capsule_fetch_failed">餘額取得失敗</string>
+    <string name="balance_capsule_cached_at">上次更新 %1$s（快取）</string>
+    <string name="balance_capsule_updated_at">更新於 %1$s</string>
+    <string name="balance_capsule_loading">查詢中…</string>
+    <string name="balance_capsule_unlimited">不限額</string>
+    <string name="balance_capsule_refresh">重新整理餘額</string>
+    <string name="balance_capsule_expand">展開餘額膠囊</string>
+    <string name="balance_capsule_collapse">收起餘額膠囊</string>
+    <string name="balance_capsule_conversation_usage">本對話</string>
+    <string name="balance_capsule_today_usage">今日</string>
+    <string name="balance_capsule_token_in_out">入 %1$s · 出 %2$s</string>
+    <string name="balance_capsule_token_total">合計 %1$s tok</string>
+    <string name="balance_capsule_source_relay_self">中轉站 · 帳戶介面</string>
+    <string name="balance_capsule_source_relay_billing">中轉站 · 計費介面</string>
+    <string name="balance_capsule_source_custom">自訂介面</string>
+    <string name="balance_capsule_original_rate">%1$s × %2$s</string>
+    <string name="balance_custom_endpoint_title">自訂餘額介面</string>
+    <string name="balance_custom_endpoint_summary">填介面地址與欄位路徑，留空自動適配</string>
+    <string name="balance_custom_endpoint_url">介面 URL</string>
+    <string name="balance_custom_endpoint_url_hint">https://example.com/api/balance 或 /api/balance</string>
+    <string name="balance_custom_endpoint_field">JSON 欄位路徑</string>
+    <string name="balance_custom_endpoint_field_hint">例如 data.balance 或 data.items.0.remain</string>
+    <string name="balance_custom_endpoint_currency">欄位幣種</string>
+    <string name="balance_custom_endpoint_saved_hint">修改自動儲存，優先用自訂介面</string>
+    <string name="balance_capsule_appearance_preview">即時預覽</string>
+    <string name="balance_capsule_size">膠囊大小</string>
+    <string name="balance_capsule_color">膠囊顏色</string>
+    <string name="balance_capsule_color_follow_theme">跟隨主題</string>
+    <string name="balance_capsule_opacity">透明度</string>
+    <string name="balance_capsule_shadow">陰影</string>
+    <string name="balance_capsule_shadow_elevation">陰影深度</string>
+</resources>

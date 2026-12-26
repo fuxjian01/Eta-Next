@@ -18,6 +18,7 @@ internal data class AgentUiHandoffPayload(
         val index: Int,
         val text: String,
         val createdAt: Long,
+        val imageReferences: List<String> = emptyList(),
     )
 
     fun toJson(): String =
@@ -68,11 +69,15 @@ internal data class AgentUiHandoffPayload(
 
         private fun JSONObject.toSupplement(defaultIndex: Int): Supplement? {
             val text = optString("text").trim()
-            if (text.isBlank()) return null
+            val images = optJSONArray("images")?.let { arr ->
+                (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+            }.orEmpty()
+            if (text.isBlank() && images.isEmpty()) return null
             return Supplement(
                 index = optInt("index", defaultIndex),
                 text = text,
                 createdAt = optLong("createdAt"),
+                imageReferences = images,
             )
         }
     }
@@ -82,4 +87,5 @@ internal data class AgentUiHandoffPayload(
             .put("index", index)
             .put("text", text)
             .put("createdAt", createdAt)
+            .put("images", JSONArray(imageReferences))
 }

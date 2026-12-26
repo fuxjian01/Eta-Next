@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -49,22 +53,17 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.mangi.eta.ui.components.coui.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Ai
-import top.yukonga.miuix.kmp.icon.symbol.Hide
-import top.yukonga.miuix.kmp.icon.symbol.Show
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import io.github.mangi.eta.ui.components.coui.GlassDropdownPreference
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -254,13 +253,14 @@ internal fun ImageGenSettingsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(top = 6.dp, bottom = 12.dp),
             ) {
                 SwitchPreference(
                     title = stringResource(R.string.imagegen_enable_title),
+                    summary = "允许 AI 生成图片",
                     checked = settings.enabled,
-                    onCheckedChange = { store.edit(settings.copy(enabled = it)) },
+                    onCheckedChange = { store.setEnabled(it) },
                 )
             }
         }
@@ -270,9 +270,49 @@ internal fun ImageGenSettingsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
             ) {
+                GlassDropdownPreference(
+                    title = "热门供应商预设",
+                    items = ImageGenModelPresets.PROVIDER_PRESETS.map { it.label },
+                    selectedIndex = ImageGenModelPresets.PROVIDER_PRESETS.indexOfFirst {
+                        it.backend == backend && it.model == currentModel
+                    }.coerceAtLeast(0),
+                    onSelectedIndexChange = { idx ->
+                        val preset = ImageGenModelPresets.PROVIDER_PRESETS[idx]
+                        val standalone = ImageGenSettings.STANDALONE_LINK_ID
+                        store.edit(
+                            when (preset.backend) {
+                                ImageGenBackend.GEMINI -> settings.copy(
+                                    backend = preset.backend,
+                                    gemini = settings.gemini.copy(model = preset.model, linkedProviderId = standalone),
+                                )
+                                ImageGenBackend.OPENAI_COMPATIBLE -> settings.copy(
+                                    backend = preset.backend,
+                                    openAi = settings.openAi.copy(model = preset.model, baseUrl = preset.baseUrl, linkedProviderId = standalone),
+                                )
+                                ImageGenBackend.XAI -> settings.copy(
+                                    backend = preset.backend,
+                                    xai = settings.xai.copy(model = preset.model, baseUrl = preset.baseUrl, linkedProviderId = standalone),
+                                )
+                                ImageGenBackend.DOUBAO -> settings.copy(
+                                    backend = preset.backend,
+                                    doubao = settings.doubao.copy(model = preset.model, baseUrl = preset.baseUrl, linkedProviderId = standalone),
+                                )
+                                ImageGenBackend.QWEN -> settings.copy(
+                                    backend = preset.backend,
+                                    qwen = settings.qwen.copy(model = preset.model, linkedProviderId = standalone),
+                                )
+                                ImageGenBackend.SILICONFLOW -> settings.copy(
+                                    backend = preset.backend,
+                                    siliconFlow = settings.siliconFlow.copy(model = preset.model, baseUrl = preset.baseUrl, linkedProviderId = standalone),
+                                )
+                            },
+                        )
+                    },
+                    backdrop = currentGlassOverlayBackdrop(),
+                )
                 GlassDropdownPreference(
                     title = stringResource(R.string.imagegen_provider_channel),
                     items = backendList.map { it.displayName() },
@@ -321,6 +361,35 @@ internal fun ImageGenSettingsScreen(
                         .padding(horizontal = 20.dp)
                         .padding(bottom = 12.dp),
                 )
+            } else if (currentApiKey.isBlank()) {
+                // 1.6.2：明确显示缺什么/将自动关联谁，不让用户猜为什么生不了图。
+                // 顺序与运行时跨渠道自动关联一致（豆包优先），显示与实际生成不打架。
+                val autoFallback = listOf(
+                    ImageGenBackend.DOUBAO,
+                    ImageGenBackend.OPENAI_COMPATIBLE,
+                    ImageGenBackend.GEMINI,
+                    ImageGenBackend.QWEN,
+                    ImageGenBackend.SILICONFLOW,
+                    ImageGenBackend.XAI,
+                ).filter { it != backend }.firstNotNullOfOrNull { otherBackend ->
+                    store.linkedProviders[otherBackend].orEmpty()
+                        .firstOrNull { it.hasApiKey }?.let { otherBackend to it }
+                }
+                Text(
+                    text = if (autoFallback != null) {
+                        "当前渠道没有可关联的供应商 Key，生成时将自动关联「${autoFallback.second.name}」" +
+                            "（${autoFallback.first.displayName()}渠道）。"
+                    } else {
+                        "未配置：当前渠道没有可自动关联的供应商 Key。" +
+                            "请在上方关联已有供应商，或在下方填写独立 API Key；" +
+                            "已有火山引擎/OpenAI 等供应商时切到对应渠道即可自动关联。"
+                    },
+                    fontSize = 12.sp,
+                    color = if (autoFallback != null) StatusSuccess else StatusWarning,
+                    modifier = Modifier
+                        .padding(horizontal = 20.dp)
+                        .padding(bottom = 12.dp),
+                )
             }
             capability.deprecationNotice?.let { notice ->
                 Text(
@@ -339,7 +408,7 @@ internal fun ImageGenSettingsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
             ) {
                 Column(
@@ -476,9 +545,7 @@ internal fun ImageGenSettingsScreen(
                             trailingIcon = {
                                 IconButton(onClick = { apiKeyVisible = !apiKeyVisible }) {
                                     Icon(
-                                        painter = rememberSymbolPainter(
-                                            if (apiKeyVisible) MiuixIcons.Symbol.Hide else MiuixIcons.Symbol.Show,
-                                        ),
+                                        imageVector = if (apiKeyVisible) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
                                         contentDescription = stringResource(R.string.imagegen_toggle_api_key_visibility),
                                     )
                                 }
@@ -494,7 +561,7 @@ internal fun ImageGenSettingsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
             ) {
                 GlassDropdownPreference(
@@ -544,6 +611,7 @@ internal fun ImageGenSettingsScreen(
                     )
                     SwitchPreference(
                         title = stringResource(R.string.imagegen_qwen_watermark_title),
+                        summary = "生成图片带水印",
                         checked = settings.qwen.watermark,
                         onCheckedChange = {
                             store.edit(settings.copy(qwen = settings.qwen.copy(watermark = it)))
@@ -561,7 +629,7 @@ internal fun ImageGenSettingsScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
@@ -590,7 +658,7 @@ internal fun ImageGenSettingsScreen(
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
             ) {
                 ArrowPreference(
@@ -671,7 +739,7 @@ private fun ImageGenFeedbackBlock(
                         )
                     } else {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ai),
+                            imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = null,
                             tint = MiuixTheme.colorScheme.primary,
                         )

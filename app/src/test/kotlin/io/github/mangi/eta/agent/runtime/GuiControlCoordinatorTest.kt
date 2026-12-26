@@ -35,7 +35,6 @@ class GuiControlCoordinatorTest {
             cResult.get(2, TimeUnit.SECONDS)
             assertEquals(listOf("b", "c"), order)
             assertNull(coordinator.state.value.ownerRunId)
-            assertEquals("c", coordinator.lastOwnerRunId)
         } finally {
             a.close(); b.close(); c.close()
             pool.shutdownNow()
@@ -165,6 +164,22 @@ class GuiControlCoordinatorTest {
             drain.countDown()
             a.close()
             pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun takeoverPauseWorksBeforeGuiOwnershipAndResumeContinues() {
+        // 1.6.9：接管时 Agent 可能在思考、未持有 GUI，所有权不在它
+        // 手里也必须暂停等待，交还后恢复继续。
+        val coordinator = GuiControlCoordinator()
+        val controller = AgentRunController()
+        coordinator.openRun("a", controller).use {
+            assertTrue(coordinator.pauseForUser("a"))
+            assertTrue(controller.isPaused)
+            assertTrue(coordinator.state.value.userPaused)
+            assertTrue(coordinator.resumeForUser())
+            assertFalse(controller.isPaused)
+            assertFalse(coordinator.state.value.userPaused)
         }
     }
 

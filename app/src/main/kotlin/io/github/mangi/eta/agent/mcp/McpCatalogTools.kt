@@ -1,5 +1,7 @@
 package io.github.mangi.eta.agent.mcp
 
+// 移植自 eta-flat 4.7.0 agent/mcp/McpCatalogTools（GPL-3.0，与 Next 同许可），适配 Next 的 REA 目录并存。
+
 import io.github.mangi.eta.agent.model.catalog.AgentToolSchema
 import java.util.Locale
 import org.json.JSONArray
@@ -8,7 +10,8 @@ import org.json.JSONObject
 /**
  * MCP 超限目录模式的纯逻辑：声明按需检索与调用两个元工具、执行内存检索分页及目标解析。
  *
- * 启用工具数超过 [McpRunSnapshot.DIRECT_TOOL_LIMIT] 时切入本模式，
+ * 普通 MCP 工具与 REA 元工具合计超过 [McpRunSnapshot.DIRECT_TOOL_LIMIT] 时切入本模式
+ * （REA 的 rea_search_tools/rea_call_tool 仍并列暴露，互不冲突），
  * 使 MCP 恒定只占 2 个工具槽位，避免触发 OpenAI / Gemini 的 128 工具数组上限。
  */
 internal object McpCatalogTools {
@@ -48,7 +51,7 @@ internal object McpCatalogTools {
         destination.put(
             AgentToolSchema.function(
                 name = SEARCH_TOOL,
-                description = "检索本次会话已启用的 MCP 工具目录并获取参数 Schema。当前共启用 ${snapshot.tools.size} 个 MCP 工具" +
+                description = "检索本次会话已启用的 MCP 工具目录并获取参数 Schema。当前共启用 ${snapshot.ordinaryTools.size} 个 MCP 工具" +
                     "（已按目录模式加载，包含：$serverPreview）。调用前先按关键词或服务器名搜索，再将返回的 tool 名传入 $CALL_TOOL 执行。",
                 parameters = JSONObject()
                     .put("type", "object")
@@ -98,10 +101,10 @@ internal object McpCatalogTools {
         val includeSchema = args.optBoolean("include_schema", true)
 
         val byServer = if (serverFilter.isEmpty()) {
-            snapshot.tools
+            snapshot.ordinaryTools
         } else {
-            snapshot.tools.filter { it.server.name.equals(serverFilter, ignoreCase = true) }
-                .ifEmpty { snapshot.tools.filter { it.server.name.contains(serverFilter, ignoreCase = true) } }
+            snapshot.ordinaryTools.filter { it.server.name.equals(serverFilter, ignoreCase = true) }
+                .ifEmpty { snapshot.ordinaryTools.filter { it.server.name.contains(serverFilter, ignoreCase = true) } }
         }
         val terms = query.split(QUERY_TOKEN_SPLIT)
             .filter(String::isNotEmpty)
@@ -156,7 +159,7 @@ internal object McpCatalogTools {
         }
         return JSONObject()
             .put("ok", true)
-            .put("total_enabled", snapshot.tools.size)
+            .put("total_enabled", snapshot.ordinaryTools.size)
             .put("matched", matched.size)
             .put("offset", offset)
             .put("returned", returned)
@@ -176,20 +179,22 @@ internal object McpCatalogTools {
     ): Resolution {
         val trimmed = rawTool.trim()
         if (trimmed.isEmpty()) return Resolution.NotFound
-        snapshot.resolve(trimmed)?.let { return Resolution.Matched(it) }
+        // REA 元工具走自己的 rea_call_tool，不经普通目录调用。
+        snapshot.resolve(trimmed)?.takeIf { it.operation == McpRunOperation.DIRECT }
+            ?.let { return Resolution.Matched(it) }
 
         val normalizedServer = serverFilter?.trim()?.takeIf(String::isNotEmpty)
         val candidates = if (normalizedServer != null) {
-            snapshot.tools.filter { it.server.name.equals(normalizedServer, ignoreCase = true) }
+            snapshot.ordinaryTools.filter { it.server.name.equals(normalizedServer, ignoreCase = true) }
         } else {
-            snapshot.tools
+            snapshot.ordinaryTools
         }
         val byRawName = candidates.filter { it.definition.name == trimmed }
         if (byRawName.size == 1) return Resolution.Matched(byRawName.single())
         if (byRawName.size > 1) return Resolution.Ambiguous(byRawName)
 
         if (normalizedServer == null) {
-            val qualified = snapshot.tools.filter { tool ->
+            val qualified = snapshot.ordinaryTools.filter { tool ->
                 trimmed == "${tool.server.name}/${tool.definition.name}" ||
                     trimmed == "${tool.server.name}:${tool.definition.name}"
             }

@@ -1,0 +1,27 @@
+# Next 内置应用知识：纯文本，可被用户知识文件整体覆盖。深链为候选，失败降级路径复跑。
+id: jd
+name: 京东
+package: com.jingdong.app.mall
+aliases: jd, 京东商城
+keywords: 购物, 商品, 订单, 快递, 自营
+notes: 商品详情需 skuId 数字 id；只有名字时走搜索路径。下单付款由用户本人确认。
+
+route: product
+title: 商品详情
+keywords: 商品, 详情, sku
+deeplink: https://item.jd.com/{id}.html
+path: 搜索 > 输入:{query}
+verify: 加入购物车, 立即购买
+
+route: search
+title: 搜索商品
+keywords: 搜索, 搜, 买, 找商品
+deeplink: https://search.jd.com/Search?keyword={query}
+path: 搜索 > 输入:{query}
+verify: 综合, 销量, 价格
+
+route: orders
+title: 我的订单
+keywords: 订单, 物流, 快递
+path: 我的 > 我的订单
+verify: 全部订单, 待收货

@@ -1,8 +1,6 @@
 package io.github.mangi.eta.agent.imagegen
 
 import io.github.mangi.eta.agent.model.AgentConversationCodec
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.data.model.CustomHeader
 import io.github.mangi.eta.data.model.GeminiEndpointMode
 import io.github.mangi.eta.data.model.ImageGenAspectRatio
@@ -399,6 +397,17 @@ class ImageGenClientsTest {
     }
 
     @Test
+    fun modelNotOpenHintGuidesToActivation() {
+        val (code, msg) = ImageGenClient.buildSafeHttpError(
+            label = "豆包 Seedream",
+            httpCode = 404,
+            rawBody = "{\"error\":{\"code\":\"ModelNotOpen\"}}",
+        )
+        assertEquals("HTTP_404_ModelNotOpen", code)
+        assertTrue(msg, msg.contains("开通管理"))
+    }
+
+    @Test
     fun authClientBlocksRedirectsAndQwenEditPreservesPortraitAspectRatioAt2K() {
         assertFalse(ImageGenClient.authHttpClient.followRedirects)
         assertFalse(ImageGenClient.authHttpClient.followSslRedirects)
@@ -447,25 +456,36 @@ class ImageGenClientsTest {
 
     @Test
     fun transcriptSanitizesInlineDataAndLocalPathInGenerateImageArgs() {
-        val messages = listOf(
-            AgentMessage.assistant(
-                toolCalls = listOf(
-                    AgentModelClient.ToolCall(
-                        id = "call_1",
-                        name = "generate_image",
-                        argumentsJson = JSONObject()
-                            .put("prompt", "edit")
+        val messages = JSONArray().put(
+            JSONObject()
+                .put("role", "assistant")
+                .put("content", "")
+                .put(
+                    "tool_calls",
+                    JSONArray().put(
+                        JSONObject()
+                            .put("id", "call_1")
+                            .put("type", "function")
                             .put(
-                                "reference_images",
-                                JSONArray()
-                                    .put("data:image/png;base64,iVBORw0KGgo=")
-                                    .put("/data/user/0/io.github.mangi.eta/files/secret.png")
-                                    .put("latest_generated_image"),
-                            )
-                            .toString(),
+                                "function",
+                                JSONObject()
+                                    .put("name", "generate_image")
+                                    .put(
+                                        "arguments",
+                                        JSONObject()
+                                            .put("prompt", "edit")
+                                            .put(
+                                                "reference_images",
+                                                JSONArray()
+                                                    .put("data:image/png;base64,iVBORw0KGgo=")
+                                                    .put("/data/user/0/io.github.mangi.eta/files/secret.png")
+                                                    .put("latest_generated_image"),
+                                            )
+                                            .toString(),
+                                    ),
+                            ),
                     ),
                 ),
-            ),
         )
         val transcript = AgentConversationCodec.transcript(messages, startIndex = 0)
         assertEquals(1, transcript.size)
@@ -513,4 +533,24 @@ class ImageGenClientsTest {
         val req = fn.getJSONObject("parameters").getJSONArray("required")
         assertEquals("prompt", req.getString(0))
     }
+
+    @Test
+    fun autoLinksVolcengineAcrossBackendWhenGeminiHasNoProvider() {
+        val volc = OpenAiCompatibleProviderSetting(
+            id = "volc", name = "火山引擎",
+            baseUrl = "https://ark.cn-beijing.volces.com/api/v3",
+            sourceType = ProviderSourceTypes.VOLCENGINE, apiKey = "ark-test",
+        )
+        // 默认 Gemini 渠道无供应商：跨渠道自动关联火山引擎走豆包生图，不报缺 Key。
+        val config = ImageGenSettingsRepository.resolveRuntimeConfigPure(
+            settings = ImageGenSettings(enabled = true),
+            credentials = ImageGenCredentials(),
+            allProviders = listOf(volc),
+        )
+        assertEquals(ImageGenBackend.DOUBAO, config.backend)
+        assertEquals("ark-test", config.apiKey)
+        assertEquals("火山引擎", config.linkedProviderName)
+        assertTrue(config.isReady)
+    }
+
 }

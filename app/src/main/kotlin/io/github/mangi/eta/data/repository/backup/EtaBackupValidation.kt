@@ -1,11 +1,8 @@
 package io.github.mangi.eta.data.repository.backup
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.provider.ProviderUrls
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.db.ConversationStateEntity
-import io.github.mangi.eta.data.model.ApiProtocol
-import io.github.mangi.eta.data.model.Model
 import io.github.mangi.eta.data.model.ProviderAuthModes
 
 /** 校验只保留标识与角色关联所需的消息类型，正文和检查点逐条读取后释放。 */
@@ -93,6 +90,16 @@ internal object EtaBackupValidation {
                     )
                 }
             }
+            if (EtaBackupScope.CONVERSATIONS !in header.presentScopes() &&
+                (conversationIds.isNotEmpty() || messageCount > 0 || checkpointIds.isNotEmpty())
+            ) {
+                throw EtaBackupException(
+                    AppStrings.get(
+                        R.string.backup_err_invalid_scope,
+                        "备份范围与内容不一致",
+                    ),
+                )
+            }
             header.roleplay?.let { CharacterBackupTransfer.validate(it, bindingIds) }
             return EtaBackupSummary(
                 providerCount = header.providers.size,
@@ -102,6 +109,12 @@ internal object EtaBackupValidation {
                 memoryBytes = header.memoryMd.toByteArray(Charsets.UTF_8).size,
                 characterCount = header.roleplay?.characters?.size ?: 0,
                 projectCount = header.projects.size,
+                settingsCount = header.settings?.entryCount ?: 0,
+                mcpServerCount = header.mcp?.servers?.size ?: 0,
+                skillCount = header.skills?.registry?.size ?: 0,
+                skippedSkillFileCount = header.skills?.skippedFileCount ?: 0,
+                scopesPresent = header.presentScopes(),
+                exportedAt = header.exportedAt,
             )
         } catch (failure: IllegalArgumentException) {
             if (failure is EtaBackupException) throw failure
@@ -138,6 +151,7 @@ internal object EtaBackupValidation {
                 ),
             )
         }
+        validateScopes(document)
         val projectIds = document.projects.map { it.id }
         if (projectIds.size != projectIds.toSet().size || projectIds.any(String::isBlank) ||
             document.projects.any { it.name.isBlank() }
@@ -186,21 +200,6 @@ internal object EtaBackupValidation {
                     ),
                 )
             }
-            if (provider.models.any { model ->
-                    (model.maxOutputTokens != null && model.maxOutputTokens <= 0) ||
-                        (model.maxOutputTokensOverride != null && model.maxOutputTokensOverride <= 0) ||
-                        (model.reasoningField != null && model.reasoningField.trim().lowercase() !in Model.KNOWN_REASONING_FIELDS) ||
-                        (model.apiProtocolOverride != null && ApiProtocol.normalizeOverride(model.apiProtocolOverride) == null) ||
-                        (model.baseUrlOverride != null && (model.baseUrlOverride.isBlank() || !ProviderUrls.isValidHttpBaseUrl(model.baseUrlOverride)))
-                }
-            ) {
-                throw EtaBackupException(
-                    AppStrings.get(
-                        R.string.backup_err_invalid_records_or_characters,
-                        "备份中的记录或角色数据无效",
-                    ),
-                )
-            }
             provider.models.map { it.id to provider.provider.id }
         }
         if (modelIds.size != modelIds.map { it.first }.toSet().size) {
@@ -211,7 +210,7 @@ internal object EtaBackupValidation {
                 ),
             )
         }
-        if (document.selectedProviderId != null && document.selectedProviderId !in providerIds) {
+        if (EtaBackupScope.PROVIDERS in document.presentScopes() && document.selectedProviderId != null && document.selectedProviderId !in providerIds) {
             throw EtaBackupException(
                 AppStrings.get(
                     R.string.backup_err_selected_provider_missing,
@@ -220,7 +219,7 @@ internal object EtaBackupValidation {
             )
         }
         val selectedModel = document.selectedModelId?.let { id -> modelIds.firstOrNull { it.first == id } }
-        if (document.selectedModelId != null && selectedModel == null) {
+        if (EtaBackupScope.PROVIDERS in document.presentScopes() && document.selectedModelId != null && selectedModel == null) {
             throw EtaBackupException(
                 AppStrings.get(
                     R.string.backup_err_selected_model_missing,
@@ -252,5 +251,34 @@ internal object EtaBackupValidation {
                 ),
             )
         }
+    }
+
+    /** 范围声明与内容必须一致；新三类数据各自校验，秘密字段不允许出现在备份里。 */
+    private fun validateScopes(document: EtaBackupDocument) {
+        fun invalid(): Nothing = throw EtaBackupException(
+            AppStrings.get(R.string.backup_err_invalid_scope, "备份范围与内容不一致"),
+        )
+        if (document.scopes.isNotEmpty()) {
+            if (document.scopes.size != document.scopes.toSet().size) invalid()
+            if (document.scopes.any { EtaBackupScope.fromWireName(it) == null }) invalid()
+            val present = document.presentScopes()
+            if (EtaBackupScope.PROVIDERS !in present &&
+                (document.providers.isNotEmpty() || document.selectedProviderId != null ||
+                    document.selectedModelId != null)
+            ) invalid()
+            if (EtaBackupScope.CONVERSATIONS !in present &&
+                (document.conversationState != null || document.projects.isNotEmpty())
+            ) invalid()
+            if (EtaBackupScope.MEMORY !in present && document.memoryMd.isNotEmpty()) invalid()
+            if (EtaBackupScope.ROLEPLAY !in present &&
+                (document.roleplay != null || document.contextExtensions != null)
+            ) invalid()
+            if ((EtaBackupScope.SETTINGS in present) != (document.settings != null)) invalid()
+            if ((EtaBackupScope.MCP in present) != (document.mcp != null)) invalid()
+            if ((EtaBackupScope.SKILLS in present) != (document.skills != null)) invalid()
+        }
+        document.settings?.let { BackupScopeTransfer.validateSettings(it) }
+        document.mcp?.let { BackupScopeTransfer.validateMcp(it) }
+        document.skills?.let { BackupScopeTransfer.validateSkills(it) }
     }
 }

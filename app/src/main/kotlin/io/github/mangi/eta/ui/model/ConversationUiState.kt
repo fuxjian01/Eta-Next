@@ -37,6 +37,19 @@ data class ConversationSummaryUi(
     val projectName: String? = null,
 )
 
+/**
+ * 引用对话的解析索引项：以 conversationId 为键保存当前标题等展示信息。
+ * 草稿/消息正文里只存协议标记（标题 + id），展示时按 id 查这里，
+ * 因此改名后显示新标题、重名互不串扰、查不到即视为已删除。
+ */
+@Immutable
+data class ConversationReferenceInfo(
+    val id: String,
+    val title: String,
+    val updatedAtMillis: Long = 0L,
+    val preview: String = "",
+)
+
 @Immutable
 enum class ConversationModeUi {
     Chat,

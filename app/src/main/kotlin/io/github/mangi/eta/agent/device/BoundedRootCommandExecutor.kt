@@ -32,7 +32,7 @@ internal class BoundedRootCommandExecutor(
         if (!rootAvailable()) return Result.failed("ROOT_REQUIRED")
         val envelope = RootCommandEnvelope(command)
         val process = runCatching {
-            ProcessBuilder("su", "-c", envelope.script)
+            ProcessBuilder(io.github.mangi.eta.agent.device.RootAccess.suBinary(), "-c", envelope.script)
                 .redirectErrorStream(false)
                 .start()
         }.getOrElse {

@@ -3,7 +3,12 @@ package io.github.mangi.eta.agent.scheduler
 import android.app.AlarmManager
 import android.content.BroadcastReceiver
 import android.content.Context
+import android.app.NotificationManager
+import android.bluetooth.BluetoothAdapter
 import android.content.Intent
+import android.net.NetworkInfo
+import android.net.wifi.WifiManager
+import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.repository.ScheduledTaskRepository
@@ -52,7 +57,8 @@ internal class ScheduledTaskAlarmReceiver : BroadcastReceiver() {
 }
 
 /**
- * 系统生命周期广播接收器：重启、改时间、换时区、应用覆盖安装、精确闹钟权限变化时重建调度。
+ * 系统生命周期广播接收器：重启、改时间、换时区、应用覆盖安装、精确闹钟权限变化时重建调度；
+ * 充电状态变化转交条件工作流分发器（ACTION_POWER_* 在隐式广播豁免清单内，无需新增权限）。
  *
  * 严格不在开机广播内直接拉起前台服务执行过期模型任务，避免触碰 Android 15+ 开机 FGS 限制。
  */
@@ -60,6 +66,62 @@ internal class ScheduledTaskSystemReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val action = intent?.action ?: return
         val appContext = context.applicationContext
+        if (action == Intent.ACTION_POWER_CONNECTED || action == Intent.ACTION_POWER_DISCONNECTED) {
+            ConditionalWorkflowDispatcher.onChargingChanged(
+                appContext,
+                connected = action == Intent.ACTION_POWER_CONNECTED,
+            )
+            return
+        }
+        // 条件工作流设备事件（系统保护广播，不新增权限）。
+        val deviceKind = when (action) {
+            Intent.ACTION_BATTERY_LOW -> ScheduledTaskTriggerKind.BATTERY_LOW
+            Intent.ACTION_BATTERY_OKAY -> ScheduledTaskTriggerKind.BATTERY_OKAY
+            Intent.ACTION_USER_PRESENT -> ScheduledTaskTriggerKind.USER_PRESENT
+            Intent.ACTION_HEADSET_PLUG ->
+                if (intent.getIntExtra("state", 0) == 1) {
+                    ScheduledTaskTriggerKind.HEADSET_CONNECTED
+                } else {
+                    ScheduledTaskTriggerKind.HEADSET_DISCONNECTED
+                }
+            Intent.ACTION_AIRPLANE_MODE_CHANGED ->
+                if (intent.getBooleanExtra("state", false)) {
+                    ScheduledTaskTriggerKind.AIRPLANE_ON
+                } else {
+                    ScheduledTaskTriggerKind.AIRPLANE_OFF
+                }
+            WifiManager.NETWORK_STATE_CHANGED_ACTION -> {
+                @Suppress("DEPRECATION")
+                val info = intent.getParcelableExtra<NetworkInfo>(WifiManager.EXTRA_NETWORK_INFO)
+                if (info?.isConnected == true) {
+                    ScheduledTaskTriggerKind.WIFI_CONNECTED
+                } else {
+                    ScheduledTaskTriggerKind.WIFI_DISCONNECTED
+                }
+            }
+            BluetoothAdapter.ACTION_STATE_CHANGED -> when (
+                intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, BluetoothAdapter.ERROR)
+            ) {
+                BluetoothAdapter.STATE_ON -> ScheduledTaskTriggerKind.BLUETOOTH_ON
+                BluetoothAdapter.STATE_OFF -> ScheduledTaskTriggerKind.BLUETOOTH_OFF
+                else -> null
+            }
+            NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> {
+                val manager = appContext.getSystemService(NotificationManager::class.java)
+                if (manager?.currentInterruptionFilter !=
+                    NotificationManager.INTERRUPTION_FILTER_ALL
+                ) {
+                    ScheduledTaskTriggerKind.DND_ON
+                } else {
+                    ScheduledTaskTriggerKind.DND_OFF
+                }
+            }
+            else -> null
+        }
+        if (deviceKind != null) {
+            ConditionalWorkflowDispatcher.onDeviceEvent(appContext, deviceKind)
+            return
+        }
         val recomputeAll = action == Intent.ACTION_TIME_CHANGED ||
             action == Intent.ACTION_TIMEZONE_CHANGED
         val pending = goAsync()

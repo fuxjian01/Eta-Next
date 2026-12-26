@@ -22,6 +22,7 @@ import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.Settings
 import io.github.mangi.eta.data.model.selectedOrFirstModel
 import io.github.mangi.eta.data.model.withApiKey
+import io.github.mangi.eta.data.model.withExtraApiKeys
 import io.github.mangi.eta.data.model.withModels
 import io.github.mangi.eta.data.model.withSortOrder
 import io.github.mangi.eta.data.provider.BuiltinProviders
@@ -114,20 +115,6 @@ internal object ProviderRepository {
         )
     }
 
-    suspend fun reorderProviders(ids: List<String>) {
-        if (ids.isEmpty()) return
-        mutationMutex.withLock {
-            val currentIds = allProviders().map(ProviderSetting::id)
-            val currentSet = currentIds.toSet()
-            val requested = ids.distinct().filter { it in currentSet }
-            val requestedSet = requested.toSet()
-            val reordered = requested + currentIds.filterNot { it in requestedSet }
-            if (reordered != currentIds) {
-                dao().updateProviderSortOrders(reordered)
-            }
-        }
-    }
-
     suspend fun deleteProvider(id: String) {
         val deleted = mutationMutex.withLock {
             val provider = providerById(id) ?: return@withLock false
@@ -169,6 +156,9 @@ internal object ProviderRepository {
                 current
                     ?.let { existing ->
                         builtIn.withApiKey(existing.apiKey.takeIf { existing.authMode == ProviderAuthModes.API_KEY }.orEmpty())
+                            .withExtraApiKeys(
+                                if (existing.authMode == ProviderAuthModes.API_KEY) existing.extraApiKeys else emptyList(),
+                            )
                             .withSortOrder(existing.sortOrder)
                     }
                     ?: builtIn
@@ -195,7 +185,6 @@ internal object ProviderRepository {
                     seedOfficialModelsIfEmpty(provider.withSortOrder(nextOrder + index))
                 })
             }
-            dao().clearLegacySystemPrompts(BuiltinProviders.LEGACY_DEFAULT_SYSTEM_PROMPTS)
             val appliedRevision = SettingsDataStore.officialModelCatalogRevision()
             if (appliedRevision < OfficialModelCatalog.CURRENT_REVISION) {
                 if (appliedRevision < 2) {

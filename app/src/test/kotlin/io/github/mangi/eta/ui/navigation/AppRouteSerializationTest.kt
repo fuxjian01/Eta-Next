@@ -35,7 +35,6 @@ class AppRouteSerializationTest {
             AppRoute.ScheduledTaskEditor(presetId = "evening_briefing"),
             AppRoute.Subagents,
             AppRoute.ConversationTitleSettings,
-            AppRoute.AssistantOverlaySettings,
             AppRoute.Characters,
             AppRoute.CharacterDetail("character"),
             AppRoute.CharacterEditor(),
@@ -62,12 +61,9 @@ class AppRouteSerializationTest {
             AppRoute.McpServers,
             AppRoute.McpServerDetail("mcp-server"),
             AppRoute.ModelProviderDetail("provider"),
-            AppRoute.ModelProviderNew(NewProviderType.Custom),
             AppRoute.ModelProviderNew(NewProviderType.OpenAiCompatible),
             AppRoute.ModelProviderNew(NewProviderType.Anthropic),
             AppRoute.ModelProviderNew(NewProviderType.Gemini),
-            AppRoute.ModelEditor("provider"),
-            AppRoute.ModelEditor("provider", "model-1"),
         )
         val json = Json { ignoreUnknownKeys = true }
 

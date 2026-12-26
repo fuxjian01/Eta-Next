@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Settings page top-level groups: 7 mother groups (armor stays pinned above) -->
+    <string name="settings_group_model_providers">模型與費用</string>
+    <string name="settings_group_chat_context">對話</string>
+    <string name="settings_group_agent_tasks">Agent 與任務</string>
+    <string name="settings_group_skills_tools">技能、工具與環境</string>
+    <string name="settings_group_memory_data">記憶與資料</string>
+    <string name="settings_group_appearance_overlay">外觀與懸浮</string>
+    <string name="settings_group_system_diagnostics">系統與診斷</string>
+    <string name="settings_overlay_title">懸浮球</string>
+    <string name="settings_overlay_summary">懸浮球、邊緣光與自動收起</string>
+    <string name="settings_armor_entry_summary">常駐幀、淨室幀、觸發詞與拒答重投</string>
+    <string name="settings_startup_title">啟動時進入</string>
+    <string name="settings_startup_last">上次對話</string>
+    <string name="settings_startup_new">新增對話</string>
+    <string name="overlay_settings_group_ball">懸浮球與邊緣光</string>
+    <string name="overlay_idle_opacity_title">小球閒置不透明度</string>
+    <string name="overlay_idle_opacity_summary">停在螢幕邊上的小球閒置時的不透明度</string>
+    <string name="overlay_edge_glow_title">螢幕邊緣光</string>
+    <string name="overlay_edge_glow_summary">智能體操作螢幕時在四周顯示光帶</string>
+    <string name="overlay_auto_collapse_title">閒置時自動收起</string>
+    <string name="overlay_auto_collapse_summary">膠囊無操作後收成小球，滑到最右為永不收縮</string>
+    <string name="overlay_auto_collapse_never">永不</string>
+    <string name="overlay_auto_collapse_seconds">%1$d 秒</string>
+    <string name="overlay_completion_dwell_title">任務完成後停留</string>
+    <string name="overlay_completion_dwell_summary">任務完成後懸浮球停留時間，0 秒立即消失</string>
+    <string name="overlay_completion_dwell_immediate">立即消失</string>
+    <string name="overlay_live_update_title">改用狀態列流體雲顯示進度</string>
+    <string name="overlay_live_update_summary">關閉（預設）：任務執行時顯示懸浮膠囊；開啟：後台進度改在狀態列即時活動/流體雲顯示，不顯示膠囊</string>
+    <string name="overlay_return_when_done_title">完成後回到 Next</string>
+    <string name="overlay_return_when_done_summary">任務結束後開啟對應對話並發出完成通知</string>
+    <string name="overlay_dock_group">停靠位置</string>
+    <string name="overlay_dock_title">懸浮球停靠位置</string>
+    <string name="overlay_dock_left">靠左</string>
+    <string name="overlay_dock_center">居中</string>
+    <string name="overlay_dock_right">靠右</string>
+</resources>

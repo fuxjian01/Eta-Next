@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -48,23 +47,23 @@ import io.github.mangi.eta.ui.state.rememberDeviceCapabilities
 import io.github.mangi.eta.ui.components.PageBottomSpacer
 import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
-import io.github.mangi.eta.ui.layout.MaxPageContentWidth
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.model.AgentToolsAction
 import io.github.mangi.eta.ui.model.AgentToolsUiState
 import io.github.mangi.eta.ui.model.ToolGroupUi
 import io.github.mangi.eta.ui.model.projectToolGroups
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.mangi.eta.ui.components.coui.Card
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.glassPress
-import top.yukonga.miuix.kmp.preference.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.couiNestedScroll
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -137,31 +136,26 @@ fun AgentToolsScreen(
         modifier = modifier,
         scrollBehavior = scrollBehavior,
         isContentScrolled = isContentScrolled,
+        showBigTitle = true,
         topBarBottomContent = { backdrop ->
             val fallbackBackdrop = rememberLayerBackdrop()
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                GlassSegmentedTabRow(
-                    tabs = listOf(
-                        stringResource(R.string.capability_current_device),
-                        stringResource(R.string.capability_all),
-                    ),
-                    selectedIndex = pagerState.targetPage,
-                    onSelect = { index ->
-                        showAll = index == 1
-                        coroutineScope.launch { pagerState.springAnimateToPage(index) }
-                    },
-                    backdrop = backdrop ?: fallbackBackdrop,
-                    surfaceAlpha = if (backdrop != null && contentUnderTopBar) 1f else 0f,
-                    modifier = Modifier
-                        .widthIn(max = MaxPageContentWidth)
-                        .fillMaxWidth()
-                        .padding(horizontal = GlassTopAppBarDefaults.HorizontalPadding)
-                        .padding(top = 6.dp, bottom = 12.dp),
-                )
-            }
+            GlassSegmentedTabRow(
+                tabs = listOf(
+                    stringResource(R.string.capability_current_device),
+                    stringResource(R.string.capability_all),
+                ),
+                selectedIndex = pagerState.targetPage,
+                onSelect = { index ->
+                    showAll = index == 1
+                    coroutineScope.launch { pagerState.springAnimateToPage(index) }
+                },
+                backdrop = backdrop ?: fallbackBackdrop,
+                surfaceAlpha = if (backdrop != null && contentUnderTopBar) 1f else 0f,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = GlassTopAppBarDefaults.HorizontalPadding)
+                    .padding(top = 6.dp, bottom = 12.dp),
+            )
         },
     ) { innerPadding, activeScrollBehavior, sidePadding ->
         HorizontalPager(
@@ -204,7 +198,8 @@ fun AgentToolsScreen(
                     .horizontalCutoutPadding()
                     .scrollEndHaptic()
                     .overScrollVertical(onOffsetChanged = onOverscrollChanged)
-                    .nestedScroll(activeScrollBehavior.nestedScrollConnection),
+                    .couiNestedScroll(activeScrollBehavior.nestedScrollConnection),
+                overscrollEffect = null,
                 contentPadding = PaddingValues(
                     start = sidePadding,
                     top = innerPadding.calculateTopPadding(),
@@ -223,7 +218,7 @@ fun AgentToolsScreen(
                     item(key = "capability-discovery") {
                         Card(
                             modifier = Modifier
-                                .padding(horizontal = 12.dp)
+                                .padding(horizontal = 16.dp)
                                 .padding(top = 4.dp, bottom = 8.dp),
                         ) {
                             ArrowPreference(

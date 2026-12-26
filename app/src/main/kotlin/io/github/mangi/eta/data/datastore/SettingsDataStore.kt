@@ -9,36 +9,50 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import io.github.mangi.eta.data.model.AppearanceAccentColor
 import io.github.mangi.eta.data.model.AppearancePaletteStyle
 import io.github.mangi.eta.data.model.AppearanceSettings
 import io.github.mangi.eta.data.model.AppearanceThemeMode
-import io.github.mangi.eta.data.model.AssistantOverlaySettings
-import io.github.mangi.eta.data.model.ConversationTitleSettings
-import io.github.mangi.eta.data.model.DEFAULT_APPEARANCE_DENSITY_SCALE
-import io.github.mangi.eta.data.model.ImageGenSettings
-import io.github.mangi.eta.data.model.SpeechSettings
+import io.github.mangi.eta.data.model.ChatBackgroundSettings
+import io.github.mangi.eta.data.model.ChatChromeStyle
+import io.github.mangi.eta.data.model.CustomQuickPrompt
+import io.github.mangi.eta.data.model.DEFAULT_INTERFACE_SCALE
+import io.github.mangi.eta.data.model.EmptyStateSuggestionMode
 import io.github.mangi.eta.data.model.StartupConversationMode
+import io.github.mangi.eta.data.model.AssistantOverlaySettings
+import io.github.mangi.eta.data.model.BalanceCapsuleSettings
+import io.github.mangi.eta.data.model.ConversationTitleSettings
+import io.github.mangi.eta.data.model.ImageGenSettings
+import io.github.mangi.eta.data.model.InsightSettings
+import io.github.mangi.eta.data.model.PatrolSettings
+import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.SubagentSettings
+import io.github.mangi.eta.data.model.VideoGenSettings
 import io.github.mangi.eta.data.model.WebToolsSettings
-import io.github.mangi.eta.data.model.normalizeAppearanceDensityScale
 import kotlinx.serialization.json.Json
 import io.github.mangi.eta.data.model.Settings
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.runBlocking
 
 internal object SettingsDataStore {
     private val SPEECH_SETTINGS = stringPreferencesKey("speech_settings_v1")
     private val WEB_TOOLS_SETTINGS = stringPreferencesKey("web_tools_settings_v1")
     private val IMAGE_GEN_SETTINGS = stringPreferencesKey("image_gen_settings_v1")
+    private val VIDEO_GEN_SETTINGS = stringPreferencesKey("video_gen_settings_v1")
     private val SUBAGENT_SETTINGS = stringPreferencesKey("subagent_settings_v1")
     private val CONVERSATION_TITLE_SETTINGS = stringPreferencesKey("conversation_title_settings_v1")
     private val ASSISTANT_OVERLAY_SETTINGS = stringPreferencesKey("assistant_overlay_settings_v1")
+    private val BALANCE_CAPSULE_SETTINGS = stringPreferencesKey("balance_capsule_settings_v1")
+    private val INSIGHT_SETTINGS = stringPreferencesKey("insight_settings_v1")
+    private val PATROL_SETTINGS = stringPreferencesKey("patrol_settings_v1")
     private val speechJson = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -98,6 +112,39 @@ internal object SettingsDataStore {
     suspend fun setImageGenSettings(settings: ImageGenSettings) {
         ensureInitialized()
         dataStore.edit { it[IMAGE_GEN_SETTINGS] = speechJson.encodeToString(settings) }
+    }
+
+    /** 单字段开关等局部更新：事务内读-改-写，不覆盖其它已存配置，也不依赖页面草稿。 */
+    suspend fun updateImageGenSettings(
+        transform: (ImageGenSettings) -> ImageGenSettings,
+    ) {
+        ensureInitialized()
+        dataStore.edit { prefs ->
+            val current = prefs[IMAGE_GEN_SETTINGS]?.let { raw ->
+                runCatching { speechJson.decodeFromString<ImageGenSettings>(raw) }.getOrNull()
+            } ?: ImageGenSettings()
+            prefs[IMAGE_GEN_SETTINGS] = speechJson.encodeToString(transform(current))
+        }
+    }
+
+    fun videoGenSettingsFlow(): Flow<VideoGenSettings> {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .map { prefs ->
+                prefs[VIDEO_GEN_SETTINGS]?.let { raw ->
+                    runCatching { speechJson.decodeFromString<VideoGenSettings>(raw) }.getOrNull()
+                } ?: VideoGenSettings()
+            }
+    }
+
+    suspend fun videoGenSettings(): VideoGenSettings = videoGenSettingsFlow().first()
+
+    suspend fun setVideoGenSettings(settings: VideoGenSettings) {
+        ensureInitialized()
+        dataStore.edit { it[VIDEO_GEN_SETTINGS] = speechJson.encodeToString(settings) }
     }
 
     fun subagentSettingsFlow(): Flow<SubagentSettings> {
@@ -160,13 +207,113 @@ internal object SettingsDataStore {
         dataStore.edit { it[ASSISTANT_OVERLAY_SETTINGS] = speechJson.encodeToString(settings) }
     }
 
+    fun balanceCapsuleSettingsFlow(): Flow<BalanceCapsuleSettings> {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .map { prefs ->
+                prefs[BALANCE_CAPSULE_SETTINGS]?.let { raw ->
+                    runCatching { speechJson.decodeFromString<BalanceCapsuleSettings>(raw) }.getOrNull()
+                }?.normalized() ?: BalanceCapsuleSettings()
+            }
+    }
+
+    suspend fun balanceCapsuleSettings(): BalanceCapsuleSettings = balanceCapsuleSettingsFlow().first()
+
+    suspend fun setBalanceCapsuleSettings(settings: BalanceCapsuleSettings) {
+        ensureInitialized()
+        dataStore.edit {
+            it[BALANCE_CAPSULE_SETTINGS] = speechJson.encodeToString(settings.normalized())
+        }
+    }
+
+    suspend fun updateBalanceCapsuleSettings(
+        transform: (BalanceCapsuleSettings) -> BalanceCapsuleSettings,
+    ) {
+        ensureInitialized()
+        dataStore.edit { prefs ->
+            val current = prefs[BALANCE_CAPSULE_SETTINGS]?.let { raw ->
+                runCatching { speechJson.decodeFromString<BalanceCapsuleSettings>(raw) }.getOrNull()
+            }?.normalized() ?: BalanceCapsuleSettings()
+            prefs[BALANCE_CAPSULE_SETTINGS] =
+                speechJson.encodeToString(transform(current).normalized())
+        }
+    }
+
+    /** 1.3.2 P1：上下文面板/用量状态条+预算/MCP 诊断/图片桥的统一开关与细项。 */
+    fun insightSettingsFlow(): Flow<InsightSettings> {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .map { prefs ->
+                prefs[INSIGHT_SETTINGS]?.let { raw ->
+                    runCatching { speechJson.decodeFromString<InsightSettings>(raw) }.getOrNull()
+                }?.normalized() ?: InsightSettings()
+            }
+    }
+
+    suspend fun insightSettings(): InsightSettings = insightSettingsFlow().first()
+
+    suspend fun setInsightSettings(settings: InsightSettings) {
+        ensureInitialized()
+        dataStore.edit {
+            it[INSIGHT_SETTINGS] = speechJson.encodeToString(settings.normalized())
+        }
+    }
+
+    suspend fun updateInsightSettings(
+        transform: (InsightSettings) -> InsightSettings,
+    ) {
+        ensureInitialized()
+        dataStore.edit { prefs ->
+            val current = prefs[INSIGHT_SETTINGS]?.let { raw ->
+                runCatching { speechJson.decodeFromString<InsightSettings>(raw) }.getOrNull()
+            }?.normalized() ?: InsightSettings()
+            prefs[INSIGHT_SETTINGS] =
+                speechJson.encodeToString(transform(current).normalized())
+        }
+    }
+
+    /** 1.5.0 主动巡检：开关/间隔/阈值与最近巡检状态，默认关闭。 */
+    fun patrolSettingsFlow(): Flow<PatrolSettings> {
+        ensureInitialized()
+        return dataStore.data
+            .catch { cause ->
+                if (cause is IOException) emit(emptyPreferences()) else throw cause
+            }
+            .map { prefs ->
+                prefs[PATROL_SETTINGS]?.let { raw ->
+                    runCatching { speechJson.decodeFromString<PatrolSettings>(raw) }.getOrNull()
+                }?.normalized() ?: PatrolSettings()
+            }
+    }
+
+    suspend fun patrolSettings(): PatrolSettings = patrolSettingsFlow().first()
+
+    suspend fun updatePatrolSettings(
+        transform: (PatrolSettings) -> PatrolSettings,
+    ) {
+        ensureInitialized()
+        dataStore.edit { prefs ->
+            val current = prefs[PATROL_SETTINGS]?.let { raw ->
+                runCatching { speechJson.decodeFromString<PatrolSettings>(raw) }.getOrNull()
+            }?.normalized() ?: PatrolSettings()
+            prefs[PATROL_SETTINGS] =
+                speechJson.encodeToString(transform(current).normalized())
+        }
+    }
+
     private const val STORE_NAME = "eta_settings"
 
     private val SELECTED_PROVIDER_ID = stringPreferencesKey("selected_provider_id")
     private val SELECTED_MODEL_ID = stringPreferencesKey("selected_model_id")
     private val OFFICIAL_MODEL_CATALOG_REVISION = intPreferencesKey("official_model_catalog_revision")
     private val MEMORY_ENABLED = booleanPreferencesKey("memory_enabled")
-    private val STARTUP_CONVERSATION_MODE = stringPreferencesKey("startup_conversation_mode")
+    private val MEMORY_INJECT_BUDGET_CHARS = intPreferencesKey("memory_inject_budget_chars")
     private val LINUX_DISTRIBUTION = stringPreferencesKey("linux_distribution")
     private val APPEARANCE_THEME_MODE = stringPreferencesKey("appearance_theme_mode")
     private val APPEARANCE_MONET_ENABLED = booleanPreferencesKey("appearance_monet_enabled")
@@ -179,8 +326,32 @@ internal object SettingsDataStore {
         booleanPreferencesKey("appearance_swipe_dismiss_enabled")
     private val APPEARANCE_PREDICTIVE_BACK_ENABLED =
         booleanPreferencesKey("appearance_predictive_back_enabled")
-    private val APPEARANCE_DENSITY_SCALE =
-        floatPreferencesKey("appearance_density_scale")
+    private val APPEARANCE_SHOW_MESSAGE_TIMESTAMP =
+        booleanPreferencesKey("appearance_show_message_timestamp")
+    private val APPEARANCE_ENTER_TO_SEND_ENABLED =
+        booleanPreferencesKey("appearance_enter_to_send_enabled")
+    private val APPEARANCE_INTERFACE_SCALE =
+        floatPreferencesKey("appearance_interface_scale")
+    private val APPEARANCE_CHAT_CHROME_STYLE =
+        stringPreferencesKey("appearance_chat_chrome_style")
+    private val APPEARANCE_CHAT_BACKGROUND_JSON =
+        stringPreferencesKey("appearance_chat_background_json")
+    private val APPEARANCE_STARTUP_CONVERSATION_MODE =
+        stringPreferencesKey("appearance_startup_conversation_mode")
+    private val APPEARANCE_EMPTY_SUGGESTION_MODE =
+        stringPreferencesKey("appearance_empty_suggestion_mode")
+    private val APPEARANCE_HIDE_EMPTY_GREETING =
+        booleanPreferencesKey("appearance_hide_empty_greeting")
+    private val APPEARANCE_CUSTOM_QUICK_PROMPTS_JSON =
+        stringPreferencesKey("appearance_custom_quick_prompts_json")
+    private val APPEARANCE_APP_ICON_ID =
+        stringPreferencesKey("appearance_app_icon_id")
+    private val APPEARANCE_DOLL_ENABLED =
+        booleanPreferencesKey("appearance_doll_enabled")
+    private val APPEARANCE_DOLL_NAME =
+        stringPreferencesKey("appearance_doll_name")
+    private val APPEARANCE_DAILY_TOKEN_BUDGET =
+        longPreferencesKey("appearance_daily_token_budget")
     private const val SELECTED_MODEL_BY_PROVIDER_PREFIX = "selected_model_id_by_provider."
 
     private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = STORE_NAME)
@@ -214,6 +385,42 @@ internal object SettingsDataStore {
 
     suspend fun settings(): Settings = settingsFlow().first()
 
+    fun startupConversationModeOrDefault(): StartupConversationMode {
+        cachedSettings?.let { return it.appearance.startupConversationMode }
+        if (!::dataStore.isInitialized) return StartupConversationMode.LAST_CONVERSATION
+        return runBlocking(Dispatchers.IO) {
+            runCatching { settings().appearance.startupConversationMode }
+                .getOrDefault(StartupConversationMode.LAST_CONVERSATION)
+        }
+    }
+
+    /** 备份用：导出全部偏好键值（凭据不在此存储，见各 SettingsRepository 的加密存储）。 */
+    suspend fun backupPreferences(): Map<String, Any> {
+        ensureInitialized()
+        return dataStore.data.first().asMap().mapKeys { it.key.name }
+    }
+
+    /** 备份恢复用：整表替换偏好；未知类型直接抛错，避免静默丢设置。 */
+    suspend fun restoreBackupPreferences(values: Map<String, Any>) {
+        ensureInitialized()
+        dataStore.edit { prefs ->
+            prefs.clear()
+            values.forEach { (name, value) ->
+                when (value) {
+                    is String -> prefs[stringPreferencesKey(name)] = value
+                    is Boolean -> prefs[booleanPreferencesKey(name)] = value
+                    is Int -> prefs[intPreferencesKey(name)] = value
+                    is Long -> prefs[longPreferencesKey(name)] = value
+                    is Float -> prefs[floatPreferencesKey(name)] = value
+                    is Double -> prefs[androidx.datastore.preferences.core.doublePreferencesKey(name)] = value
+                    is Set<*> -> prefs[androidx.datastore.preferences.core.stringSetPreferencesKey(name)] =
+                        value.filterIsInstance<String>().toSet()
+                    else -> throw IllegalArgumentException("Unsupported backup preference type: $name")
+                }
+            }
+        }
+    }
+
     suspend fun officialModelCatalogRevision(): Int {
         ensureInitialized()
         return dataStore.data.first()[OFFICIAL_MODEL_CATALOG_REVISION] ?: 0
@@ -234,7 +441,7 @@ internal object SettingsDataStore {
             prefs.putOrRemove(SELECTED_PROVIDER_ID, updated.selectedProviderId)
             prefs.putOrRemove(SELECTED_MODEL_ID, updated.selectedModelId)
             prefs[MEMORY_ENABLED] = updated.memoryEnabled
-            prefs[STARTUP_CONVERSATION_MODE] = updated.startupConversationMode.persistedValue
+            prefs[MEMORY_INJECT_BUDGET_CHARS] = updated.memoryInjectBudgetChars.coerceIn(300, 2_400)
             prefs.putAppearance(updated.appearance)
         }
     }
@@ -261,9 +468,6 @@ internal object SettingsDataStore {
 
     fun memoryEnabledFlow(): Flow<Boolean> =
         settingsFlow().map { it.memoryEnabled }
-
-    fun startupConversationModeFlow(): Flow<StartupConversationMode> =
-        settingsFlow().map { it.startupConversationMode }
 
     fun linuxDistributionFlow(): Flow<String?> {
         ensureInitialized()
@@ -328,8 +532,8 @@ internal object SettingsDataStore {
         updateSettings { it.copy(memoryEnabled = enabled) }
     }
 
-    suspend fun setStartupConversationMode(mode: StartupConversationMode) {
-        updateSettings { it.copy(startupConversationMode = mode) }
+    suspend fun setMemoryInjectBudgetChars(chars: Int) {
+        updateSettings { it.copy(memoryInjectBudgetChars = chars.coerceIn(300, 2_400)) }
     }
 
     suspend fun setLinuxDistribution(value: String?) {
@@ -338,12 +542,12 @@ internal object SettingsDataStore {
     }
 
     suspend fun setAppearanceSettings(settings: AppearanceSettings) {
-        updateSettings { it.copy(appearance = settings) }
+        updateSettings { it.copy(appearance = settings.normalized()) }
     }
 
     suspend fun updateAppearanceSettings(transform: (AppearanceSettings) -> AppearanceSettings) {
         updateSettings { settings ->
-            settings.copy(appearance = transform(settings.appearance))
+            settings.copy(appearance = transform(settings.appearance).normalized())
         }
     }
 
@@ -368,9 +572,7 @@ internal object SettingsDataStore {
         selectedProviderId = this[SELECTED_PROVIDER_ID],
         selectedModelId = this[SELECTED_MODEL_ID],
         memoryEnabled = this[MEMORY_ENABLED] ?: true,
-        startupConversationMode = StartupConversationMode.fromPersistedValue(
-            this[STARTUP_CONVERSATION_MODE],
-        ),
+        memoryInjectBudgetChars = (this[MEMORY_INJECT_BUDGET_CHARS] ?: 900).coerceIn(300, 2_400),
         appearance = AppearanceSettings(
             themeMode = AppearanceThemeMode.fromPersistedValue(this[APPEARANCE_THEME_MODE]),
             monetEnabled = this[APPEARANCE_MONET_ENABLED] ?: false,
@@ -380,21 +582,52 @@ internal object SettingsDataStore {
             progressiveBlurEnabled = this[APPEARANCE_PROGRESSIVE_BLUR_ENABLED] ?: true,
             swipeDismissEnabled = this[APPEARANCE_SWIPE_DISMISS_ENABLED] ?: true,
             predictiveBackEnabled = this[APPEARANCE_PREDICTIVE_BACK_ENABLED] ?: true,
-            densityScale = normalizeAppearanceDensityScale(
-                this[APPEARANCE_DENSITY_SCALE] ?: DEFAULT_APPEARANCE_DENSITY_SCALE,
+            showMessageTimestamp = this[APPEARANCE_SHOW_MESSAGE_TIMESTAMP] ?: false,
+            enterToSendEnabled = this[APPEARANCE_ENTER_TO_SEND_ENABLED] ?: false,
+            interfaceScale = this[APPEARANCE_INTERFACE_SCALE] ?: DEFAULT_INTERFACE_SCALE,
+            chatChromeStyle = ChatChromeStyle.fromPersistedValue(this[APPEARANCE_CHAT_CHROME_STYLE]),
+            chatBackground = this[APPEARANCE_CHAT_BACKGROUND_JSON]?.let { raw ->
+                runCatching { speechJson.decodeFromString<ChatBackgroundSettings>(raw) }.getOrNull()
+            } ?: ChatBackgroundSettings(),
+            startupConversationMode = StartupConversationMode.fromPersistedValue(
+                this[APPEARANCE_STARTUP_CONVERSATION_MODE],
             ),
-        ),
+            emptyStateSuggestionMode = EmptyStateSuggestionMode.fromPersistedValue(
+                this[APPEARANCE_EMPTY_SUGGESTION_MODE],
+            ),
+            hideEmptyStateGreeting = this[APPEARANCE_HIDE_EMPTY_GREETING] ?: false,
+            customQuickPrompts = this[APPEARANCE_CUSTOM_QUICK_PROMPTS_JSON]?.let { raw ->
+                runCatching { speechJson.decodeFromString<List<CustomQuickPrompt>>(raw) }.getOrNull()
+            } ?: emptyList(),
+            appIconId = this[APPEARANCE_APP_ICON_ID]?.takeIf { it.isNotBlank() } ?: "default",
+            dailyTokenBudget = (this[APPEARANCE_DAILY_TOKEN_BUDGET] ?: 0L).coerceAtLeast(0L),
+            dollEnabled = this[APPEARANCE_DOLL_ENABLED] ?: true,
+            dollName = this[APPEARANCE_DOLL_NAME] ?: "",
+        ).normalized(),
     )
 
     private fun MutablePreferences.putAppearance(settings: AppearanceSettings) {
-        this[APPEARANCE_THEME_MODE] = settings.themeMode.persistedValue
-        this[APPEARANCE_MONET_ENABLED] = settings.monetEnabled
-        this[APPEARANCE_PALETTE_STYLE] = settings.paletteStyle.persistedValue
-        this[APPEARANCE_ACCENT_COLOR] = settings.accentColor.persistedValue
-        this[APPEARANCE_PURE_BLACK_ENABLED] = settings.pureBlackEnabled
-        this[APPEARANCE_PROGRESSIVE_BLUR_ENABLED] = settings.progressiveBlurEnabled
-        this[APPEARANCE_SWIPE_DISMISS_ENABLED] = settings.swipeDismissEnabled
-        this[APPEARANCE_PREDICTIVE_BACK_ENABLED] = settings.predictiveBackEnabled
-        this[APPEARANCE_DENSITY_SCALE] = normalizeAppearanceDensityScale(settings.densityScale)
+        val normalized = settings.normalized()
+        this[APPEARANCE_THEME_MODE] = normalized.themeMode.persistedValue
+        this[APPEARANCE_MONET_ENABLED] = normalized.monetEnabled
+        this[APPEARANCE_PALETTE_STYLE] = normalized.paletteStyle.persistedValue
+        this[APPEARANCE_ACCENT_COLOR] = normalized.accentColor.persistedValue
+        this[APPEARANCE_PURE_BLACK_ENABLED] = normalized.pureBlackEnabled
+        this[APPEARANCE_PROGRESSIVE_BLUR_ENABLED] = normalized.progressiveBlurEnabled
+        this[APPEARANCE_SWIPE_DISMISS_ENABLED] = normalized.swipeDismissEnabled
+        this[APPEARANCE_PREDICTIVE_BACK_ENABLED] = normalized.predictiveBackEnabled
+        this[APPEARANCE_SHOW_MESSAGE_TIMESTAMP] = normalized.showMessageTimestamp
+        this[APPEARANCE_ENTER_TO_SEND_ENABLED] = normalized.enterToSendEnabled
+        this[APPEARANCE_INTERFACE_SCALE] = normalized.interfaceScale
+        this[APPEARANCE_CHAT_CHROME_STYLE] = normalized.chatChromeStyle.persistedValue
+        this[APPEARANCE_CHAT_BACKGROUND_JSON] = speechJson.encodeToString(normalized.chatBackground)
+        this[APPEARANCE_STARTUP_CONVERSATION_MODE] = normalized.startupConversationMode.persistedValue
+        this[APPEARANCE_EMPTY_SUGGESTION_MODE] = normalized.emptyStateSuggestionMode.persistedValue
+        this[APPEARANCE_HIDE_EMPTY_GREETING] = normalized.hideEmptyStateGreeting
+        this[APPEARANCE_CUSTOM_QUICK_PROMPTS_JSON] = speechJson.encodeToString(normalized.customQuickPrompts)
+        this[APPEARANCE_APP_ICON_ID] = normalized.appIconId
+        this[APPEARANCE_DAILY_TOKEN_BUDGET] = normalized.dailyTokenBudget
+        this[APPEARANCE_DOLL_ENABLED] = normalized.dollEnabled
+        this[APPEARANCE_DOLL_NAME] = normalized.dollName
     }
 }

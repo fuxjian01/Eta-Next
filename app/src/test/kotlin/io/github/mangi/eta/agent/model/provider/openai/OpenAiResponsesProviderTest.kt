@@ -1,21 +1,10 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
 import com.sun.net.httpserver.HttpServer
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.ProviderReplayState
-import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
-import io.github.mangi.eta.agent.model.format.CitationFormatter
-import io.github.mangi.eta.agent.model.format.CitationSource
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.ProviderEvent
-import io.github.mangi.eta.agent.model.provider.ProviderRequest
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
-import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -33,6 +22,13 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.mangi.eta.agent.model.catalog.AgentWebToolCatalog
+import io.github.mangi.eta.agent.model.format.CitationFormatter
+import io.github.mangi.eta.agent.model.format.CitationSource
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
+import io.github.mangi.eta.agent.model.provider.ProviderEvent
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
 
 class OpenAiResponsesProviderTest {
     @Test
@@ -41,16 +37,16 @@ class OpenAiResponsesProviderTest {
         for (enabled in listOf(false, true)) {
             val request = OpenAiResponsesProvider.buildRequestJson(
                 config("https://example.com/v1").copy(hostedWebSearchEnabled = enabled),
-                emptyList(),
-                AgentToolDefinition.fromJsonArray(functions),
+                JSONArray(), functions,
             )
             val tools = request.getJSONArray("tools")
             val all = (0 until tools.length()).map { tools.getJSONObject(it) }
             assertEquals(if (enabled) 1 else 0, all.count { it.optString("type") == "web_search" })
             assertEquals(if (enabled) 0 else 1, all.count { it.optString("type") == "function" && it.optString("name") == "web_search" })
+            assertEquals(1, all.count { it.optString("name") == "image_search" })
             assertEquals(1, all.count { it.optString("name") == "fetch_url" })
         }
-        assertEquals("原始目录不得被 Provider 投影修改", 2, functions.length())
+        assertEquals("原始目录不得被 Provider 投影修改", 3, functions.length())
     }
 
     @Test
@@ -108,7 +104,8 @@ class OpenAiResponsesProviderTest {
             val result = OpenAiResponsesProvider.complete(
                 ProviderRequest(
                     config(baseUrl),
-                    listOf(AgentMessage.userText("测试推理")),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "测试推理")),
+                    JSONArray(),
                 ),
                 AgentRunController(),
             ) { event ->
@@ -130,10 +127,12 @@ class OpenAiResponsesProviderTest {
                 .filter { it.kind == AssistantBlockKind.THINKING }.single()
             assertEquals(reasoningText, end.content)
             assertFalse(end.replaceContent)
-            assertEquals(reasoningText, result.assistantMessage.reasoningContent)
-            assertEquals("答案", result.assistantMessage.textContent)
-            val replay = result.assistantMessage.replayState as? ProviderReplayState.OpenAiResponses
-            assertEquals(nativeItem.toString(), replay?.outputItemsJson?.firstOrNull())
+            assertEquals(reasoningText, result.assistantMessage.getString("reasoning_content"))
+            assertEquals("答案", result.assistantMessage.getString("content"))
+            assertEquals(
+                nativeItem.toString(),
+                ResponsesEphemeralState.outputItems(result.assistantMessage)?.getJSONObject(0)?.toString(),
+            )
         }
     }
 
@@ -171,13 +170,14 @@ class OpenAiResponsesProviderTest {
             val result = OpenAiResponsesProvider.complete(
                 ProviderRequest(
                     config(baseUrl),
-                    listOf(AgentMessage.userText("测试推理")),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "测试推理")),
+                    JSONArray(),
                 ),
                 AgentRunController(),
                 events::add,
             )
 
-            assertEquals("第一段\n第二段补全", result.assistantMessage.reasoningContent)
+            assertEquals("第一段\n第二段补全", result.assistantMessage.getString("reasoning_content"))
             val corrections = events.filterIsInstance<ProviderEvent.BlockEnd>().filter { it.replaceContent }
             assertEquals(1, corrections.size)
             assertEquals(0, corrections.single().index)
@@ -187,36 +187,46 @@ class OpenAiResponsesProviderTest {
 
     @Test
     fun requestUsesTypedInputProtectedFieldsAndOptionalHostedSearch() {
-        val assistant = AgentMessage.assistant(
-            content = "先检查",
-            replayState = ProviderReplayState.OpenAiResponses(
-                outputItemsJson = listOf(
-                    JSONObject()
-                        .put("id", "rs_1")
-                        .put("type", "reasoning")
-                        .put("encrypted_content", "opaque")
-                        .toString(),
-                ),
-            ),
-        )
-        val messages = listOf(
-            AgentMessage.user(
-                text = "看图",
-                images = listOf(AgentModelClient.ModelImage("data:image/png;base64,AA==", "image/png", 1)),
-            ),
+        val assistant = JSONObject().put("role", "assistant").put("content", "先检查")
+        ResponsesEphemeralState.attachOutputItems(
             assistant,
-            AgentMessage.ToolResult(toolCallId = "call_1", content = "{\"ok\":true}"),
+            JSONArray().put(
+                JSONObject()
+                    .put("id", "rs_1")
+                    .put("type", "reasoning")
+                    .put("encrypted_content", "opaque"),
+            ),
         )
-        val tools = listOf(
-            AgentToolDefinition.of(
-                name = "device_info",
-                description = "读取设备",
-                parameters = JSONObject().put("type", "object"),
+        val messages = JSONArray()
+            .put(
+                JSONObject().put("role", "user").put(
+                    "content",
+                    JSONArray()
+                        .put(JSONObject().put("type", "text").put("text", "看图"))
+                        .put(
+                            JSONObject()
+                                .put("type", "image_url")
+                                .put("image_url", JSONObject().put("url", "data:image/png;base64,AA==")),
+                        ),
+                ),
+            )
+            .put(assistant)
+            .put(
+                JSONObject()
+                    .put("role", "tool")
+                    .put("tool_call_id", "call_1")
+                    .put("content", "{\"ok\":true}"),
+            )
+        val tools = JSONArray().put(
+            JSONObject().put("type", "function").put(
+                "function",
+                JSONObject()
+                    .put("name", "device_info")
+                    .put("description", "读取设备")
+                    .put("parameters", JSONObject().put("type", "object")),
             ),
         )
 
-        val longSessionId = "session-" + "a".repeat(80)
-        val screenshot = AgentModelClient.ModelImage("data:image/png;base64,BB==", "image/png", 2)
         val request = OpenAiResponsesProvider.buildRequestJson(
             config = config("https://example.com/v1").copy(
                 hostedWebSearchEnabled = true,
@@ -230,8 +240,6 @@ class OpenAiResponsesProviderTest {
             ),
             messages = messages,
             tools = tools,
-            sessionId = longSessionId,
-            toolResultImages = mapOf("call_1" to listOf(screenshot)),
         )
 
         assertEquals("test-model", request.getString("model"))
@@ -242,43 +250,27 @@ class OpenAiResponsesProviderTest {
         assertEquals("eta", request.getJSONObject("metadata").getString("source"))
         assertEquals("high", request.getJSONObject("reasoning").getString("effort"))
         assertEquals("auto", request.getJSONObject("reasoning").getString("summary"))
-        assertEquals("reasoning.encrypted_content", request.getJSONArray("include").getString(0))
-        assertEquals(64, request.getString("prompt_cache_key").length)
-        assertEquals(longSessionId.take(64), request.getString("prompt_cache_key"))
-        assertEquals(
-            "input_image",
-            request.getJSONArray("input").getJSONObject(0)
-                .getJSONArray("content").getJSONObject(1).getString("type"),
-        )
+        assertEquals("input_image", request.getJSONArray("input").getJSONObject(0)
+            .getJSONArray("content").getJSONObject(1).getString("type"))
         assertEquals("reasoning", request.getJSONArray("input").getJSONObject(1).getString("type"))
-        val fnOutput = request.getJSONArray("input").getJSONObject(2)
-        assertEquals("function_call_output", fnOutput.getString("type"))
-        assertEquals("input_image", fnOutput.getJSONArray("output").getJSONObject(1).getString("type"))
+        assertEquals("function_call_output", request.getJSONArray("input").getJSONObject(2).getString("type"))
         assertFalse(request.getJSONArray("tools").getJSONObject(0).getBoolean("strict"))
         assertEquals("web_search", request.getJSONArray("tools").getJSONObject(1).getString("type"))
-
-        val codexRequest = OpenAiResponsesProvider.buildRequestJson(
-            config = config("https://chatgpt.com/backend-api/codex").copy(authMode = ProviderAuthModes.OPENAI_CHATGPT),
-            messages = listOf(AgentMessage.userText("hi")),
-            tools = emptyList(),
-            sessionId = "conv-123",
-        )
-        assertFalse(codexRequest.has("prompt_cache_key"))
     }
 
     @Test
     fun requestUsesMergedInstructionsAndTypedDurableHistoryMessages() {
-        val messages = listOf(
-            AgentMessage.system("基础约束"),
-            AgentMessage.userText("旧问题"),
-            AgentMessage.system("压缩上下文"),
-            AgentMessage.assistant(content = "旧回答"),
-            AgentMessage.userText("当前问题"),
-        )
+        val messages = JSONArray()
+            .put(JSONObject().put("role", "system").put("content", "基础约束"))
+            .put(JSONObject().put("role", "user").put("content", "旧问题"))
+            .put(JSONObject().put("role", "system").put("content", "压缩上下文"))
+            .put(JSONObject().put("role", "assistant").put("content", "旧回答"))
+            .put(JSONObject().put("role", "user").put("content", "当前问题"))
 
         val request = OpenAiResponsesProvider.buildRequestJson(
             config = config("https://example.com/v1"),
             messages = messages,
+            tools = JSONArray(),
         )
 
         assertEquals("基础约束\n\n压缩上下文", request.getString("instructions"))
@@ -373,22 +365,23 @@ class OpenAiResponsesProviderTest {
             val result = OpenAiResponsesProvider.complete(
                 request = ProviderRequest(
                     config = config(baseUrl),
-                    messages = listOf(AgentMessage.userText("你好")),
+                    messages = JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+                    tools = JSONArray(),
                 ),
                 runController = AgentRunController(),
                 onEvent = events::add,
             )
 
             assertTrue(requestBody.get().contains("\"store\":false"))
-            assertEquals("完整摘要", result.assistantMessage.reasoningContent)
-            assertFalse(result.assistantMessage.textContent.contains("[[1]]"))
+            assertEquals("完整摘要", result.assistantMessage.getString("reasoning_content"))
+            assertFalse(result.assistantMessage.getString("content").contains("[[1]]"))
             val textSources = events.filterIsInstance<ProviderEvent.BlockEnd>()
                 .filter { it.kind == AssistantBlockKind.TEXT }
                 .flatMap { it.sources }
             assertEquals(1, textSources.size)
             assertEquals("https://example.com/source", textSources.single().url)
-            assertEquals("call_1", result.assistantMessage.toolCalls.single().id)
-            assertNotNull(result.assistantMessage.replayState as? ProviderReplayState.OpenAiResponses)
+            assertEquals("call_1", result.assistantMessage.getJSONArray("tool_calls").getJSONObject(0).getString("id"))
+            assertNotNull(ResponsesEphemeralState.outputItems(result.assistantMessage))
             assertEquals(1, events.filterIsInstance<ProviderEvent.HostedToolStarted>().size)
             assertEquals(1, events.filterIsInstance<ProviderEvent.HostedToolFinished>().size)
             val usage = events.filterIsInstance<ProviderEvent.Usage>().single().usage
@@ -408,7 +401,10 @@ class OpenAiResponsesProviderTest {
             append(
                 event(
                     "response.completed",
-                    JSONObject().put("response", JSONObject().put("status", "completed")),
+                    JSONObject().put(
+                        "response",
+                        JSONObject().put("status", "completed"),
+                    ),
                 ),
             )
         }
@@ -417,15 +413,16 @@ class OpenAiResponsesProviderTest {
             val result = OpenAiResponsesProvider.complete(
                 ProviderRequest(
                     config(baseUrl),
-                    listOf(AgentMessage.userText("你好")),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+                    JSONArray(),
                 ),
                 AgentRunController(),
             )
 
-            assertEquals("你好世界", result.assistantMessage.textContent)
-            assertEquals("简要分析", result.assistantMessage.reasoningContent)
-            assertEquals("stop", result.assistantMessage.rawStopReason)
-            assertNull(result.assistantMessage.replayState)
+            assertEquals("你好世界", result.assistantMessage.getString("content"))
+            assertEquals("简要分析", result.assistantMessage.getString("reasoning_content"))
+            assertEquals("stop", result.assistantMessage.getString("finish_reason"))
+            assertNull(ResponsesEphemeralState.outputItems(result.assistantMessage))
         }
     }
 
@@ -484,13 +481,14 @@ class OpenAiResponsesProviderTest {
             val result = OpenAiResponsesProvider.complete(
                 ProviderRequest(
                     config(baseUrl),
-                    listOf(AgentMessage.userText("搜索")),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "搜索")),
+                    JSONArray(),
                 ),
                 AgentRunController(),
                 events::add,
             )
 
-            assertEquals("我先查一下。这是最终答案。", result.assistantMessage.textContent)
+            assertEquals("我先查一下。这是最终答案。", result.assistantMessage.getString("content"))
             assertEquals(
                 listOf(
                     "start:THINKING:0",
@@ -552,17 +550,18 @@ class OpenAiResponsesProviderTest {
             val result = OpenAiResponsesProvider.complete(
                 ProviderRequest(
                     config(baseUrl),
-                    listOf(AgentMessage.userText("读取设备")),
+                    JSONArray().put(JSONObject().put("role", "user").put("content", "读取设备")),
+                    JSONArray(),
                 ),
                 AgentRunController(),
             )
 
-            val call = result.assistantMessage.toolCalls.single()
-            assertEquals("call_1", call.id)
-            assertEquals("device_info", call.name)
-            assertEquals("{\"detail\":true}", call.argumentsJson)
-            assertEquals("tool_calls", result.assistantMessage.rawStopReason)
-            assertNull(result.assistantMessage.replayState)
+            val call = result.assistantMessage.getJSONArray("tool_calls").getJSONObject(0)
+            assertEquals("call_1", call.getString("id"))
+            assertEquals("device_info", call.getJSONObject("function").getString("name"))
+            assertEquals("{\"detail\":true}", call.getJSONObject("function").getString("arguments"))
+            assertEquals("tool_calls", result.assistantMessage.getString("finish_reason"))
+            assertNull(ResponsesEphemeralState.outputItems(result.assistantMessage))
         }
     }
 
@@ -573,7 +572,8 @@ class OpenAiResponsesProviderTest {
                 OpenAiResponsesProvider.complete(
                     ProviderRequest(
                         config(baseUrl),
-                        listOf(AgentMessage.userText("hi")),
+                        JSONArray().put(JSONObject().put("role", "user").put("content", "hi")),
+                        JSONArray(),
                     ),
                     AgentRunController(),
                 )

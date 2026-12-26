@@ -45,7 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.device.LocalNetworkPermission
 import io.github.mangi.eta.agent.device.RootAccess
-import io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost
+import io.github.mangi.eta.agent.mcp.server.NextMcpServerHost
 import io.github.mangi.eta.agent.mcp.server.McpExposureTier
 import io.github.mangi.eta.agent.mcp.server.McpServerConfirmation
 import io.github.mangi.eta.agent.mcp.server.McpServerHostSettings
@@ -56,17 +56,15 @@ import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import io.github.mangi.eta.ui.components.rememberSymbolVector
-import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.mangi.eta.ui.components.coui.BasicComponent
+import io.github.mangi.eta.ui.components.coui.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
@@ -77,16 +75,17 @@ import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Computer
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.Document
-import top.yukonga.miuix.kmp.icon.symbol.Key
-import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.glass.Computer
+import top.yukonga.miuix.kmp.icon.glass.Copy
+import top.yukonga.miuix.kmp.icon.glass.File
+import top.yukonga.miuix.kmp.icon.glass.More
+import top.yukonga.miuix.kmp.icon.glass.Refresh
+import top.yukonga.miuix.kmp.icon.glass.SecurityStatus
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+
 
 /** MCP 设置页显示期间，由 MainActivity 丢弃无障碍服务注入的触摸（数据敏感标记只隐藏节点，拦不住坐标手势）。 */
 internal object McpHostTouchGuard {
@@ -99,26 +98,33 @@ internal object McpHostTouchGuard {
     fun blocks(event: MotionEvent): Boolean = screens > 0 && event.flags and FLAG_IS_ACCESSIBILITY_EVENT != 0
 }
 
-/** 让外部 AI Agent 通过 MCP 调用 Eta 能力的设置页。 */
+/** 让外部 AI Agent 通过 MCP 调用 Next 能力的设置页。 */
 @Composable
 internal fun McpServerHostScreen(
-    onNavigate: (AppRoute) -> Unit,
+    onOpenCalls: () -> Unit,
     onBack: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    // 本页能放大外部 Agent 的权限：对非辅助工具类无障碍服务（含 Eta 自己的 GUI 工具）隐藏节点，并丢弃无障碍注入的触摸；TalkBack 等辅助工具不受影响
+    // 本页能放大外部 Agent 的权限：对非辅助工具类无障碍服务（含 Next 自己的 GUI 工具）隐藏节点，并丢弃无障碍注入的触摸；TalkBack 等辅助工具不受影响
     val view = LocalView.current
     DisposableEffect(view) {
-        view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        // setAccessibilityDataSensitive 为 API 34 引入；Android 13 跳过（触摸拦截仍生效）。
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_YES)
+        }
         McpHostTouchGuard.screens++
         onDispose {
-            if (--McpHostTouchGuard.screens == 0) view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
+            if (--McpHostTouchGuard.screens == 0 &&
+                android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            ) {
+                view.setAccessibilityDataSensitive(View.ACCESSIBILITY_DATA_SENSITIVE_AUTO)
+            }
         }
     }
     val settings by McpServerHostSettingsRepository.settings.collectAsStateWithLifecycle()
-    val status by EtaMcpServerHost.status.collectAsStateWithLifecycle()
-    val calls by EtaMcpServerHost.recentCalls.collectAsStateWithLifecycle()
+    val status by NextMcpServerHost.status.collectAsStateWithLifecycle()
+    val calls by NextMcpServerHost.recentCalls.collectAsStateWithLifecycle()
     var token by remember { mutableStateOf<String?>(null) }
     var localNetworkGranted by remember { mutableStateOf(localNetworkReady(context)) }
     var notificationsEnabled by remember { mutableStateOf(notificationsReady(context)) }
@@ -156,7 +162,7 @@ internal fun McpServerHostScreen(
     fun update(transform: (McpServerHostSettings) -> McpServerHostSettings) {
         scope.launch(Dispatchers.IO) {
             McpServerHostSettingsRepository.update(context, transform)
-            EtaMcpServerHost.applySettings(context)
+            NextMcpServerHost.applySettings(context)
         }
     }
 
@@ -169,7 +175,7 @@ internal fun McpServerHostScreen(
     val primaryUrl = urls.first()
     val copied = stringResource(R.string.mcp_host_copied)
     fun copyToClipboard(text: String, sensitive: Boolean) {
-        val clip = ClipData.newPlainText("Eta MCP", text)
+        val clip = ClipData.newPlainText("Next MCP", text)
         if (sensitive) {
             clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         }
@@ -230,7 +236,7 @@ internal fun McpServerHostScreen(
                     onConfirm = {
                         confirmRegenerate = false
                         scope.launch {
-                            token = withContext(Dispatchers.IO) { EtaMcpServerHost.regenerateToken(context) }
+                            token = withContext(Dispatchers.IO) { NextMcpServerHost.regenerateToken(context) }
                         }
                     },
                 )
@@ -278,15 +284,15 @@ internal fun McpServerHostScreen(
         item(key = "switch") {
             Card(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(top = 8.dp, bottom = 12.dp),
             ) {
                 SwitchPreference(
                     title = stringResource(R.string.mcp_host_enable),
                     summary = when {
-                        status.error == EtaMcpServerHost.StatusError.FOREGROUND_REJECTED ->
+                        status.error == NextMcpServerHost.StatusError.FOREGROUND_REJECTED ->
                             stringResource(R.string.mcp_host_status_foreground_rejected)
-                        status.error == EtaMcpServerHost.StatusError.BIND_FAILED ->
+                        status.error == NextMcpServerHost.StatusError.BIND_FAILED ->
                             stringResource(R.string.mcp_host_status_bind_failed)
                         else -> stringResource(R.string.mcp_host_entry_summary)
                     },
@@ -300,13 +306,13 @@ internal fun McpServerHostScreen(
 
         item(key = "connection") {
             SmallTitle(stringResource(R.string.mcp_host_group_connection))
-            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+            Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 BasicComponent(
                     title = stringResource(R.string.mcp_host_url),
                     summary = urls.joinToString("\n"),
                     endActions = {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Copy),
+                            imageVector = MiuixIcons.Glass.Copy,
                             contentDescription = null,
                             modifier = Modifier
                                 .align(Alignment.CenterVertically)
@@ -319,7 +325,7 @@ internal fun McpServerHostScreen(
                 TokenRow(
                     token = token,
                     onCopy = { text -> copyToClipboard(text, sensitive = true) },
-                    claudeCodeCommand = { "claude mcp add --transport http eta $primaryUrl --header \"Authorization: Bearer $it\"" },
+                    claudeCodeCommand = { "claude mcp add --transport http next $primaryUrl --header \"Authorization: Bearer $it\"" },
                     jsonConfig = { jsonConfig(primaryUrl, it) },
                     onRegenerate = { confirmRegenerate = true },
                 )
@@ -336,6 +342,7 @@ internal fun McpServerHostScreen(
                 )
                 ArrowPreference(
                     title = stringResource(R.string.mcp_host_port),
+                    summary = "本机 MCP 服务端口",
                     endActions = {
                         Text(
                             text = settings.port.toString(),
@@ -354,7 +361,7 @@ internal fun McpServerHostScreen(
 
         item(key = "tiers") {
             SmallTitle(stringResource(R.string.mcp_host_group_tiers))
-            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+            Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 McpExposureTier.entries.forEach { tier ->
                     // 该分级的工具在本机全部不可用（缺 Root/Xposed/权限，或已在工具列表关闭）时置灰并显示为关闭
                     val available = availableTiers?.contains(tier) ?: true
@@ -381,7 +388,7 @@ internal fun McpServerHostScreen(
         item(key = "security") {
             val since = System.currentTimeMillis() - MCP_CALLS_WINDOW_MS
             SmallTitle(stringResource(R.string.mcp_host_group_security))
-            Card(modifier = Modifier.padding(horizontal = 12.dp).padding(bottom = 12.dp)) {
+            Card(modifier = Modifier.padding(horizontal = 16.dp).padding(bottom = 12.dp)) {
                 // 确认依赖通知：未授权时开关置灰显示为关闭，点按跳转系统通知设置
                 Box {
                     SwitchPreference(
@@ -415,10 +422,22 @@ internal fun McpServerHostScreen(
                         if (enabled) confirmRoot = true else update { it.copy(allowRoot = false) }
                     },
                 )
+                SwitchPreference(
+                    title = "文件传输工具",
+                    summary = "允许调用方分片读写 Download/Next 目录，令牌鉴权，默认关",
+                    checked = settings.fileTransferEnabled,
+                    onCheckedChange = { enabled -> update { it.copy(fileTransferEnabled = enabled) } },
+                )
+                SwitchPreference(
+                    title = "APK 安装与测试工具",
+                    summary = "允许调用方安装/启动/卸载应用与读日志，默认关",
+                    checked = settings.apkInstallEnabled,
+                    onCheckedChange = { enabled -> update { it.copy(apkInstallEnabled = enabled) } },
+                )
                 ArrowPreference(
                     title = stringResource(R.string.mcp_host_calls),
                     summary = stringResource(R.string.mcp_host_calls_summary, calls.count { it.atEpochMs >= since }),
-                    onClick = { onNavigate(AppRoute.McpServerCalls) },
+                    onClick = onOpenCalls,
                 )
             }
         }
@@ -454,7 +473,7 @@ private fun TokenRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                    imageVector = MiuixIcons.Glass.More,
                     contentDescription = title,
                     modifier = Modifier
                         .size(20.dp)
@@ -472,7 +491,7 @@ private fun TokenRow(
             backdrop = overlayBackdrop,
             anchorContent = {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                    imageVector = MiuixIcons.Glass.More,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -482,7 +501,7 @@ private fun TokenRow(
             if (token != null) {
                 GlassPopupItem(
                     text = stringResource(R.string.mcp_host_copy_claude_code),
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.Computer),
+                    icon = MiuixIcons.Glass.Computer,
                     onClick = {
                         showMenu = false
                         onCopy(claudeCodeCommand(token))
@@ -490,7 +509,7 @@ private fun TokenRow(
                 )
                 GlassPopupItem(
                     text = stringResource(R.string.mcp_host_copy_json),
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.Document),
+                    icon = MiuixIcons.Glass.File,
                     onClick = {
                         showMenu = false
                         onCopy(jsonConfig(token))
@@ -498,7 +517,7 @@ private fun TokenRow(
                 )
                 GlassPopupItem(
                     text = stringResource(R.string.mcp_host_copy_token),
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.Key),
+                    icon = MiuixIcons.Glass.SecurityStatus,
                     onClick = {
                         showMenu = false
                         onCopy(token)
@@ -514,7 +533,7 @@ private fun TokenRow(
             }
             GlassPopupItem(
                 text = stringResource(R.string.mcp_host_token_regenerate),
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Refresh),
+                icon = MiuixIcons.Glass.Refresh,
                 contentColor = MiuixTheme.colorScheme.error,
                 onClick = {
                     showMenu = false
@@ -535,7 +554,7 @@ private fun jsonConfig(url: String, token: String): String = JSONObject()
     .put(
         "mcpServers",
         JSONObject().put(
-            "eta",
+            "next",
             JSONObject()
                 .put("type", "http")
                 .put("url", url)

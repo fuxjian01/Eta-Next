@@ -1,5 +1,8 @@
 package io.github.mangi.eta.ui.components.browser
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ChevronRight
+
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
@@ -23,6 +26,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +35,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.LayerOutsets
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -64,7 +70,6 @@ import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
 import io.github.mangi.eta.agent.browser.BrowserViewportMode
 import io.github.mangi.eta.ui.components.StatusRunning
 import io.github.mangi.eta.ui.components.StatusSuccess
-import io.github.mangi.eta.ui.components.pane.rememberGlassShadowOutsets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -74,18 +79,32 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.glassPanel
 import top.yukonga.miuix.kmp.glass.glassPress
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassEdgeStrokes
 import top.yukonga.miuix.kmp.material.GlassMaterials
+import top.yukonga.miuix.kmp.material.GlassShadow
 import top.yukonga.miuix.kmp.material.GlassShadows
 import top.yukonga.miuix.kmp.material.GlassShape
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+
+/** Next 本地版：上游此助手位于侧栏文件，为避免与平板分栏移植冲突，舞台内自带一份。 */
+@Composable
+private fun rememberGlassShadowOutsets(shadow: GlassShadow = GlassShadows.Regular): LayerOutsets =
+    remember(shadow) {
+        val reach = (shadow.radius / GlassDefaults.SourceDensity).dp
+        val offsetX = (shadow.offsetX / GlassDefaults.SourceDensity).dp
+        val offsetY = (shadow.offsetY / GlassDefaults.SourceDensity).dp
+        LayerOutsets(
+            left = (reach - offsetX).coerceAtLeast(0.dp),
+            top = (reach - offsetY).coerceAtLeast(0.dp),
+            right = (reach + offsetX).coerceAtLeast(0.dp),
+            bottom = (reach + offsetY).coerceAtLeast(0.dp),
+        )
+    }
 
 internal enum class BrowserDockMode {
     Hidden,
@@ -190,6 +209,8 @@ internal fun ChatBrowserDockStage(
         mutableStateOf(BrowserDockUserPreference.Auto)
     }
     var yieldedToReply by remember(session) { mutableStateOf(false) }
+    // 浏览器预览左滑缩小为左侧小窗、右滑恢复全宽（用户定版）。
+    var miniWindow by rememberSaveable(session.hashCode()) { mutableStateOf(false) }
     var postTurnSettling by remember(session) { mutableStateOf(false) }
     var hadStreamingTurn by remember(session) { mutableStateOf(isStreaming) }
     var activeInCurrentTurn by remember(session) { mutableStateOf(snapshot.isAgentActive) }
@@ -291,7 +312,7 @@ internal fun ChatBrowserDockStage(
 
     Box(
         modifier = modifier.fillMaxWidth(),
-        contentAlignment = Alignment.BottomCenter,
+        contentAlignment = if (miniWindow) Alignment.BottomStart else Alignment.BottomCenter,
     ) {
         AnimatedVisibility(
             visible = mode != BrowserDockMode.Hidden,
@@ -337,8 +358,15 @@ internal fun ChatBrowserDockStage(
             val dockShape = remember { GlassShape(24.dp) }
             val glassActive = glassBackdrop != null && isRuntimeShaderSupported()
 
+            val widthFraction by animateFloatAsState(
+                targetValue = if (miniWindow && isExpanded) 0.46f else 1f,
+                animationSpec = spring(dampingRatio = 0.84f, stiffness = 360f),
+                label = "browser_dock_width",
+            )
             Box(
                 modifier = Modifier
+                    // 胶囊态保持自适应宽度居中，展开态才按比例（小窗 46% / 全宽）。
+                    .then(if (isExpanded) Modifier.fillMaxWidth(widthFraction) else Modifier)
                     .padding(top = 4.dp)
                     .graphicsLayer {
                         val dy = dragOffsetY.value
@@ -413,6 +441,26 @@ internal fun ChatBrowserDockStage(
                                 scope.launch { dragOffsetY.animateTo(0f, spring(stiffness = 460f)) }
                             },
                         )
+                    }
+                    .pointerInput(isExpanded, miniWindow) {
+                        var totalDragX = 0f
+                        detectHorizontalDragGestures(
+                            onDragStart = { totalDragX = 0f },
+                            onHorizontalDrag = { change, dragAmount ->
+                                change.consume()
+                                totalDragX += dragAmount
+                            },
+                            onDragEnd = {
+                                val threshold = 48.dp.toPx()
+                                if (isExpanded && !miniWindow && totalDragX < -threshold) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    miniWindow = true
+                                } else if (miniWindow && totalDragX > threshold) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    miniWindow = false
+                                }
+                            },
+                        )
                     },
                 contentAlignment = Alignment.BottomCenter,
             ) {
@@ -433,6 +481,7 @@ internal fun ChatBrowserDockStage(
                         ExpandedBrowserStageContent(
                             session = session,
                             snapshot = snapshot,
+                            miniWindow = miniWindow,
                             onCollapse = { userPreference = BrowserDockUserPreference.Collapsed },
                             onOpenFullBrowser = onOpenFullBrowser,
                             onResolveDialog = { accept ->
@@ -490,7 +539,7 @@ private fun MicroBrowserCapsuleContent(
             modifier = Modifier.weight(1f, fill = false),
         )
         Icon(
-            painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+            imageVector = Icons.Rounded.ChevronRight,
             contentDescription = stringResource(R.string.browser_stage_expand),
             modifier = Modifier
                 .size(13.dp)
@@ -504,6 +553,7 @@ private fun MicroBrowserCapsuleContent(
 private fun ExpandedBrowserStageContent(
     session: AgentBrowserSession,
     snapshot: BrowserSessionSnapshot,
+    miniWindow: Boolean = false,
     onCollapse: () -> Unit,
     onOpenFullBrowser: () -> Unit,
     onResolveDialog: (Boolean) -> Unit,
@@ -521,7 +571,9 @@ private fun ExpandedBrowserStageContent(
     ) {
         // 桌面模式按 16:10 完整比例微缩呈现整块 1280×800 桌面屏，移动模式保持克制高度配合智能运镜。
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-            val targetCanvasHeight = if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
+            val targetCanvasHeight = if (miniWindow) {
+                96.dp
+            } else if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
                 (maxWidth / DESKTOP_STAGE_ASPECT).coerceIn(STAGE_MIN_CANVAS_HEIGHT, STAGE_DESKTOP_MAX_HEIGHT)
             } else {
                 STAGE_MOBILE_CANVAS_HEIGHT
@@ -595,7 +647,7 @@ private fun ExpandedBrowserStageContent(
                     )
                 }
             }
-            BrowserStageActionPill(
+            if (!miniWindow) BrowserStageActionPill(
                 label = stringResource(R.string.browser_stage_takeover),
                 highlighted = snapshot.needsUserAttention || snapshot.isAgentActive,
                 onClick = onOpenFullBrowser,
@@ -606,7 +658,7 @@ private fun ExpandedBrowserStageContent(
                 minHeight = 30.dp,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                    imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = stringResource(R.string.browser_stage_collapse),
                     modifier = Modifier
                         .size(14.dp)
