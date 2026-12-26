@@ -46,6 +46,8 @@ jobs:
         with:
           name: Eta-Next-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+          compression-level: 0
+          include-hidden-files: false
           if-no-files-found: error
           retention-days: 14
 
