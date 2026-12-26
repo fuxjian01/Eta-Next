@@ -184,8 +184,9 @@ class ConversationPanePanelTest {
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)
             pumpFrames(activity, frameClock)
 
-            // 新建对话入口收在「更多」弹出菜单中：先展开菜单再点击。
+            // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
             clickByLabel(activity, activity.getString(R.string.action_more))
+            pumpFrames(activity, frameClock)
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
@@ -231,8 +232,9 @@ class ConversationPanePanelTest {
             // 深色模式下同样验证新建对话、工作台入口与底栏圆形按钮点击
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.DARK)
             pumpFrames(activity, frameClock)
-            // 新建对话入口收在「更多」弹出菜单中：先展开菜单再点击。
+            // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
             clickByLabel(activity, activity.getString(R.string.action_more))
+            pumpFrames(activity, frameClock)
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))

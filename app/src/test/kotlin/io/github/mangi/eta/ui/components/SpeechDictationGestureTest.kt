@@ -137,8 +137,8 @@ class SpeechDictationGestureTest {
         val session = harness.sessions.last()
         assertTrue(harness.controller.state.value.holdToTalk)
 
-        // 取消区判定在指针输入布局的局部坐标（y < -72dp）：取屏幕顶部，局部 y 必然远小于阈值
-        val cancelY = 0f
+        // 取消区判定 y < -72dp 基于根坐标：取屏外上方负坐标，稳入取消区
+        val cancelY = -harness.dp(100f)
         harness.dispatchTouch(MotionEvent.ACTION_MOVE, downTime, center.x, cancelY)
         harness.advance(6)
         assertTrue(harness.holdCancelling)
@@ -162,7 +162,7 @@ class SpeechDictationGestureTest {
         harness.advance(14)
         val session = harness.sessions.last()
 
-        val cancelY = 0f
+        val cancelY = -harness.dp(100f)
         harness.dispatchTouch(MotionEvent.ACTION_MOVE, downTime, center.x, cancelY)
         harness.advance(4)
         assertTrue(harness.holdCancelling)
