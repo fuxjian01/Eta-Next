@@ -209,7 +209,8 @@ class AgentContextRecoveryTest {
             }, AgentRunController(), { emptySet() }, {}, { fail("失败摘要不能提交") })
             val failure = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
             assertEquals(code, failure.code)
-            assertEquals(1, requests)
+            // CONTEXT_OVERFLOW 不重试，但会按合并后的摘要语义追加一次无工具隔离摘要回退。
+            assertEquals(2, requests)
             assertEquals(original, messages.toString())
             assertNull(session.snapshot())
         }
