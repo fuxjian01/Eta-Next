@@ -15,6 +15,7 @@ import io.github.mangi.eta.hook.colordirect.ColorDirectHooks
 import io.github.mangi.eta.hook.google.GoogleAppHooks
 import io.github.mangi.eta.hook.google.GoogleEligibilityHooks
 import io.github.mangi.eta.hook.hyperos.HyperOsLauncherHooks
+import io.github.mangi.eta.hook.launcher.LauncherIconHooks
 import io.github.mangi.eta.hook.hyperos.HyperOsScreenSearchHooks
 import io.github.mangi.eta.hook.system.SystemServerHooks
 import io.github.mangi.eta.hook.system.SystemUiHooks
@@ -95,6 +96,13 @@ class ModuleMain : XposedModule() {
                 }
             }
 
+            in ModuleConfig.COLOROS_LAUNCHER_PACKAGES -> {
+                // ColorOS 桌面进程名可能带后缀，放宽为同包进程都装（2.0.5 真机未生效修）
+                if (isCurrentPackageProcess(param.packageName)) {
+                    recordInstallation(LauncherIconHooks.install(this, logger))
+                }
+            }
+
             ModuleConfig.XIAOAI_PACKAGE -> {
                 if (isCurrentPackageProcess(ModuleConfig.XIAOAI_PACKAGE)) {
                     recordInstallation(HyperOsScreenSearchHooks.install(this, logger, param.classLoader))
@@ -117,6 +125,7 @@ class ModuleMain : XposedModule() {
         if (param.isSystemServer) return true
         val processName = param.processName
         return processName in ModuleConfig.XIAOMI_LAUNCHER_PACKAGES ||
+            ModuleConfig.COLOROS_LAUNCHER_PACKAGES.any { isPackageProcess(processName, it) } ||
             processName == ModuleConfig.SYSTEM_UI_PACKAGE ||
             isPackageProcess(processName, ModuleConfig.GOOGLE_PACKAGE) ||
             isPackageProcess(processName, ModuleConfig.COLOR_DIRECT_PACKAGE) ||

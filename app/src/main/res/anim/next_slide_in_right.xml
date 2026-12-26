@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- All-in 面板入场（1.5.5）：右侧滑入 420ms 缓出，不带 alpha 避免透底闪一下 -->
+<set xmlns:android="http://schemas.android.com/apk/res/android">
+    <translate
+        android:fromXDelta="100%"
+        android:toXDelta="0%"
+        android:duration="420"
+        android:interpolator="@android:anim/decelerate_interpolator" />
+</set>

@@ -107,12 +107,15 @@ class BrowserEngine20Test {
     }
 
     @Test
-    fun defaultSessionSnapshotStartsInDesktop1280x800Mode() {
+    fun defaultSessionSnapshotStartsInDesktopMode() {
+        assertEquals(BrowserViewportMode.DESKTOP, BrowserViewportMode.DEFAULT)
         val session = AgentBrowserSession()
         val snap = session.snapshots.value
         assertEquals(BrowserViewportMode.DESKTOP, snap.viewportMode)
+        assertTrue(snap.isDesktopMode)
         assertEquals(1_280, snap.viewportWidth)
         assertEquals(800, snap.viewportHeight)
+        assertEquals(BrowserViewportMode.DESKTOP, BrowserSessionSnapshot().viewportMode)
     }
 
     @Test
@@ -158,6 +161,13 @@ class BrowserEngine20Test {
     @Test
     fun setViewportModeWithoutOpenPageReportsHasPageFalseClearly() {
         val session = AgentBrowserSession()
+        // 默认电脑版，手机版仍可切换，再切回电脑版。
+        val mobileRes = runActionInWorker(
+            session,
+            JSONObject().put("action", "set_viewport_mode").put("mode", "mobile"),
+        )
+        assertTrue(mobileRes.getBoolean("ok"))
+        assertEquals("mobile", mobileRes.getString("viewport_mode"))
         val res = runActionInWorker(
             session,
             JSONObject().put("action", "set_viewport_mode").put("mode", "desktop"),
@@ -235,7 +245,7 @@ class BrowserEngine20Test {
         val session = AgentBrowserSession()
         val navResult = runActionInWorker(session, JSONObject().put("action", "navigate").put("url", "taobao://open"))
         assertFalse(navResult.getBoolean("ok"))
-        assertEquals("EXTERNAL_SCHEME_BLOCKED", navResult.getString("code"))
+        assertEquals("VIRTUAL_DISPLAY_REQUIRED", navResult.getString("code")) // Next 死命令优先
 
         val modeResult = runActionInWorker(session, JSONObject().put("action", "set_viewport_mode").put("mode", "tv"))
         assertFalse(modeResult.getBoolean("ok"))

@@ -1,16 +1,21 @@
 package io.github.mangi.eta.agent.device
 
+import io.github.mangi.eta.agent.virtualdisplay.RealtimeObservation
+import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
 import io.github.mangi.eta.agent.media.AgentImageCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.terminal.ShellProcessSupervisor
 import io.github.mangi.eta.agent.virtualdisplay.CanvasRoutingPolicy
+import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayController
 import io.github.mangi.eta.core.AgentLogger
 
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.Display
@@ -28,7 +33,7 @@ internal class RootShellDeviceController(
     private val logger: AgentLogger,
     private val screenshotExcludedPackages: () -> Set<String> = { emptySet() },
     private val rootAvailable: () -> Boolean = { RootAccess.isGranted },
-    private val supportsImageInput: () -> Boolean = { true },
+    private val isClosed: () -> Boolean = { false },
 ) : AutoCloseable {
     private val processSupervisor = ShellProcessSupervisor(rootAvailable = rootAvailable)
 
@@ -58,31 +63,53 @@ internal class RootShellDeviceController(
         val truncated: Boolean,
         val treeSignature: String = "",
         internal val accessibilitySnapshot: AgentAccessibilityService.NodeSnapshot? = null,
+        /** 观察时整屏像素尺寸，用于把部分屏外节点的中心裁剪到可见区域；0 表示未知。 */
+        val screenWidth: Int = 0,
+        val screenHeight: Int = 0,
+        /** 观察所在 display，透视原生节点坐标注入必须落回同一屏（1.7.6）。 */
+        val displayId: Int = Display.DEFAULT_DISPLAY,
     )
 
     enum class ElementSource(val wireName: String) {
         ACCESSIBILITY("accessibility"),
         UIAUTOMATOR("uiautomator"),
+        /** 应用透视原生 View 层级节点（默认观察链自动补读，1.7.6）。 */
+        NATIVE_INSPECT("native_inspect"),
     }
 
     data class CoordinateSpace(
         val screenWidth: Int,
         val screenHeight: Int,
         val screenshotWidth: Int,
-        val screenshotHeight: Int
+        val screenshotHeight: Int,
+        /** 本次截图为区域放大图时，该区域在整屏像素中的位置；null 表示整屏截图。 */
+        val zoomRegion: GuiCoordinatePolicy.BoundsI? = null,
     ) {
         fun fromScreenshot(x: Int, y: Int): ScreenPoint {
-            require(x in 0 until screenshotWidth && y in 0 until screenshotHeight) {
-                "截图坐标超出范围：($x,$y) not in ${screenshotWidth}x$screenshotHeight"
+            // 放大图只覆盖 zoomRegion，截图像素先映射到区域内再落到整屏。
+            val region = zoomRegion
+            val point = if (region == null) {
+                GuiCoordinatePolicy.screenshotToScreen(
+                    x, y, screenshotWidth, screenshotHeight, screenWidth, screenHeight,
+                )
+            } else {
+                val inRegion = GuiCoordinatePolicy.screenshotToScreen(
+                    x, y, screenshotWidth, screenshotHeight, region.width, region.height,
+                )
+                GuiCoordinatePolicy.PointI(region.left + inRegion.x, region.top + inRegion.y)
             }
-            return ScreenPoint(
-                x = (x.toFloat() * screenWidth / screenshotWidth).toInt(),
-                y = (y.toFloat() * screenHeight / screenshotHeight).toInt()
-            )
+            return ScreenPoint(point.x, point.y)
+        }
+
+        fun fromZoom(x: Int, y: Int): ScreenPoint {
+            val region = requireNotNull(zoomRegion) { "最近一次观察不是区域放大图，没有 zoom 坐标系" }
+            val point = GuiCoordinatePolicy.zoomToScreen(x, y, region)
+            return ScreenPoint(point.x, point.y)
         }
 
         fun summary(): String =
-            "screen=${screenWidth}x$screenHeight,screenshot=${screenshotWidth}x$screenshotHeight"
+            "screen=${screenWidth}x$screenHeight,screenshot=${screenshotWidth}x$screenshotHeight" +
+                (zoomRegion?.let { ",zoom=[${it.left},${it.top}][${it.right},${it.bottom}]" } ?: "")
     }
 
     data class ScreenPoint(val x: Int, val y: Int)
@@ -110,6 +137,39 @@ internal class RootShellDeviceController(
     ) {
         val centerX: Int get() = bounds.centerX()
         val centerY: Int get() = bounds.centerY()
+
+        /** 模型可读标签：文本优先，其次描述与输入提示。 */
+        val label: String get() = text.ifBlank { desc }.ifBlank { hint }
+
+        fun boundsI(): GuiCoordinatePolicy.BoundsI =
+            GuiCoordinatePolicy.BoundsI(bounds.left, bounds.top, bounds.right, bounds.bottom)
+
+        /** 可见区域中心：节点部分在屏外时裁剪后再取中心，避免点到屏外或贴边。 */
+        fun visibleCenter(screenWidth: Int, screenHeight: Int): ScreenPoint {
+            val visible = if (screenWidth > 0 && screenHeight > 0) {
+                boundsI().clippedTo(screenWidth, screenHeight)
+            } else {
+                null
+            }
+            val center = visible?.center ?: boundsI().center
+            return ScreenPoint(center.x, center.y)
+        }
+
+        fun candidate(): GuiCoordinatePolicy.NodeCandidate =
+            GuiCoordinatePolicy.NodeCandidate(
+                index = index,
+                text = text,
+                desc = desc,
+                hint = hint,
+                bounds = boundsI(),
+                clickable = clickable,
+                longClickable = longClickable,
+                scrollable = scrollable,
+                editable = editable,
+                focused = focused,
+                enabled = enabled,
+                checked = checked,
+            )
     }
 
     fun observe(
@@ -117,7 +177,12 @@ internal class RootShellDeviceController(
         includeUiTree: Boolean,
         maxNodes: Int,
         displayId: Int = Display.DEFAULT_DISPLAY,
-        allowAutoScreenshotFallback: Boolean = false,
+        zoomRegion: io.github.mangi.eta.agent.model.AgentScreenObservationContract.ZoomRegion? = null,
+        screenshotMaxLongEdge: Int =
+            io.github.mangi.eta.agent.model.AgentScreenObservationContract.DEFAULT_SCREENSHOT_MAX_LONG_EDGE,
+        screenshotQuality: Int =
+            io.github.mangi.eta.agent.model.AgentScreenObservationContract.DEFAULT_SCREENSHOT_QUALITY,
+        forceScreenshot: Boolean = false,
     ): Observation {
         val accessibility = AgentAccessibilityService.current()
         if (accessibility == null && !rootAvailable()) {
@@ -125,6 +190,23 @@ internal class RootShellDeviceController(
         }
         val nodeLimit = maxNodes.coerceIn(1, 120)
         val display = screenSize(displayId)
+        val zoomRect = zoomRegion?.let { region ->
+            GuiCoordinatePolicy.zoomRegionToScreen(
+                region.x1, region.y1, region.x2, region.y2, display.first, display.second,
+            )
+        }
+        if (zoomRegion != null && zoomRect == null) {
+            return Observation(
+                errorJson(
+                    "INVALID_ZOOM_REGION",
+                    "zoom_region 必须是 0–999 的整屏 normalized 矩形且宽高至少约占屏幕 5%，" +
+                        "例如 {\"x1\":0,\"y1\":700,\"x2\":999,\"y2\":999} 放大底部区域",
+                ),
+                null,
+                null,
+                null,
+            )
+        }
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
         val accessibilityObservation = accessibility?.observeNodeSnapshot(
             maxNodes = nodeLimit,
@@ -159,6 +241,9 @@ internal class RootShellDeviceController(
                     maxNodes = nodeLimit,
                     truncated = accessibilitySnapshot.truncated,
                     accessibilitySnapshot = accessibilitySnapshot,
+                    screenWidth = display.first,
+                    screenHeight = display.second,
+                    displayId = displayId,
                 )
             } else if (uiAutomatorDump?.outcome == ShellActionOutcomePolicy.Outcome.SUCCEEDED) {
                 val rootNodes = uiAutomatorDump.nodes
@@ -171,6 +256,9 @@ internal class RootShellDeviceController(
                     maxNodes = nodeLimit,
                     truncated = rootNodes.size >= nodeLimit,
                     treeSignature = uiTreeSignature(rootNodes),
+                    screenWidth = display.first,
+                    screenHeight = display.second,
+                    displayId = displayId,
                 )
             } else {
                 null
@@ -193,34 +281,63 @@ internal class RootShellDeviceController(
                 }
             }
         }
-        val observedPkg = focus.optString("package")
-        val excludedPackages = screenshotExcludedPackages()
-        val autoScreenshotFallback = ScreenObservationMetadata.shouldAutoAttachScreenshot(
-            includeScreenshotRequested = includeScreenshot,
-            includeUiTree = includeUiTree,
-            uiNodeCount = nodes.size,
-            supportsImageInput = supportsImageInput(),
-            isExcludedPackage = observedPkg.isNotBlank() && observedPkg in excludedPackages,
-            allowAutoFallback = allowAutoScreenshotFallback,
-        )
-        val shouldCaptureScreenshot = includeScreenshot || autoScreenshotFallback
-        val capture = if (shouldCaptureScreenshot) captureScreenshot(displayId) else ScreenCapture.notRequested()
+        // 点击组合第 4 级：节点读不到时 root 补读窗口层级（dumpsys window），
+        // 只补窗口/包名/bounds，不伪造节点；uiautomator 只能读主屏且会抑制
+        // 无障碍，虚拟屏上不用它。补读仍无节点时才落到第 5 级截图兜底。
+        val rootSupplement = if (includeUiTree && nodes.isEmpty() && rootAvailable()) {
+            // 只回传解析需要的行，避免整份 dumpsys 大输出拖慢观察。
+            val dump = runSuText(
+                "dumpsys window windows | grep -E 'Window #|mDisplayId=|frame=|mCurrentFocus=|mFocusedApp='",
+                timeoutSeconds = 8,
+            )
+            RootWindowSupplementParser.parse(dump.output, displayId)
+                .takeIf { it.windows.isNotEmpty() || it.focusedPackage.isNotBlank() }
+        } else {
+            null
+        }
+        // 节点优先：节点树已足够丰富且非强制/非 zoom 时抑制截图，
+        // 省整图编码与图片 token；结果明示 suppressed 与逃生口。
+        val suppressScreenshot =
+            io.github.mangi.eta.agent.model.AgentScreenObservationContract.shouldSuppressScreenshot(
+                options = io.github.mangi.eta.agent.model.AgentScreenObservationContract.Options(
+                    includeScreenshot = includeScreenshot,
+                    includeUiTree = includeUiTree,
+                    maxNodes = maxNodes,
+                    zoomRegion = zoomRegion,
+                    screenshotMaxLongEdge = screenshotMaxLongEdge,
+                    screenshotQuality = screenshotQuality,
+                    forceScreenshot = forceScreenshot,
+                ),
+                nodeCount = nodes.size,
+                labeledOrActionableCount = nodes.count { node ->
+                    node.label.isNotBlank() || node.clickable || node.longClickable ||
+                        node.scrollable || node.editable
+                },
+            )
+        val capture = when {
+            suppressScreenshot -> ScreenCapture.suppressedByUiTree()
+            includeScreenshot || zoomRect != null -> captureScreenshot(
+                displayId = displayId,
+                zoomRect = zoomRect,
+                screenshotMaxLongEdge = screenshotMaxLongEdge,
+                screenshotQuality = screenshotQuality,
+                // 帧缓存盐：同屏同包同节点树才可能复用，像素采样哈希再兜底确认画面未变。
+                frameCacheSalt = "$displayId|${elementObservation?.packageName.orEmpty()}|" +
+                    uiTreeSignature(nodes),
+            )
+            else -> ScreenCapture.notRequested()
+        }
         val image = capture.image
         val coordinateSpace = if (image?.width != null && image.height != null) {
             CoordinateSpace(
                 screenWidth = display.first,
                 screenHeight = display.second,
                 screenshotWidth = image.width,
-                screenshotHeight = image.height
+                screenshotHeight = image.height,
+                zoomRegion = zoomRect,
             )
         } else {
             null
-        }
-        val baseTreeNote = ScreenObservationMetadata.uiTreeNote(uiTreeStatus, image != null)
-        val finalTreeNote = if (autoScreenshotFallback && image != null) {
-            "$baseTreeNote；节点树无有效元素，已自动附带当前截图兜底，请结合截图与 normalized（0–999）坐标操作"
-        } else {
-            baseTreeNote
         }
         val json = JSONObject()
             .put("ok", true)
@@ -244,51 +361,55 @@ internal class RootShellDeviceController(
                         } else if (elementObservation?.source == ElementSource.UIAUTOMATOR && nodes.isNotEmpty()) {
                             "节点来自 uiautomator，节点动作通过 Root Shell 执行"
                         } else {
-                            finalTreeNote
+                            ScreenObservationMetadata.uiTreeNote(uiTreeStatus, image != null)
                         }
                     )
             )
-            .put(
-                "coordinate_contract",
-                if (coordinateSpace == null) {
-                    JSONObject()
-                        .put("note", "坐标工具必须显式填写 coordinate_space：ui_nodes 的 center/bounds 用 screen；本次未附图")
-                } else {
-                    JSONObject()
-                        .put("recommended_coordinate_space", "normalized")
-                        .put(
-                            "screenshot",
-                            JSONObject()
-                                .put("width", coordinateSpace.screenshotWidth)
-                                .put("height", coordinateSpace.screenshotHeight)
-                        )
-                        .put(
-                            "screen",
-                            JSONObject()
-                                .put("width", coordinateSpace.screenWidth)
-                                .put("height", coordinateSpace.screenHeight)
-                        )
-                        .put(
-                            "scale_to_screen",
-                            JSONObject()
-                                .put("x", coordinateSpace.screenWidth.toDouble() / coordinateSpace.screenshotWidth)
-                                .put("y", coordinateSpace.screenHeight.toDouble() / coordinateSpace.screenshotHeight)
-                        )
-                        .put(
-                            "note",
-                            "看截图定位用 normalized（0–999，相对整屏），不受模型侧图片缩放影响；ui_nodes 的 center/bounds 用 screen",
-                        )
-                }
-            )
+            .put("coordinate_contract", coordinateContractJson(coordinateSpace, nodes.isNotEmpty()))
             .put("focus", focus)
             .put("observation_id", elementObservation?.id ?: JSONObject.NULL)
             .put("observation_source", elementObservation?.source?.wireName ?: JSONObject.NULL)
             .put("window_id", elementObservation?.windowId ?: JSONObject.NULL)
             .put("node_limit", elementObservation?.maxNodes ?: 0)
             .put("ui_tree_status", uiTreeStatus)
-            .put("ui_tree_note", finalTreeNote)
+            .put(
+                "ui_tree_note",
+                ScreenObservationMetadata.uiTreeNote(uiTreeStatus, image != null) +
+                    if (rootSupplement != null) {
+                        "；已自动用 root 补读窗口层级（root_window_supplement，第4级），" +
+                            "节点仍不可用时再带截图走第5级视觉坐标"
+                    } else {
+                        ""
+                    },
+            )
+            .apply {
+                rootSupplement?.let { supplement ->
+                    put(
+                        "root_window_supplement",
+                        JSONObject()
+                            .put("source", "dumpsys_window")
+                            .put("click_level", ClickLadderPolicy.Level.ROOT_SUPPLEMENT.rank)
+                            .put("display_id", displayId)
+                            .put("focused_package", supplement.focusedPackage)
+                            .put(
+                                "windows",
+                                JSONArray().also { array ->
+                                    supplement.windows.forEach { window ->
+                                        array.put(
+                                            JSONObject()
+                                                .put("title", window.title.take(160))
+                                                .put("package", window.packageName)
+                                                .put("display_id", window.displayId ?: JSONObject.NULL)
+                                                .put("bounds", window.bounds),
+                                        )
+                                    }
+                                },
+                            ),
+                    )
+                }
+            }
             .put("ui_tree_truncated", elementObservation?.truncated ?: false)
-            .put("ui_nodes", nodes.toJsonArray())
+            .put("ui_nodes", nodes.toJsonArray(display.first, display.second))
             .put(
                 "screenshot",
                 if (image == null) {
@@ -296,7 +417,6 @@ internal class RootShellDeviceController(
                 } else {
                     capture.toJson()
                         .put("attached", true)
-                        .put("auto_fallback", autoScreenshotFallback)
                         .put("mime_type", image.mimeType)
                         .put("bytes", image.bytes)
                         .put("width", image.width)
@@ -381,7 +501,6 @@ internal class RootShellDeviceController(
         direction: String,
         amount: String = "",
         displayId: Int = Display.DEFAULT_DISPLAY,
-        onScrollDispatch: ((AgentAccessibilityService.ScrollVisualHint) -> Unit)? = null,
     ): String {
         val parsed = ScrollDirection.parse(direction)
             ?: return scrollErrorJson(
@@ -393,15 +512,7 @@ internal class RootShellDeviceController(
         val parsedAmount = ScrollAmount.parse(amount)
             ?: return scrollErrorJson("scroll", parsed, "INVALID_ARGUMENT", "amount 仅支持 small/page")
         AgentAccessibilityService.current()?.let { service ->
-            return scrollActionJson(
-                "scroll",
-                service.scrollCurrent(
-                    parsed,
-                    parsedAmount,
-                    displayId = displayId,
-                    onScrollDispatch = onScrollDispatch,
-                ),
-            )
+            return scrollActionJson("scroll", service.scrollCurrent(parsed, parsedAmount, displayId = displayId))
         }
         if (CanvasRoutingPolicy.isVirtualDisplay(displayId) || !rootAvailable()) return accessibilityUnavailable()
         val beforeNodes = dumpUiNodes(120)
@@ -420,7 +531,6 @@ internal class RootShellDeviceController(
             targetIndex = null,
             amount = parsedAmount,
             displayId = displayId,
-            onScrollDispatch = onScrollDispatch,
         )
     }
 
@@ -476,56 +586,108 @@ internal class RootShellDeviceController(
             json.put("tool", "clear_text").toString()
         }
 
-    fun tapElement(
-        observation: ElementObservation,
-        index: Int,
-        onDispatch: ((Rect) -> Unit)? = null,
-    ): String {
+    fun tapElement(observation: ElementObservation, index: Int): String {
         val snapshot = observation.accessibilitySnapshot
         if (snapshot != null) {
             val service = AgentAccessibilityService.current()
                 ?: return errorJson("ACCESSIBILITY_UNAVAILABLE", "无障碍服务已断开，请重新观察屏幕")
             val settleAnchor = service.currentUiActivitySequence()
-            val result = service.clickNode(snapshot, index, onDispatch = onDispatch)
+            val result = service.clickNode(snapshot, index)
             if (result.ok) {
                 waitForUiSettle("tap", service, settleAnchor)
                 return nodeActionJson("tap_element", result)
             }
+            // 第2级节点动作确认未派发时自动降第3级：root 按节点 bounds 中心
+            // 坐标注入（同一 display，虚拟屏不切主屏）；结果未知绝不重放。
+            rootCoordinateFallback(observation, index, longPress = false, durationMs = 0, code = result.code)
+                ?.let { return it }
             return nodeActionJson("tap_element", result)
         }
         if (!rootAvailable()) return rootRequired()
+        if (observation.source == ElementSource.NATIVE_INSPECT) {
+            val node = observation.nodes.firstOrNull { it.index == index }
+                ?: return errorJson("STALE_NODE", "透视节点已失效，请重新观察屏幕")
+            val center = node.visibleCenter(observation.screenWidth, observation.screenHeight)
+            return tap(center.x, center.y, observation.displayId).rewriteTool("tap_element")
+        }
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return errorJson("STALE_NODE", "无法在当前界面唯一确认目标节点，请重新观察屏幕")
         val node = resolved.node
-        onDispatch?.invoke(node.bounds)
-        return tap(node.centerX, node.centerY).rewriteTool("tap_element")
+        val center = node.visibleCenter(observation.screenWidth, observation.screenHeight)
+        return tap(center.x, center.y, observation.displayId).rewriteTool("tap_element")
     }
 
     fun longPressElement(
         observation: ElementObservation,
         index: Int,
         durationMs: Int,
-        onDispatch: ((bounds: Rect, visualHoldMs: Int) -> Unit)? = null,
     ): String {
         val snapshot = observation.accessibilitySnapshot
         if (snapshot != null) {
             val service = AgentAccessibilityService.current()
                 ?: return errorJson("ACCESSIBILITY_UNAVAILABLE", "无障碍服务已断开，请重新观察屏幕")
             val settleAnchor = service.currentUiActivitySequence()
-            val result = service.longClickNode(snapshot, index, durationMs.toLong(), onDispatch = onDispatch)
+            val result = service.longClickNode(snapshot, index, durationMs.toLong())
             if (result.ok) {
                 waitForUiSettle("long_press", service, settleAnchor)
                 return nodeActionJson("long_press_element", result)
             }
+            rootCoordinateFallback(observation, index, longPress = true, durationMs = durationMs, code = result.code)
+                ?.let { return it }
             return nodeActionJson("long_press_element", result)
         }
         if (!rootAvailable()) return rootRequired()
+        if (observation.source == ElementSource.NATIVE_INSPECT) {
+            val node = observation.nodes.firstOrNull { it.index == index }
+                ?: return errorJson("STALE_NODE", "透视节点已失效，请重新观察屏幕")
+            val center = node.visibleCenter(observation.screenWidth, observation.screenHeight)
+            return longPress(center.x, center.y, durationMs, observation.displayId)
+                .rewriteTool("long_press_element")
+        }
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return errorJson("STALE_NODE", "无法在当前界面唯一确认目标节点，请重新观察屏幕")
         val node = resolved.node
-        val clampedDuration = durationMs.coerceIn(300, 3_000)
-        onDispatch?.invoke(node.bounds, clampedDuration)
-        return longPress(node.centerX, node.centerY, clampedDuration).rewriteTool("long_press_element")
+        val center = node.visibleCenter(observation.screenWidth, observation.screenHeight)
+        return longPress(center.x, center.y, durationMs, observation.displayId)
+            .rewriteTool("long_press_element")
+    }
+
+    /**
+     * 第3级坐标注入回退：仅当节点动作确认未派发（旧 bounds 仍可信）且 root
+     * 可用时，按节点可见中心在原 display 注入；STALE 类界面已变不在此盲点，
+     * 交 GuiInteractionTools 重观察重匹配。回退成功标 self_healed，
+     * 任务线不显示可自愈的红色失败；回退也失败则返回 null 保留原结果。
+     */
+    private fun rootCoordinateFallback(
+        observation: ElementObservation,
+        index: Int,
+        longPress: Boolean,
+        durationMs: Int,
+        code: String,
+    ): String? {
+        if (!ClickLadderPolicy.mayRetryWithOldBounds(code) || !rootAvailable()) return null
+        val node = observation.nodes.firstOrNull { it.index == index } ?: return null
+        if (node.bounds.isEmpty) return null
+        val displayId = observation.accessibilitySnapshot?.displayId ?: Display.DEFAULT_DISPLAY
+        val center = node.visibleCenter(observation.screenWidth, observation.screenHeight)
+        val tool = if (longPress) "long_press_element" else "tap_element"
+        val command = if (longPress) {
+            val duration = durationMs.coerceIn(300, 3_000)
+            "${inputCommandPrefix(displayId)} swipe ${center.x} ${center.y} ${center.x} ${center.y} $duration"
+        } else {
+            "${inputCommandPrefix(displayId)} tap ${center.x} ${center.y}"
+        }
+        val raw = inputCommand(command, tool)
+        val json = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        if (!json.optBoolean("ok")) return null
+        return json
+            .put("executor", "root")
+            .put("method", "ROOT_COORDINATE_INJECTION")
+            .put("click_level", ClickLadderPolicy.Level.COORDINATE_INJECTION.rank)
+            .put("self_healed", true)
+            .put("degraded_from_code", code)
+            .put("display_id", displayId)
+            .toString()
     }
 
     fun scrollElement(
@@ -533,7 +695,6 @@ internal class RootShellDeviceController(
         index: Int,
         direction: String,
         amount: String = "",
-        onScrollDispatch: ((AgentAccessibilityService.ScrollVisualHint) -> Unit)? = null,
     ): String {
         val parsed = ScrollDirection.parse(direction)
             ?: return scrollErrorJson(
@@ -555,10 +716,16 @@ internal class RootShellDeviceController(
                 )
             return scrollActionJson(
                 tool = "scroll_element",
-                result = service.scrollNode(snapshot, index, parsed, parsedAmount, onScrollDispatch = onScrollDispatch),
+                result = service.scrollNode(snapshot, index, parsed, parsedAmount),
             )
         }
         if (!rootAvailable()) return rootRequired()
+        if (observation.source == ElementSource.NATIVE_INSPECT) {
+            // 透视节点无无障碍动作通道：报 NOT_SCROLLABLE，上层自动坐标滑动回退。
+            return scrollErrorJson(
+                "scroll_element", parsed, "NOT_SCROLLABLE", "透视节点走坐标滑动",
+            )
+        }
         val resolved = resolveUiAutomatorNode(observation, index)
             ?: return scrollErrorJson(
                 "scroll_element",
@@ -583,7 +750,6 @@ internal class RootShellDeviceController(
             maxNodes = observation.maxNodes,
             targetIndex = index,
             amount = parsedAmount,
-            onScrollDispatch = onScrollDispatch,
         )
     }
 
@@ -597,11 +763,11 @@ internal class RootShellDeviceController(
         if (normalized == "PASTE" && !rootAvailable()) return rootRequired()
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
         AgentAccessibilityService.current()?.let { service ->
+            val settleAnchor = service.currentUiActivitySequence()
             when (normalized) {
                 "BACK", "HOME", "RECENTS", "NOTIFICATIONS", "QUICK_SETTINGS" -> {
                     // 虚拟屏上若存在 Root，优先通过 input -d 定向发送按键，避免 GLOBAL_ACTION 误作用于物理主屏。
                     if (!isVirtual || !rootAvailable()) {
-                        val settleAnchor = service.currentUiActivitySequence()
                         val actionResult = service.globalActionResult(normalized)
                         if (actionResult.ok) {
                             waitForUiSettle("press_key", service, settleAnchor)
@@ -618,7 +784,6 @@ internal class RootShellDeviceController(
                     }
                 }
                 "ENTER" -> {
-                    val settleAnchor = service.currentUiActivitySequence()
                     val result = service.imeEnter(displayId = displayId)
                     if (result.ok) {
                         waitForUiSettle("press_key", service, settleAnchor)
@@ -640,6 +805,8 @@ internal class RootShellDeviceController(
             "BACK" -> 4
             "HOME" -> 3
             "ENTER" -> 66
+            "DEL", "BACKSPACE" -> 67
+            "DPAD_DOWN" -> 20
             "RECENTS" -> 187
             "PASTE" -> 279
             "NOTIFICATIONS" -> return inputCommand(
@@ -655,9 +822,75 @@ internal class RootShellDeviceController(
         return inputCommand("${inputCommandPrefix(displayId)} keyevent $keyCode", "press_key")
     }
 
+    /** 可打断睡眠：50ms 切片查取消，点停止立即打断等待（1.5.3）。 */
+    private fun interruptibleSleep(ms: Long) {
+        var remaining = ms
+        while (remaining > 0) {
+            if (isClosed() || Thread.currentThread().isInterrupted) {
+                throw AgentRunCancelledException()
+            }
+            val slice = minOf(remaining, 50L)
+            try {
+                Thread.sleep(slice)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw AgentRunCancelledException()
+            }
+            remaining -= slice
+        }
+    }
+
+    /**
+     * 等待轮询间隔：目标通常在动作后很快出现，前 2 秒密查（150ms）缩短
+     * 发现延迟，之后放宽到 350ms 省节点遍历；睡眠不越过截止时间。
+     * 返回 false 表示已到截止时间，调用方应结束循环报超时。
+     */
+    private fun waitPollSleep(startedAtMs: Long, deadlineMs: Long): Boolean {
+        val now = System.currentTimeMillis()
+        val remaining = deadlineMs - now
+        if (remaining <= 0L) return false
+        if (RealtimeObservation.enabled()) {
+            // 实时观察：事件唤醒优先（无障碍/通知/帧变化），2 秒无事件
+            // 超时兜底复查；唤醒后防抖合并连发消息再读。
+            val since = RealtimeObservation.currentGeneration()
+            val woke = RealtimeObservation.awaitChange(since, minOf(2_000L, remaining))
+            if (isClosed() || Thread.currentThread().isInterrupted) {
+                throw AgentRunCancelledException()
+            }
+            if (woke) {
+                val debounce = Prefs.vdRealtimeDebounceMs()
+                if (debounce > 0) {
+                    val left = deadlineMs - System.currentTimeMillis()
+                    if (left > 0) interruptibleSleep(minOf(debounce, left))
+                }
+            }
+            return System.currentTimeMillis() <= deadlineMs
+        }
+        val interval = if (now - startedAtMs < 2_000L) 150L else 350L
+        interruptibleSleep(minOf(interval, remaining))
+        return true
+    }
+
+    /** 实时观察命中后：随机延迟（拟人节奏）+ 回复前确认标记。 */
+    private fun realtimeHitExtras(json: JSONObject): JSONObject {
+        if (!RealtimeObservation.enabled()) return json
+        val maxSec = Prefs.vdRealtimeRandomDelayMaxSec()
+        if (maxSec > 0) {
+            val delayMs = (0..maxSec * 1000).random().toLong()
+            if (delayMs > 0) interruptibleSleep(delayMs)
+            json.put("random_delay_ms", delayMs)
+        }
+        if (Prefs.isEnabled(Prefs.Keys.VD_REALTIME_CONFIRM_BEFORE_REPLY)) {
+            json.put("confirm_before_reply", true)
+            json.put("note_confirm", "回复前先向用户确认内容，不要直接发送")
+        }
+        json.put("realtime_observe", true)
+        return json
+    }
+
     fun waitMs(durationMs: Int): String {
         val duration = durationMs.coerceIn(100, 30_000)
-        Thread.sleep(duration.toLong())
+        interruptibleSleep(duration.toLong())
         return JSONObject()
             .put("ok", true)
             .put("tool", "wait")
@@ -675,7 +908,8 @@ internal class RootShellDeviceController(
         val needle = text.trim()
         if (needle.isBlank()) return errorJson("INVALID_ARGUMENT", "text 不能为空")
         val timeout = timeoutMs.coerceIn(500, 60_000)
-        val deadline = System.currentTimeMillis() + timeout
+        val startedAtMs = System.currentTimeMillis()
+        val deadline = startedAtMs + timeout
         var attempts = 0
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
         while (System.currentTimeMillis() <= deadline) {
@@ -701,18 +935,19 @@ internal class RootShellDeviceController(
                 haystacks.any { value -> matches(value, needle, matchMode) }
             }
             if (match != null) {
-                val matchedNode = match.toJson()
+                val (screenWidth, screenHeight) = screenSize(displayId)
+                val matchedNode = match.toJson(screenWidth, screenHeight)
                 matchedNode.remove("index")
                 matchedNode.put("actionable", false)
-                return JSONObject()
+                return realtimeHitExtras(JSONObject()
                     .put("ok", true)
                     .put("tool", "wait_for_text")
                     .put("attempts", attempts)
                     .put("matched_node", matchedNode)
-                    .put("note", "等待查询不会发布元素快照；如需节点动作，请重新调用 observe_screen")
+                    .put("note", "等待查询不会发布元素快照；如需节点动作，请重新调用 observe_screen"))
                     .toString()
             }
-            Thread.sleep(350)
+            if (!waitPollSleep(startedAtMs, deadline)) break
         }
         return JSONObject()
             .put("ok", false)
@@ -731,7 +966,8 @@ internal class RootShellDeviceController(
         val target = packageName.trim()
         if (target.isBlank()) return errorJson("INVALID_ARGUMENT", "package_name 不能为空")
         val timeout = timeoutMs.coerceIn(500, 60_000)
-        val deadline = System.currentTimeMillis() + timeout
+        val startedAtMs = System.currentTimeMillis()
+        val deadline = startedAtMs + timeout
         var attempts = 0
         var lastPackage = ""
         val isVirtual = CanvasRoutingPolicy.isVirtualDisplay(displayId)
@@ -741,11 +977,11 @@ internal class RootShellDeviceController(
             if (service == null && !rootAvailable()) return accessibilityUnavailable()
             lastPackage = service?.currentPackageName(displayId).orEmpty()
             if (lastPackage == target) {
-                return JSONObject()
+                return realtimeHitExtras(JSONObject()
                     .put("ok", true)
                     .put("tool", "wait_for_package")
                     .put("package_name", target)
-                    .put("attempts", attempts)
+                    .put("attempts", attempts))
                     .toString()
             }
             if (!isVirtual) {
@@ -760,7 +996,7 @@ internal class RootShellDeviceController(
                         .toString()
                 }
             }
-            Thread.sleep(350)
+            if (!waitPollSleep(startedAtMs, deadline)) break
         }
         return JSONObject()
             .put("ok", false)
@@ -795,6 +1031,21 @@ internal class RootShellDeviceController(
                 )
         }
         return json.toString()
+    }
+
+    /** 输入完恢复原剪贴板/清残留（1.7.6）。 */
+    fun clipboardRestore(context: Context): String {
+        val serviceResult = AgentAccessibilityService.current()?.restoreSavedClipboard()
+        val ok = serviceResult?.ok ?: runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val label = clipboard.primaryClip?.description?.label?.toString().orEmpty()
+            if (label.startsWith("eta_agent")) clipboard.clearPrimaryClip()
+            true
+        }.getOrDefault(false)
+        return JSONObject()
+            .put("ok", ok)
+            .put("tool", "restore_clipboard")
+            .toString()
     }
 
     fun clipboardGet(context: Context): String {
@@ -877,46 +1128,184 @@ internal class RootShellDeviceController(
         return inputCommand(command, "open_system_panel")
     }
 
-    private fun captureScreenshot(displayId: Int = Display.DEFAULT_DISPLAY): ScreenCapture {
+    private data class EncodedFrame(
+        val image: AgentModelClient.ModelImage,
+        val cached: Boolean,
+    )
+
+    private data class CachedFrame(
+        val key: String,
+        val image: AgentModelClient.ModelImage,
+        val encodedAtMs: Long,
+    )
+
+    /** 最近一次已编码帧：画面未变化时复用，省重复缩小/JPEG/base64。 */
+    @Volatile
+    private var cachedFrame: CachedFrame? = null
+
+    /**
+     * 编码截图（提速）：整屏长边缩小 + JPEG 压缩，不再回传原尺寸 PNG；
+     * zoom 时先裁剪区域再适度放大并以更高质量编码，让小字小图标仍可辨。
+     * 同屏同包同节点树且像素采样哈希一致、TTL 内的重复观察直接复用已编码帧。
+     * 调用方负责回收原图，本函数回收裁剪图。
+     */
+    private fun encodeScreenBitmap(
+        bitmap: Bitmap,
+        zoomRect: GuiCoordinatePolicy.BoundsI?,
+        screenshotMaxLongEdge: Int,
+        screenshotQuality: Int,
+        frameCacheSalt: String,
+    ): EncodedFrame {
+        val cacheKey = if (frameCacheSalt.isBlank()) {
+            null
+        } else {
+            "$frameCacheSalt|${bitmap.width}x${bitmap.height}|$zoomRect|" +
+                "$screenshotMaxLongEdge|$screenshotQuality|${samplePixelHash(bitmap)}"
+        }
+        if (cacheKey != null) {
+            cachedFrame?.takeIf {
+                it.key == cacheKey &&
+                    SystemClock.elapsedRealtime() - it.encodedAtMs <= FRAME_CACHE_TTL_MS
+            }?.let { return EncodedFrame(it.image, cached = true) }
+        }
+        val image = encodeScreenBitmapUncached(
+            bitmap, zoomRect, screenshotMaxLongEdge, screenshotQuality,
+        )
+        if (cacheKey != null) {
+            cachedFrame = CachedFrame(cacheKey, image, SystemClock.elapsedRealtime())
+        }
+        return EncodedFrame(image, cached = false)
+    }
+
+    private fun encodeScreenBitmapUncached(
+        bitmap: Bitmap,
+        zoomRect: GuiCoordinatePolicy.BoundsI?,
+        screenshotMaxLongEdge: Int,
+        screenshotQuality: Int,
+    ): AgentModelClient.ModelImage {
+        if (zoomRect == null) {
+            return AgentImageCodec.fromObserveScreenBitmap(
+                bitmap, source = "screen",
+                maxLongEdge = screenshotMaxLongEdge, quality = screenshotQuality,
+            )
+        }
+        val region = zoomRect.clippedTo(bitmap.width, bitmap.height)
+            ?: return AgentImageCodec.fromObserveScreenBitmap(
+                bitmap, source = "screen",
+                maxLongEdge = screenshotMaxLongEdge, quality = screenshotQuality,
+            )
+        val cropped = Bitmap.createBitmap(
+            bitmap, region.left, region.top, region.width, region.height,
+        )
+        try {
+            val longEdge = maxOf(cropped.width, cropped.height)
+            val scale = (ZOOM_TARGET_LONG_EDGE_PX.toFloat() / longEdge).coerceIn(1f, 3f)
+            // zoom 是明确的细节请求：不被整屏长边上限压小，质量下限更高。
+            val zoomQuality = maxOf(screenshotQuality, ZOOM_MIN_QUALITY)
+            if (scale <= 1.01f) {
+                return AgentImageCodec.fromObserveScreenBitmap(
+                    cropped, source = "screen",
+                    maxLongEdge = ZOOM_MAX_LONG_EDGE_PX, quality = zoomQuality,
+                )
+            }
+            val scaled = Bitmap.createScaledBitmap(
+                cropped,
+                (cropped.width * scale).toInt().coerceAtLeast(1),
+                (cropped.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+            try {
+                return AgentImageCodec.fromObserveScreenBitmap(
+                    scaled, source = "screen",
+                    maxLongEdge = ZOOM_MAX_LONG_EDGE_PX, quality = zoomQuality,
+                )
+            } finally {
+                if (scaled !== cropped) scaled.recycle()
+            }
+        } finally {
+            cropped.recycle()
+        }
+    }
+
+    /**
+     * 帧变化采样哈希：24×24 网格 FNV-1a。只用于帧缓存命中判定，
+     * 且缓存键同时含节点树签名；采样点外的微小变化可能漏检，
+     * 由短 TTL 与节点签名变化兜底，视频/动画的采样点通常会变。
+     */
+    private fun samplePixelHash(bitmap: Bitmap): Long {
+        if (bitmap.width <= 0 || bitmap.height <= 0) return 0L
+        var hash = -3750763034362895579L // FNV-1a 64 offset basis
+        val cols = 24
+        val rows = 24
+        for (row in 0 until rows) {
+            val y = ((row + 0.5) * bitmap.height / rows).toInt()
+                .coerceIn(0, bitmap.height - 1)
+            for (col in 0 until cols) {
+                val x = ((col + 0.5) * bitmap.width / cols).toInt()
+                    .coerceIn(0, bitmap.width - 1)
+                hash = hash xor bitmap.getPixel(x, y).toLong()
+                hash *= 1099511628211L // FNV prime
+            }
+        }
+        return hash
+    }
+
+    private fun captureScreenshot(
+        displayId: Int = Display.DEFAULT_DISPLAY,
+        zoomRect: GuiCoordinatePolicy.BoundsI? = null,
+        screenshotMaxLongEdge: Int =
+            io.github.mangi.eta.agent.model.AgentScreenObservationContract.DEFAULT_SCREENSHOT_MAX_LONG_EDGE,
+        screenshotQuality: Int =
+            io.github.mangi.eta.agent.model.AgentScreenObservationContract.DEFAULT_SCREENSHOT_QUALITY,
+        frameCacheSalt: String = "",
+    ): ScreenCapture {
         if (CanvasRoutingPolicy.isVirtualDisplay(displayId)) {
             val vdBitmap = VirtualDisplayController.captureScreenshotBitmap()
             if (vdBitmap != null) {
-                val image = try {
+                val encoded = try {
                     runCatching {
-                        AgentImageCodec.fromScreenBitmap(vdBitmap, source = "screen")
+                        encodeScreenBitmap(
+                            vdBitmap, zoomRect, screenshotMaxLongEdge,
+                            screenshotQuality, frameCacheSalt,
+                        )
                     }.getOrNull()
                 } finally {
                     vdBitmap.recycle()
                 }
-                if (image != null && image.bytes > 0) {
+                if (encoded != null && encoded.image.bytes > 0) {
                     return ScreenCapture(
-                        image = image,
+                        image = encoded.image,
                         source = "virtual_display",
                         complete = true,
                         partial = false,
                         expectedWindows = 1,
                         capturedWindows = 1,
+                        frameCached = encoded.cached,
                     )
                 }
             }
             val a11yResult = AgentAccessibilityService.current()?.captureDisplayScreenshot(displayId)
             val a11yBitmap = a11yResult?.bitmap
             if (a11yBitmap != null) {
-                val image = try {
+                val encoded = try {
                     runCatching {
-                        AgentImageCodec.fromScreenBitmap(a11yBitmap, source = "screen")
+                        encodeScreenBitmap(
+                            a11yBitmap, zoomRect, screenshotMaxLongEdge,
+                            screenshotQuality, frameCacheSalt,
+                        )
                     }.getOrNull()
                 } finally {
                     a11yBitmap.recycle()
                 }
-                if (image != null && image.bytes > 0) {
+                if (encoded != null && encoded.image.bytes > 0) {
                     return ScreenCapture(
-                        image = image,
+                        image = encoded.image,
                         source = "accessibility",
                         complete = a11yResult.complete,
                         partial = a11yResult.partial,
                         expectedWindows = 1,
                         capturedWindows = 1,
+                        frameCached = encoded.cached,
                     )
                 }
             }
@@ -933,9 +1322,12 @@ internal class RootShellDeviceController(
             val bitmap = result?.bitmap
             if (bitmap != null) {
                 val capturedAt = SystemClock.elapsedRealtime()
-                val image = try {
+                val encoded = try {
                     runCatching {
-                        AgentImageCodec.fromScreenBitmap(bitmap, source = "screen")
+                        encodeScreenBitmap(
+                            bitmap, zoomRect, screenshotMaxLongEdge,
+                            screenshotQuality, frameCacheSalt,
+                        )
                     }.onFailure { throwable ->
                         logger.warn(
                             "Agent device action=encode_screenshot outcome=failed " +
@@ -945,12 +1337,14 @@ internal class RootShellDeviceController(
                 } finally {
                     bitmap.recycle()
                 }
+                val image = encoded?.image
                 if (image != null) {
                     logger.debug {
                         "Agent device action=capture_screenshot outcome=completed source=accessibility " +
                             "capture_ms=${capturedAt - captureStartedAt} " +
                             "encode_ms=${SystemClock.elapsedRealtime() - capturedAt} " +
-                            "image=${image.width}x${image.height} bytes=${image.bytes}"
+                            "image=${image.width}x${image.height} bytes=${image.bytes} " +
+                            "frame_cached=${encoded.cached}"
                     }
                 }
                 if (image != null && image.bytes > 0) {
@@ -965,6 +1359,7 @@ internal class RootShellDeviceController(
                         failureCodes = result.failureCodes,
                         timedOut = result.timedOut,
                         criticalWindowMissing = result.criticalWindowMissing,
+                        frameCached = encoded.cached,
                     )
                 }
             }
@@ -1015,18 +1410,33 @@ internal class RootShellDeviceController(
             return ScreenCapture.failed(source = "root")
         }
         val encodeStartedAt = SystemClock.elapsedRealtime()
-        val image = runCatching {
-            AgentImageCodec.fromScreenBytes(result.output, source = "screen")
+        // root screencap 也不再透传整屏 PNG：解码后走同一缩小压缩+帧缓存，
+        // 解码失败才回退原字节透传，避免因提速丢图。
+        val encoded = runCatching {
+            val decoded = BitmapFactory.decodeByteArray(result.output, 0, result.output.size)
+                ?: error("screencap 图片无法解码")
+            try {
+                encodeScreenBitmap(
+                    decoded, zoomRect, screenshotMaxLongEdge,
+                    screenshotQuality, frameCacheSalt,
+                )
+            } finally {
+                decoded.recycle()
+            }
         }.onFailure { throwable ->
             logger.warn(
                 "Agent device action=encode_screenshot outcome=failed source=root " +
                     "type=${throwable.javaClass.simpleName}"
             )
+        }.getOrNull()
+        val image = encoded?.image ?: runCatching {
+            AgentImageCodec.fromScreenBytes(result.output, source = "screen")
         }.getOrNull() ?: return ScreenCapture.failed(source = "root")
         logger.debug {
             "Agent device action=capture_screenshot outcome=completed source=root " +
                 "encode_ms=${SystemClock.elapsedRealtime() - encodeStartedAt} " +
-                "image=${image.width}x${image.height} bytes=${image.bytes}"
+                "image=${image.width}x${image.height} bytes=${image.bytes} " +
+                "frame_cached=${encoded?.cached == true}"
         }
         return ScreenCapture(
             image = image,
@@ -1035,6 +1445,7 @@ internal class RootShellDeviceController(
             partial = false,
             expectedWindows = 1,
             capturedWindows = 1,
+            frameCached = encoded?.cached == true,
         )
     }
 
@@ -1135,7 +1546,6 @@ internal class RootShellDeviceController(
             .put("raw", focused?.rawLine?.take(240).orEmpty())
             .put("component", focused?.component.orEmpty())
             .put("package", focused?.packageName.orEmpty())
-            .put("user_id", focused?.userId ?: JSONObject.NULL)
     }
 
     private fun screenSize(displayId: Int = Display.DEFAULT_DISPLAY): Pair<Int, Int> {
@@ -1171,7 +1581,6 @@ internal class RootShellDeviceController(
         targetIndex: Int?,
         amount: ScrollAmount = ScrollAmount.PAGE,
         displayId: Int = Display.DEFAULT_DISPLAY,
-        onScrollDispatch: ((AgentAccessibilityService.ScrollVisualHint) -> Unit)? = null,
     ): String {
         val startedAt = SystemClock.elapsedRealtime()
         val gesture = direction.gestureWithin(bounds, amount)
@@ -1181,16 +1590,6 @@ internal class RootShellDeviceController(
                 "INVALID_NODE_BOUNDS",
                 "滚动区域过小或不在屏幕内",
             )
-        onScrollDispatch?.invoke(
-            AgentAccessibilityService.ScrollVisualHint(
-                startX = gesture.start.x,
-                startY = gesture.start.y,
-                endX = gesture.end.x,
-                endY = gesture.end.y,
-                durationMs = 300,
-                isNodeAction = false,
-            ),
-        )
         val result = runSuText(
             "${inputCommandPrefix(displayId)} swipe ${gesture.start.x} ${gesture.start.y} " +
                 "${gesture.end.x} ${gesture.end.y} 300",
@@ -1207,7 +1606,8 @@ internal class RootShellDeviceController(
             )
         }
         if (commandOutcome == ShellActionOutcomePolicy.Outcome.SUCCEEDED) {
-            Thread.sleep(450L)
+            // 手势本身 300ms，dump 又耗时；250ms 足够让惯性滚动显现位移。
+            Thread.sleep(250L)
         }
         val afterNodes = dumpUiNodes(maxNodes)
         val inferredDelta = inferRootScrollDelta(beforeNodes, afterNodes, bounds, direction)
@@ -1355,20 +1755,27 @@ internal class RootShellDeviceController(
         }
     }
 
+    /**
+     * 动作后先等一小段让界面开始响应；后续由 GuiInteractionTools.afterAction
+     * 轮询节点树直至稳定（有上限），这里不再用长固定等待赌动画时长。
+     */
     private fun waitForUiSettle(
         tool: String,
         accessibility: AgentAccessibilityService? = null,
         settleAnchor: Long? = null,
     ) {
+        // 有无障碍事件流时按静默期自适应收敛（UiSettleGate），无服务时保留原固定等待兜底。
         if (accessibility != null && settleAnchor != null) {
             accessibility.awaitUiSettle(settleAnchor, tool)
             return
         }
+        // 无事件流兜底也缩短：后续 afterAction 还会轮询节点树至稳定，
+        // 这里只等界面开始响应，不再用长固定等待赌动画时长。
         val delayMs = when (tool) {
-            "tap", "long_press", "press_key" -> 350L
-            "swipe" -> 650L
-            "input_text" -> 500L
-            else -> 250L
+            "tap", "long_press", "press_key" -> 120L
+            "swipe" -> 220L
+            "input_text" -> 200L
+            else -> 120L
         }
         Thread.sleep(delayMs)
     }
@@ -1383,21 +1790,107 @@ internal class RootShellDeviceController(
         }
     }
 
-    private fun List<UiNode>.toJsonArray(): JSONArray =
+    /**
+     * 定位合同：节点编号 > 文本匹配 > 视觉坐标。节点在树里时软件按 bounds 精确注入，
+     * 不依赖模型估算像素；只有节点缺失（自绘界面/游戏/WebView 内部）才回退截图坐标。
+     */
+    private fun coordinateContractJson(
+        coordinateSpace: CoordinateSpace?,
+        hasNodes: Boolean,
+    ): JSONObject {
+        val priority = if (hasNodes) {
+            "点击组合五级顺序：1) 深链直达（open_uri 带确定有效的 deep link，少点步）；" +
+                "2) 无障碍节点动作 tap_element（index 优先，其次 text）；" +
+                "3) 节点 bounds 中心坐标注入（软件自动，含节点动作未派发时的 root 注入）；" +
+                "4) root 补读窗口层级与保活（节点读不到时软件自动）；" +
+                "5) 截图兜底 tap 视觉坐标（游戏/自绘/WebView 内部才用）。" +
+                "clickable/long_clickable 已含可点击祖先，为 true 的节点都可直接 tap_element；" +
+                "center 为可见区域中心（screen 像素），center_normalized 为其 0–999 整屏坐标，可与截图位置互校。"
+        } else {
+            "本次没有可用节点（自绘界面/游戏/WebView 内部常见）：软件已按第4级 root 补读窗口层级" +
+                "（见 root_window_supplement，如有）；仍定位不到才用第5级 tap 视觉坐标，" +
+                "小字小图标看不清时用 observe_screen 的 zoom_region 放大区域再定位。"
+        }
+        if (coordinateSpace == null) {
+            return JSONObject()
+                .put("note", "$priority 坐标工具必须显式填写 coordinate_space：ui_nodes 的 center/bounds 用 screen；本次未附图")
+        }
+        val zoom = coordinateSpace.zoomRegion
+        return JSONObject()
+            .put("recommended_coordinate_space", if (zoom != null) "zoom" else "normalized")
+            .put(
+                "screenshot",
+                JSONObject()
+                    .put("width", coordinateSpace.screenshotWidth)
+                    .put("height", coordinateSpace.screenshotHeight)
+            )
+            .put(
+                "screen",
+                JSONObject()
+                    .put("width", coordinateSpace.screenWidth)
+                    .put("height", coordinateSpace.screenHeight)
+            )
+            .apply {
+                if (zoom != null) {
+                    put(
+                        "zoom_region",
+                        JSONObject()
+                            .put("left", zoom.left)
+                            .put("top", zoom.top)
+                            .put("right", zoom.right)
+                            .put("bottom", zoom.bottom),
+                    )
+                } else {
+                    put(
+                        "scale_to_screen",
+                        JSONObject()
+                            .put("x", coordinateSpace.screenWidth.toDouble() / coordinateSpace.screenshotWidth)
+                            .put("y", coordinateSpace.screenHeight.toDouble() / coordinateSpace.screenshotHeight)
+                    )
+                }
+            }
+            .put(
+                "note",
+                priority + if (zoom != null) {
+                    " 本次附图是 zoom_region 区域放大图：看图定位用 coordinate_space=zoom（0–999 相对放大区域），" +
+                        "软件换算为整屏像素注入；normalized 仍相对整屏。"
+                } else {
+                    " 看截图定位用 normalized（0–999，相对整屏），不受模型侧图片缩放影响；ui_nodes 的 center/bounds 用 screen。"
+                },
+            )
+    }
+
+    private fun List<UiNode>.toJsonArray(screenWidth: Int, screenHeight: Int): JSONArray =
         JSONArray().also { array ->
-            forEach { node -> array.put(node.toJson()) }
+            forEach { node -> array.put(node.toJson(screenWidth, screenHeight)) }
         }
 
-    private fun UiNode.toJson(): JSONObject =
-        JSONObject()
+    private fun UiNode.toJson(screenWidth: Int, screenHeight: Int): JSONObject {
+        val visibleCenter = visibleCenter(screenWidth, screenHeight)
+        return JSONObject()
             .put("index", index)
             .put("text", text)
             .put("desc", desc)
+            .apply { if (label.isNotBlank()) put("label", label) }
             .put("class", className)
             .put("package", packageName)
             .put("view_id", viewId)
             .put("bounds", bounds.toShortString())
-            .put("center", JSONObject().put("x", centerX).put("y", centerY))
+            .put("center", JSONObject().put("x", visibleCenter.x).put("y", visibleCenter.y))
+            .apply {
+                if (screenWidth > 1 && screenHeight > 1) {
+                    val normalized = GuiCoordinatePolicy.screenToNormalized(
+                        visibleCenter.x, visibleCenter.y, screenWidth, screenHeight,
+                    )
+                    put(
+                        "center_normalized",
+                        JSONObject().put("x", normalized.x).put("y", normalized.y),
+                    )
+                    if (boundsI().exceedsScreen(screenWidth, screenHeight)) {
+                        put("partially_offscreen", true)
+                    }
+                }
+            }
             .put("clickable", clickable)
             .put("long_clickable", longClickable)
             .put("scrollable", scrollable)
@@ -1410,6 +1903,7 @@ internal class RootShellDeviceController(
                 if (selected) put("selected", true)
                 if (hint.isNotBlank()) put("hint", hint)
             }
+    }
 
     private fun XmlPullParser.attr(name: String): String =
         getAttributeValue(null, name).orEmpty()
@@ -1513,7 +2007,7 @@ internal class RootShellDeviceController(
 
     private fun accessibilityUnavailable(): String = errorJson(
         "ACCESSIBILITY_UNAVAILABLE",
-        "Eta 无障碍服务未连接；请开启服务后重新观察屏幕",
+        "Next 无障碍服务未连接；请开启服务后重新观察屏幕",
     )
 
     private fun rootRequired(): String = errorJson("ROOT_REQUIRED", "此操作需要设备 Root 权限")
@@ -1645,6 +2139,10 @@ internal class RootShellDeviceController(
         val criticalWindowMissing: Boolean = false,
         val requested: Boolean = true,
         val code: String? = null,
+        /** 节点树足够丰富而抑制附图（非失败）：模型可用 force_screenshot=true 重试。 */
+        val suppressedByUiTree: Boolean = false,
+        /** 附图复用了未变化帧的已编码缓存，省重复 JPEG+base64。 */
+        val frameCached: Boolean = false,
     ) {
         fun toJson(): JSONObject {
             val failures = JSONArray()
@@ -1664,6 +2162,7 @@ internal class RootShellDeviceController(
                         requested = requested,
                         hasImage = image != null,
                         complete = complete,
+                        suppressed = suppressedByUiTree,
                     ).wireName,
                 )
                 .put("complete", complete)
@@ -1674,7 +2173,19 @@ internal class RootShellDeviceController(
                 .put("failures", failures)
                 .put("timed_out", timedOut)
                 .put("critical_window_missing", criticalWindowMissing)
-                .also { result -> code?.let { result.put("code", it) } }
+                .also { result ->
+                    code?.let { result.put("code", it) }
+                    if (suppressedByUiTree) {
+                        result.put("suppressed", true)
+                        result.put("suppressed_reason", "ui_tree_sufficient")
+                        result.put(
+                            "note",
+                            "节点树已足够丰富，本次未附截图以提速；先用 ui_nodes 操作，" +
+                                "确需看视觉内容（颜色/图片/布局）时传 force_screenshot=true 重新观察",
+                        )
+                    }
+                    if (frameCached) result.put("frame_cached", true)
+                }
         }
 
         companion object {
@@ -1686,6 +2197,17 @@ internal class RootShellDeviceController(
                 expectedWindows = 0,
                 capturedWindows = 0,
                 requested = false,
+            )
+
+            fun suppressedByUiTree(): ScreenCapture = ScreenCapture(
+                image = null,
+                source = "ui_tree",
+                complete = false,
+                partial = false,
+                expectedWindows = 0,
+                capturedWindows = 0,
+                requested = true,
+                suppressedByUiTree = true,
             )
 
             fun failed(source: String, code: String? = null): ScreenCapture = ScreenCapture(
@@ -1725,10 +2247,17 @@ internal class RootShellDeviceController(
     }
 
     companion object {
+        /** zoom 放大图目标长边：兼顾小字可辨与图片 token 成本。 */
+        private const val ZOOM_TARGET_LONG_EDGE_PX = 1_400
+        private const val ZOOM_MAX_LONG_EDGE_PX = 1_920
+        private const val ZOOM_MIN_QUALITY = 88
+
+        /** 帧缓存 TTL：只覆盖重复观察/紧接着的再观察，画面变化由签名+采样哈希拦截。 */
+        private const val FRAME_CACHE_TTL_MS = 15_000L
         private const val MAX_INPUT_TEXT_CHARS = 1_000
         private const val MAX_REPLACE_TEXT_CHARS = 4_000
         private const val MAX_CLIPBOARD_TEXT_CHARS = 20_000
         private val ROOT_OBSERVATION_IDS = AtomicLong(0)
-        private val PRESS_KEY_BUTTONS = setOf("BACK", "HOME", "ENTER", "RECENTS", "PASTE", "NOTIFICATIONS", "QUICK_SETTINGS")
+        private val PRESS_KEY_BUTTONS = setOf("BACK", "HOME", "ENTER", "RECENTS", "PASTE", "NOTIFICATIONS", "QUICK_SETTINGS", "DEL", "BACKSPACE", "DPAD_DOWN")
     }
 }

@@ -3,11 +3,11 @@ package io.github.mangi.eta.ui.screens.voice
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.stringResource
@@ -21,16 +21,19 @@ import io.github.mangi.eta.data.model.SpeechCredentialField
 import io.github.mangi.eta.data.model.SpeechRegion
 import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
+import io.github.mangi.eta.ui.animation.MotionTokens
 import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import io.github.mangi.eta.ui.components.coui.GlassDropdownPreference
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
+import io.github.mangi.eta.ui.components.coui.SliderPreference
+import io.github.mangi.eta.agent.voice.tts.openSystemTtsSettings
+import androidx.compose.ui.platform.LocalContext
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 @Composable
 internal fun SpeechConnectionSection(store: SpeechSettingsStore, synthesis: Boolean) {
@@ -52,6 +55,7 @@ internal fun SpeechConnectionSection(store: SpeechSettingsStore, synthesis: Bool
         TtsProvider.MIMO -> MimoTtsConnectionSection(store)
         TtsProvider.DEEPSEEK -> DeepSeekTtsConnectionSection(store)
         TtsProvider.OPENAI_COMPATIBLE -> OpenAiTtsConnectionSection(store)
+        TtsProvider.SYSTEM -> SystemTtsConnectionSection(store)
     }
 }
 
@@ -151,12 +155,13 @@ private fun QwenDoubaoConnectionSection(store: SpeechSettingsStore, synthesis: B
                 }
             }
 
-            val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f)
+            val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f, animationSpec = MotionTokens.fast(), label = "chevron_rotation")
             BasicComponent(
                 title = stringResource(R.string.speech_advanced),
+                summary = "更多语音选项",
                 endActions = {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                        imageVector = Icons.Rounded.ExpandMore,
                         contentDescription = stringResource(
                             if (advanced) R.string.speech_collapse else R.string.speech_expand,
                         ),
@@ -166,7 +171,11 @@ private fun QwenDoubaoConnectionSection(store: SpeechSettingsStore, synthesis: B
                 },
                 onClick = { advanced = !advanced },
             )
-            AnimatedVisibility(visible = advanced) {
+            AnimatedVisibility(
+                visible = advanced,
+                enter = MotionTokens.ExpandEnter,
+                exit = MotionTokens.CollapseExit,
+            ) {
                 Column {
                     if (qwen) {
                         val config = if (synthesis) settings.qwenTts else settings.qwenAsr
@@ -236,5 +245,42 @@ private fun QwenDoubaoConnectionSection(store: SpeechSettingsStore, synthesis: B
                 ),
             )
         }
+    }
+}
+
+
+@Composable
+private fun SystemTtsConnectionSection(store: SpeechSettingsStore) {
+    val settings = store.settings
+    val context = LocalContext.current
+    Column {
+        SpeechGroupCard(title = "系统语音") {
+            SliderPreference(
+                value = settings.systemTts.speechRate,
+                onValueChange = { rate ->
+                    store.edit(settings.copy(systemTts = settings.systemTts.copy(speechRate = rate)))
+                },
+                title = "语速",
+                valueText = "%.2f×".format(settings.systemTts.speechRate),
+                valueRange = 0.5f..2.0f,
+                steps = 14,
+            )
+            SliderPreference(
+                value = settings.systemTts.pitch,
+                onValueChange = { pitch ->
+                    store.edit(settings.copy(systemTts = settings.systemTts.copy(pitch = pitch)))
+                },
+                title = "音调",
+                valueText = "%.2f×".format(settings.systemTts.pitch),
+                valueRange = 0.5f..2.0f,
+                steps = 14,
+            )
+            BasicComponent(
+                title = "系统文字转语音设置",
+                summary = "选择或安装语音引擎",
+                onClick = { openSystemTtsSettings(context) },
+            )
+        }
+        SpeechNote("免 Key，使用手机自带语音引擎朗读；无引擎时请在系统设置中启用。")
     }
 }

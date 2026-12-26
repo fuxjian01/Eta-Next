@@ -5,11 +5,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.memory.AgentMemoryContextBuilder
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.repository.AgentMemoryRepository
-import io.github.mangi.eta.data.repository.RuntimeConfigRepository
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,8 +34,7 @@ internal class AgentMemoryStore(
             runCatching {
                 val snapshot = AgentMemoryRepository.snapshot()
                 val enabled = AgentMemoryRepository.isEnabled()
-                val contextWindow = RuntimeConfigRepository.currentRuntimeConfig()?.contextWindow
-                Triple(snapshot, enabled, AgentMemoryContextBuilder.coreBudgetChars(contextWindow))
+                Triple(snapshot, enabled, AgentMemoryRepository.injectBudgetChars())
             }.fold(
                 onSuccess = { (snapshot, enabled, coreBudget) ->
                     withContext(Dispatchers.Main) {
@@ -52,6 +49,7 @@ internal class AgentMemoryStore(
                             savedContent = snapshot.content,
                             draftBytes = nextBytes,
                             coreBudgetChars = coreBudget,
+                            injectBudgetChars = coreBudget,
                             notice = memoryState.notice,
                         )
                     }
@@ -166,6 +164,48 @@ internal class AgentMemoryStore(
                         }
                     },
                 )
+        }
+    }
+
+    fun setInjectBudget(chars: Int) {
+        val bounded = chars.coerceIn(300, 2_400)
+        memoryState = memoryState.copy(injectBudgetChars = bounded, coreBudgetChars = bounded)
+        scope.launch(Dispatchers.IO) {
+            runCatching { AgentMemoryRepository.setInjectBudgetChars(bounded) }
+        }
+    }
+
+    fun deleteMemoryEntry(category: String, key: String, text: String) {
+        if (memoryState.isSaving || memoryState.hasUnsavedChanges) return
+        memoryState = memoryState.copy(isSaving = true, notice = null)
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                if (key.isNotBlank()) {
+                    AgentMemoryRepository.removeEntry(category, key, null)
+                } else {
+                    AgentMemoryRepository.removeEntry(category, null, text)
+                }
+                AgentMemoryRepository.snapshot()
+            }.fold(
+                onSuccess = { snapshot ->
+                    withContext(Dispatchers.Main) {
+                        memoryState = memoryState.copy(
+                            isSaving = false,
+                            savedContent = snapshot.content,
+                            draft = snapshot.content,
+                            draftBytes = snapshot.byteSize,
+                        )
+                    }
+                },
+                onFailure = { throwable ->
+                    withContext(Dispatchers.Main) {
+                        memoryState = memoryState.copy(
+                            isSaving = false,
+                            notice = throwable.message,
+                        )
+                    }
+                },
+            )
         }
     }
 

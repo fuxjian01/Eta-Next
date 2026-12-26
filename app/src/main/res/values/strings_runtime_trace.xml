@@ -124,50 +124,32 @@
 
     <!-- AgentTraceFormatter: browser, directions, keys, terminal -->
     <string name="trace_browser_act_navigate">Open webpage</string>
-    <string name="trace_browser_act_snapshot">Scan page elements</string>
     <string name="trace_browser_act_get_readable">Extract article</string>
     <string name="trace_browser_act_get_text">Read text</string>
     <string name="trace_browser_act_find_elements">Find elements</string>
     <string name="trace_browser_act_click">Click webpage</string>
-    <string name="trace_browser_act_fill">Fill form</string>
     <string name="trace_browser_act_type">Enter content</string>
-    <string name="trace_browser_act_select_option">Select option</string>
-    <string name="trace_browser_act_set_checked">Toggle checkbox</string>
-    <string name="trace_browser_act_press_key">Press key</string>
     <string name="trace_browser_act_scroll">Scroll webpage</string>
-    <string name="trace_browser_act_swipe">Swipe webpage</string>
     <string name="trace_browser_act_screenshot">Take webpage screenshot</string>
     <string name="trace_browser_act_get_page_info">Inspect webpage info</string>
     <string name="trace_browser_act_go_back">Go back</string>
     <string name="trace_browser_act_go_forward">Go forward</string>
     <string name="trace_browser_act_reload">Reload webpage</string>
-    <string name="trace_browser_act_wait_for">Wait for page state</string>
     <string name="trace_browser_act_wait_for_selector">Wait for webpage element</string>
-    <string name="trace_browser_act_handle_dialog">Handle webpage dialog</string>
-    <string name="trace_browser_act_set_viewport_mode">Switch viewport mode</string>
 
     <string name="trace_browser_res_navigate">Opened</string>
-    <string name="trace_browser_res_snapshot">Page scanned</string>
     <string name="trace_browser_res_get_readable">Article extracted</string>
     <string name="trace_browser_res_get_text">Text read</string>
     <string name="trace_browser_res_find_elements">Elements found</string>
     <string name="trace_browser_res_click">Webpage clicked</string>
-    <string name="trace_browser_res_fill">Form filled</string>
     <string name="trace_browser_res_type">Content entered</string>
-    <string name="trace_browser_res_select_option">Option selected</string>
-    <string name="trace_browser_res_set_checked">Checkbox updated</string>
-    <string name="trace_browser_res_press_key">Key pressed</string>
     <string name="trace_browser_res_scroll">Webpage scrolled</string>
-    <string name="trace_browser_res_swipe">Webpage swiped</string>
     <string name="trace_browser_res_screenshot">Screenshot captured</string>
     <string name="trace_browser_res_get_page_info">Page info read</string>
     <string name="trace_browser_res_go_back">Went back</string>
     <string name="trace_browser_res_go_forward">Went forward</string>
     <string name="trace_browser_res_reload">Reloaded</string>
-    <string name="trace_browser_res_wait_for">Condition met</string>
     <string name="trace_browser_res_wait_for_selector">Target element appeared</string>
-    <string name="trace_browser_res_handle_dialog">Dialog handled</string>
-    <string name="trace_browser_res_set_viewport_mode">Viewport switched</string>
 
     <string name="trace_browser_title">\"%1$s\"</string>
     <string name="trace_browser_approx_chars">~%1$s</string>
@@ -226,6 +208,7 @@
     </plurals>
     <string name="trace_res_image_gen_done">Image generation completed</string>
     <string name="trace_res_done">Done</string>
+    <string name="trace_res_skipped_by_steering">Skipped after your follow-up</string>
     <string name="trace_res_failed">Failed</string>
     <string name="trace_res_saved">Saved</string>
     <string name="trace_res_deleted">Deleted</string>
@@ -767,6 +750,8 @@
     <string name="model_err_context_overflow">Model context exceeded the capacity limit.</string>
     <string name="model_err_http_400_details">Invalid model request parameters (HTTP 400; %1$s). Check the model configuration.</string>
     <string name="model_err_http_quota">Model API quota or billing limit reached (HTTP %1$d). Check your provider account.</string>
+    <string name="model_err_http_402">Model API balance or quota is insufficient (HTTP 402). Check your provider balance, or switch to a provider/key with balance.</string>
+    <string name="model_err_http_402_details">Model API balance or quota is insufficient (HTTP 402; provider said: %1$s). Check your provider balance, or switch to a provider/key with balance.</string>
     <string name="model_err_http_400">Invalid model request parameters (HTTP 400). Check the model configuration.</string>
     <string name="model_err_http_401">Model API authentication failed (HTTP 401). Check your API key.</string>
     <string name="model_err_http_403">Model API access denied (HTTP 403). Check your account and model permissions.</string>
@@ -796,10 +781,10 @@
     <string name="runtime_err_missing_input">Agent Runtime request is missing runId or user input</string>
     <string name="runtime_err_full_result_unavailable">Full run result is unavailable</string>
     <string name="runtime_err_read_image_failed">Agent Runtime could not read the image</string>
-    <string name="runtime_err_no_model_configured">Please configure an available model in Eta first</string>
+    <string name="runtime_err_no_model_configured">Please configure an available model in Next first</string>
     <string name="runtime_err_prepare_failed">Agent Runtime could not prepare the request</string>
     <string name="runtime_err_finished_recover">Task has finished; please restore the full result</string>
-    <string name="runtime_err_fgs_start_failed">Unable to start the background execution service; return to Eta and try again</string>
+    <string name="runtime_err_fgs_start_failed">Unable to start the background execution service; return to Next and try again</string>
     <string name="runtime_err_result_transfer_failed">Failed to transfer the full result. Saved history was not deleted; reopen the conversation to restore.</string>
     <string name="runtime_detail_gui_paused">Device control paused</string>
     <string name="runtime_err_rewrite_roleplay_only">Only character conversations can rewrite character replies</string>
@@ -824,4 +809,28 @@
     <string name="runtime_err_image_open_local">Unable to open local image</string>
     <string name="runtime_err_image_ref_unreadable">Image reference is unreadable</string>
     <string name="runtime_err_image_inline_unsupported">Unsupported inline image format</string>
+    <string name="trace_arg_image_search">Search images</string>
+    <string name="trace_res_image_search_failed">Image search failed</string>
+    <plurals name="trace_res_image_search_found">
+        <item quantity="one">Found %1$d image</item>
+        <item quantity="other">Found %1$d images</item>
+    </plurals>
+    <string name="trace_browser_act_snapshot">Scan page elements</string>
+    <string name="trace_browser_act_fill">Fill form</string>
+    <string name="trace_browser_act_select_option">Select option</string>
+    <string name="trace_browser_act_set_checked">Toggle checkbox</string>
+    <string name="trace_browser_act_press_key">Press key</string>
+    <string name="trace_browser_act_swipe">Swipe webpage</string>
+    <string name="trace_browser_act_wait_for">Wait for page state</string>
+    <string name="trace_browser_act_handle_dialog">Handle webpage dialog</string>
+    <string name="trace_browser_act_set_viewport_mode">Switch viewport mode</string>
+    <string name="trace_browser_res_snapshot">Page scanned</string>
+    <string name="trace_browser_res_fill">Form filled</string>
+    <string name="trace_browser_res_select_option">Option selected</string>
+    <string name="trace_browser_res_set_checked">Checkbox updated</string>
+    <string name="trace_browser_res_press_key">Key pressed</string>
+    <string name="trace_browser_res_swipe">Webpage swiped</string>
+    <string name="trace_browser_res_wait_for">Condition met</string>
+    <string name="trace_browser_res_handle_dialog">Dialog handled</string>
+    <string name="trace_browser_res_set_viewport_mode">Viewport switched</string>
 </resources>

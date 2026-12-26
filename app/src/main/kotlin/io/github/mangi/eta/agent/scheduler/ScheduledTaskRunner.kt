@@ -14,6 +14,7 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.readableMessage
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.model.ScheduledTask
@@ -30,6 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -124,7 +126,18 @@ internal object ScheduledTaskRunner {
     }
 
     /** 立即试跑（不修改原计划排期，也不受安静时段限制）。 */
-    suspend fun triggerManualRun(context: Context, taskId: String): ManualTriggerResult {
+    suspend fun triggerManualRun(context: Context, taskId: String): ManualTriggerResult =
+        triggerRun(context, taskId, ScheduledTaskTriggerSource.MANUAL)
+
+    /** 条件工作流事件触发（充电/通知）：与试跑同一执行路径，不推进排期。 */
+    suspend fun triggerEventRun(context: Context, taskId: String): ManualTriggerResult =
+        triggerRun(context, taskId, ScheduledTaskTriggerSource.EVENT)
+
+    private suspend fun triggerRun(
+        context: Context,
+        taskId: String,
+        triggerSource: ScheduledTaskTriggerSource,
+    ): ManualTriggerResult {
         val appContext = context.applicationContext
         val task = ScheduledTaskRepository.getTask(taskId, appContext)
             ?: return ManualTriggerResult.NotFound
@@ -134,7 +147,7 @@ internal object ScheduledTaskRunner {
         val launched = launchExecution(
             context = appContext,
             task = task,
-            triggerSource = ScheduledTaskTriggerSource.MANUAL,
+            triggerSource = triggerSource,
             scheduledForAt = null,
             advanceSchedule = false,
         )
@@ -191,7 +204,6 @@ internal object ScheduledTaskRunner {
         // 未开启「运行时显示进度通知」且设备具备免 FGS 后台网络豁免（电池无限制 / Root / 前台）时，
         // 跳过 AgentExecutionService，仅持有有界 WakeLock 与绑定服务，实现运行时 0 通知静默执行。
         val leaseId = "scheduled:$runId"
-        val executionJobHolder = arrayOfNulls<ActiveExecution>(1)
         val allowBoundFallback = RootAccess.isGranted
         val needForegroundLease = task.showRunningNotification || !canRunSilentlyWithoutForegroundService(context)
         if (needForegroundLease) {
@@ -220,8 +232,8 @@ internal object ScheduledTaskRunner {
         ) * 1000L
         val wakeLock = acquireBoundedWakeLock(context, timeoutMs + 30_000L)
 
-        val job = scope.launch {
-            val execution = executionJobHolder[0]
+        lateinit var active: ActiveExecution
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 executeInternal(
                     context = context,
@@ -232,14 +244,14 @@ internal object ScheduledTaskRunner {
                     startedAt = startedAt,
                     advanceSchedule = advanceSchedule,
                     timeoutMs = timeoutMs,
-                    execution = execution,
+                    execution = active,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Throwable) {
                 AndroidAgentLogger.warn("Scheduled task execution crashed: type=${failure.safeLogType()}")
                 val finishedAt = System.currentTimeMillis()
-                val reason = failure.message?.takeIf { it.isNotBlank() } ?: failure.javaClass.simpleName
+                val reason = failure.readableMessage("定时任务执行失败，请重试")
                 val failedRun = ScheduledTaskRun(
                     id = runId,
                     taskId = task.id,
@@ -267,14 +279,13 @@ internal object ScheduledTaskRunner {
                 }
             } finally {
                 ScheduledTaskRunReportRegistry.clear(runId)
-                activeByTaskId.remove(task.id)
+                activeByTaskId.remove(task.id, active)
                 publishActiveTasks()
                 if (needForegroundLease) AgentExecutionService.release(leaseId)
                 releaseWakeLockSafely(wakeLock)
             }
         }
-        val active = ActiveExecution(taskId = task.id, runId = runId, job = job)
-        executionJobHolder[0] = active
+        active = ActiveExecution(taskId = task.id, runId = runId, job = job)
         val previous = activeByTaskId.putIfAbsent(task.id, active)
         if (previous != null) {
             job.cancel()
@@ -283,6 +294,15 @@ internal object ScheduledTaskRunner {
             return false
         }
         publishActiveTasks()
+        if (advanceSchedule) {
+            ScheduledTaskRepository.advanceScheduleOnDispatch(
+                task = task,
+                scheduledForAt = scheduledForAt ?: startedAt,
+                nowMs = startedAt,
+                context = context,
+            )
+        }
+        job.start()
         return true
     }
 
@@ -528,7 +548,7 @@ internal object ScheduledTaskRunner {
         return applyTaskPolicyToModelConfig(
             base = base,
             task = task,
-            defaultReasoningEffort = Prefs.defaultReasoningEffort(),
+            globalThinkingEnabled = Prefs.isEnabled(Prefs.Keys.AGENT_THINKING_ENABLED),
             globalBrowserTools = Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS),
             globalTerminalTools = Prefs.isEnabled(Prefs.Keys.AGENT_TERMINAL_TOOLS),
             globalDeviceDirectTools = Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_DIRECT_TOOLS),
@@ -547,7 +567,7 @@ internal object ScheduledTaskRunner {
     internal fun applyTaskPolicyToModelConfig(
         base: AgentModelClient.ModelConfig,
         task: ScheduledTask,
-        defaultReasoningEffort: ReasoningEffort = Prefs.defaultReasoningEffort(),
+        globalThinkingEnabled: Boolean,
         globalBrowserTools: Boolean,
         globalTerminalTools: Boolean,
         globalDeviceDirectTools: Boolean,
@@ -555,11 +575,15 @@ internal object ScheduledTaskRunner {
         globalDeviceSensitiveActionTools: Boolean,
         globalSubagentTools: Boolean,
     ): AgentModelClient.ModelConfig {
-        val requestedEffort = task.resolvedReasoningEffort ?: defaultReasoningEffort
+        val explicitEffort = task.resolvedReasoningEffort
         val capabilities = base.reasoningCapabilities
         val effort = when {
-            capabilities != null -> capabilities.normalize(requestedEffort)
-            requestedEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
+            explicitEffort != null -> when {
+                capabilities != null -> capabilities.normalize(explicitEffort)
+                explicitEffort == ReasoningEffort.OFF -> ReasoningEffort.OFF
+                else -> base.effectiveReasoningEffort
+            }
+            !globalThinkingEnabled -> capabilities?.normalize(ReasoningEffort.OFF) ?: ReasoningEffort.OFF
             else -> base.effectiveReasoningEffort
         }
         return base.copy(

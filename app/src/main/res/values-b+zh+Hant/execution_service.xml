@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="execution_channel">任務執行</string>
-    <string name="execution_title">Eta 正在執行</string>
+    <string name="execution_completion_channel">任務完成</string>
+    <string name="execution_completion_title">任務已完成</string>
+    <string name="execution_completion_text">點按在 Next 中查看對應對話</string>
+    <string name="execution_title">Next 正在執行</string>
     <plurals name="execution_summary">
-        <item quantity="other">%1$d 項任務正在執行，可返回 Eta 查看進度</item>
+        <item quantity="other">%1$d 項任務正在執行，可返回 Next 查看進度</item>
     </plurals>
     <plurals name="execution_title_tasks">
         <item quantity="other">%1$d 項任務進行中</item>

@@ -1,8 +1,6 @@
 package io.github.mangi.eta.agent.voice.ui
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,6 +30,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.animation.MotionTokens
 import top.yukonga.miuix.kmp.basic.Text
 
 internal enum class EtaSpeechPhase { IDLE, STARTING, LISTENING, RECOGNIZING }
@@ -65,13 +64,13 @@ internal fun EtaSpeechFeedback(
 
     AnimatedVisibility(
         visible = !message.isNullOrBlank(),
-        enter = fadeIn(tween(180)) + expandVertically(
+        enter = fadeIn(MotionTokens.fast()) + expandVertically(
             expandFrom = Alignment.Bottom,
-            animationSpec = tween(220, easing = FastOutSlowInEasing),
+            animationSpec = MotionTokens.standard(),
         ),
-        exit = fadeOut(tween(120)) + shrinkVertically(
+        exit = fadeOut(MotionTokens.exit()) + shrinkVertically(
             shrinkTowards = Alignment.Bottom,
-            animationSpec = tween(160, easing = FastOutSlowInEasing),
+            animationSpec = MotionTokens.exit(),
         ),
     ) {
         Row(

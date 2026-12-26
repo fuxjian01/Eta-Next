@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nextai_pane_icon_title">品牌图标</string>
+    <string name="nextai_pane_icon_change">更换图标</string>
+    <string name="nextai_pane_icon_reset">恢复默认</string>
+    <string name="nextai_pane_icon_hint">双指捏合缩放，单指拖动位置</string>
+</resources>

@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +29,7 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.WebHttpMethod
 import io.github.mangi.eta.data.model.WebToolBackend
+import io.github.mangi.eta.ui.animation.MotionTokens
 import io.github.mangi.eta.ui.components.FooterHint
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.ScaffoldPage
@@ -33,19 +37,15 @@ import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.mangi.eta.ui.components.coui.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Error2
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import io.github.mangi.eta.ui.components.coui.GlassDropdownPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -75,7 +75,7 @@ internal fun WebToolsSettingsScreen(onBack: () -> Unit) {
                 SmallTitle(stringResource(R.string.web_tools_group_service))
                 Card(
                     modifier = Modifier
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 16.dp)
                         .padding(bottom = 12.dp),
                 ) {
                     val backdrop = currentGlassOverlayBackdrop()
@@ -133,7 +133,7 @@ private fun DeepSeekWebSection(store: WebToolsSettingsStore) {
     val settings = store.settings
     val credentials = store.credentials
     var advanced by rememberSaveable { mutableStateOf(false) }
-    val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f)
+    val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f, animationSpec = MotionTokens.fast(), label = "chevron_rotation")
     val linked = store.hasProviderDeepSeekKey && credentials.deepSeekApiKey.isBlank()
 
     Column {
@@ -156,7 +156,11 @@ private fun DeepSeekWebSection(store: WebToolsSettingsStore) {
                 chevronRotation = chevronRotation,
                 onClick = { advanced = !advanced },
             )
-            AnimatedVisibility(visible = advanced) {
+            AnimatedVisibility(
+                visible = advanced,
+                enter = MotionTokens.ExpandEnter,
+                exit = MotionTokens.CollapseExit,
+            ) {
                 WebToolsFieldColumn {
                     SettingsTextField(
                         label = "Base URL",
@@ -183,7 +187,7 @@ private fun CustomSearchSection(store: WebToolsSettingsStore) {
     val config = settings.customSearch
     val credentials = store.credentials
     var advanced by rememberSaveable { mutableStateOf(false) }
-    val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f)
+    val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f, animationSpec = MotionTokens.fast(), label = "chevron_rotation")
 
     Column {
         WebSectionGroup(title = stringResource(R.string.web_tools_group_custom_search)) {
@@ -217,7 +221,11 @@ private fun CustomSearchSection(store: WebToolsSettingsStore) {
                 chevronRotation = chevronRotation,
                 onClick = { advanced = !advanced },
             )
-            AnimatedVisibility(visible = advanced) {
+            AnimatedVisibility(
+                visible = advanced,
+                enter = MotionTokens.ExpandEnter,
+                exit = MotionTokens.CollapseExit,
+            ) {
                 WebToolsFieldColumn {
                     if (config.method == WebHttpMethod.POST) {
                         SettingsTextField(
@@ -278,7 +286,7 @@ private fun CustomFetchSection(store: WebToolsSettingsStore) {
     val config = settings.customFetch
     val credentials = store.credentials
     var advanced by rememberSaveable { mutableStateOf(false) }
-    val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f)
+    val chevronRotation by animateFloatAsState(if (advanced) 180f else 0f, animationSpec = MotionTokens.fast(), label = "chevron_rotation")
 
     Column {
         WebSectionGroup(title = stringResource(R.string.web_tools_group_custom_fetch)) {
@@ -312,7 +320,11 @@ private fun CustomFetchSection(store: WebToolsSettingsStore) {
                 chevronRotation = chevronRotation,
                 onClick = { advanced = !advanced },
             )
-            AnimatedVisibility(visible = advanced) {
+            AnimatedVisibility(
+                visible = advanced,
+                enter = MotionTokens.ExpandEnter,
+                exit = MotionTokens.CollapseExit,
+            ) {
                 WebToolsFieldColumn {
                     if (config.method == WebHttpMethod.POST) {
                         SettingsTextField(
@@ -361,7 +373,7 @@ private fun WebSectionGroup(
     SmallTitle(title)
     Card(
         modifier = Modifier
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 16.dp)
             .padding(bottom = 12.dp),
     ) {
         content()
@@ -377,9 +389,10 @@ private fun ExpandableHeaderRow(
 ) {
     BasicComponent(
         title = title,
+        summary = "点开查看详情",
         endActions = {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                imageVector = Icons.Rounded.ExpandMore,
                 contentDescription = stringResource(
                     if (expanded) R.string.speech_collapse else R.string.speech_expand,
                 ),
@@ -415,7 +428,7 @@ private fun WebToolsNote(text: String, modifier: Modifier = Modifier) {
 @Composable
 private fun WebToolsLoadingState(failure: String?) {
     if (failure != null) {
-        ListEmptyState(title = failure, icon = MiuixIcons.Symbol.Error2)
+        ListEmptyState(title = failure, icon = Icons.Rounded.ErrorOutline)
     } else {
         Box(
             modifier = Modifier
@@ -442,7 +455,7 @@ private fun WebToolsSaveBlock(store: WebToolsSettingsStore) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 16.dp)
             .padding(top = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

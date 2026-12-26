@@ -5,69 +5,91 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 声明给主 Agent 的同构 `subagent` 委派工具 Schema。
- *
- * 不预设硬编码职业角色，通过 `readonly` 与 `fork` 两个正交原语控制副作用边界与上下文继承，
- * 使主会话与子分身共享一致的系统提示与工具前缀缓存。
+ * 声明给主 Agent 的 `subagent` 与 `subagent_profile` 工具 Schema。
  */
 internal object AgentSubagentToolCatalog {
     const val TOOL_NAME = "subagent"
-    /** 保留历史工具名常量仅用于旧会话日志摘要兼容渲染，不再向模型发布该工具。 */
-    const val LEGACY_PROFILE_TOOL_NAME = "subagent_profile"
+    const val PROFILE_TOOL_NAME = "subagent_profile"
 
-    val names = setOf(TOOL_NAME)
+    val names = setOf(TOOL_NAME, PROFILE_TOOL_NAME)
 
-    fun appendSchemas(tools: JSONArray) {
-        tools.put(schema())
+    fun appendSchemas(
+        tools: JSONArray,
+        profiles: List<SubagentProfile> = SubagentProfileCatalog.listAll(),
+    ) {
+        tools.put(schema(profiles))
+        tools.put(profileToolSchema())
     }
 
-    fun schema(): JSONObject {
-        val description = "派发独立子智能体执行聚焦子任务并返回汇总结果，将冗长的中间工具输出隔离在子上下文之外。" +
-            "互不依赖的多个子任务可在同一轮并行调用。readonly=true 启用只读沙箱，适合多源检索与取证；" +
-            "fork=true 继承当前会话已完成轮次并复用前缀缓存，fork=false 以干净上下文启动。"
+    fun schema(
+        profiles: List<SubagentProfile> = SubagentProfileCatalog.listAll(),
+    ): JSONObject {
+        val profileLines = profiles.joinToString("\n") { profile ->
+            val tag = if (profile.builtin) "" else " [custom]"
+            "- ${profile.name}$tag: ${profile.whenToUse} (Tools: ${profile.toolHighlights.joinToString(", ")})"
+        }
+        val description = buildString {
+            append("Launch a subagent in an isolated context to handle an autonomous subtask and return a concise summary. ")
+            append("Delegate on your own initiative for long tasks that split into independent directions (multiple files/modules, multi-source research, slow searches with bulky intermediate output) — no need to ask the user first. ")
+            append("Do not delegate simple single-step work, strongly sequential steps, or decisions that need user confirmation. ")
+            append("Use a preset type below or spawn a specialized ephemeral subagent without saving it to disk. ")
+            append("Issue multiple `subagent` calls in the same turn to run them in parallel (usually 2-3): the runtime runs at most ${SubagentDispatchPolicy.MAX_PARALLEL} concurrently (extras queue visibly) and accepts at most ${SubagentDispatchPolicy.MAX_PER_BATCH} per turn (extras are rejected with a retry hint). ")
+            append("One subagent failure never cancels the others; on ok=false check partial_output/resume_hint and retry only that one (retryable=true) at most once, or finish it yourself. ")
+            append("Before summarizing a batch, verify each result against the attached batch_acceptance note and flag conflicting conclusions instead of merging them silently.\n\n")
+            append("Writing the prompt:\n")
+            append("- A fresh subagent starts with zero conversation history. State the goal clearly and include any known file paths, time ranges, package names, or constraints.\n")
+            append("- Prefer resuming an existing subagent (pass its `resume` id) when continuing earlier work so it retains its prior context.\n")
+            append("- For ad-hoc specialized roles (e.g. `bill-analyzer`, `log-auditor`, `schedule-checker`), pass the role name in `subagent_type` and optionally specify `role` or `tools` — it runs immediately as an ephemeral subagent.\n")
+            append("- The subagent's output is only returned to you; summarize relevant findings for the user in your own reply.\n\n")
+            append("Preset agent types (or pass any custom kebab-case `subagent_type` for an ephemeral subagent):\n")
+            append(profileLines)
+        }
         val properties = JSONObject()
+            .put(
+                "prompt",
+                JSONObject()
+                    .put("type", "string")
+                    .put("minLength", 1)
+                    .put("maxLength", 16_000)
+                    .put("description", "Complete task instructions and necessary context for the subagent."),
+            )
             .put(
                 "description",
                 JSONObject()
                     .put("type", "string")
                     .put("minLength", 1)
                     .put("maxLength", 120)
-                    .put("description", "展示在时间线上的简短任务标题（3–8 字，使用用户语言）。"),
+                    .put("description", "Short task label (3-5 words) displayed in the timeline UI."),
             )
             .put(
-                "name",
+                "subagent_type",
                 JSONObject()
                     .put("type", "string")
-                    .put("maxLength", 32)
+                    .put("maxLength", 48)
                     .put(
                         "description",
-                        "可选的语义化短名，在当前会话内唯一：1–32 位小写字母、数字或连字符，以小写字母开头（如 \"crash-log\"、\"ui-fixer\"），不能为 \"lead\"；省略时默认 \"agent-1\"、\"agent-2\"。",
+                        "Preset type (one of the preset agent types listed in the tool description, or a saved custom profile) OR any ad-hoc kebab-case role name (e.g. \"bill-analyzer\", \"apk-inspector\") to spawn an ephemeral specialized subagent on the fly. Defaults to \"explore\" when omitted. Do not set when `resume` is provided.",
                     ),
             )
             .put(
-                "prompt",
+                "role",
                 JSONObject()
                     .put("type", "string")
-                    .put("minLength", 1)
-                    .put("maxLength", 24_000)
-                    .put("description", "交给子智能体的任务指令：fork=false 时写清目标、路径、范围与验收标准；fork=true 或使用 resume 时只写增量指令。"),
-            )
-            .put(
-                "readonly",
-                JSONObject()
-                    .put("type", "boolean")
+                    .put("maxLength", 2_000)
                     .put(
                         "description",
-                        "可选（默认 false）。设为 true 启用执行器级只读沙箱，阻止文件写入、终端执行、设备修改与屏幕手势，适合纯调研与取证。",
+                        "Optional system role or persona instructions for an ad-hoc ephemeral subagent (only used for this subagent instance, not saved to disk).",
                     ),
             )
             .put(
-                "fork",
+                "tools",
                 JSONObject()
-                    .put("type", "boolean")
+                    .put("type", "array")
+                    .put("items", JSONObject().put("type", "string").put("maxLength", 80))
+                    .put("maxItems", 48)
                     .put(
                         "description",
-                        "可选（默认 false）。设为 true 时继承当前会话截至本轮前已完成的全部轮次并复用缓存；不可与 resume 同时使用。",
+                        "Optional tool allowlist for an ad-hoc subagent (e.g. [\"summarize_bills\", \"search_bills\"]). For built-in presets, this only narrows allowed tools. Omit to use the preset's tools or all non-GUI read/file/terminal/MCP tools (device-state write tools require explicit naming).",
                     ),
             )
             .put(
@@ -77,17 +99,82 @@ internal object AgentSubagentToolCatalog {
                     .put("maxLength", 64)
                     .put(
                         "description",
-                        "可选，传入当前会话先前返回的 subagent_id（如 \"crash-log\" 或 \"agent-1\"）以续接其上下文。",
+                        "Optional subagent_id from a previous `subagent` result in this conversation to continue its existing context.",
                     ),
             )
         val parameters = JSONObject()
             .put("type", "object")
             .put("properties", properties)
-            .put("required", JSONArray(listOf("description", "prompt")))
+            .put("required", JSONArray(listOf("prompt", "description")))
             .put("additionalProperties", false)
         return AgentToolSchema.function(
             name = TOOL_NAME,
             description = description,
+            parameters = parameters,
+        )
+    }
+
+    fun profileToolSchema(): JSONObject {
+        val properties = JSONObject()
+            .put(
+                "action",
+                JSONObject()
+                    .put("type", "string")
+                    .put("enum", JSONArray(listOf("list", "get", "save", "delete")))
+                    .put("description", "Action to perform: list all subagent profiles, get one profile's details, save (create/update) a custom subagent profile in `agents/<name>.md`, or delete a custom profile."),
+            )
+            .put(
+                "name",
+                JSONObject()
+                    .put("type", "string")
+                    .put("maxLength", 48)
+                    .put("description", "Subagent profile name in kebab-case (e.g. \"bill-analyzer\", \"log-auditor\"). Required for get, save, and delete."),
+            )
+            .put(
+                "description",
+                JSONObject()
+                    .put("type", "string")
+                    .put("maxLength", 240)
+                    .put("description", "Required for save: concise one-line summary of what this custom subagent does."),
+            )
+            .put(
+                "when_to_use",
+                JSONObject()
+                    .put("type", "string")
+                    .put("maxLength", 500)
+                    .put("description", "Optional for save: guidance on when the main agent should delegate to this subagent."),
+            )
+            .put(
+                "tools",
+                JSONObject()
+                    .put("type", "array")
+                    .put("items", JSONObject().put("type", "string").put("maxLength", 80))
+                    .put("maxItems", 64)
+                    .put("description", "Optional for save: list of allowed tool names for this subagent (e.g. [\"summarize_bills\", \"search_bills\", \"search_personal_orders\"]). Omit or pass [\"*\"] to allow all non-GUI tools."),
+            )
+            .put(
+                "disallowed_tools",
+                JSONObject()
+                    .put("type", "array")
+                    .put("items", JSONObject().put("type", "string").put("maxLength", 80))
+                    .put("maxItems", 64)
+                    .put("description", "Optional for save: list of tool names to explicitly disallow."),
+            )
+            .put(
+                "prompt",
+                JSONObject()
+                    .put("type", "string")
+                    .put("maxLength", 16_000)
+                    .put("description", "Required for save: system instructions / role prompt for the custom subagent."),
+            )
+        val parameters = JSONObject()
+            .put("type", "object")
+            .put("properties", properties)
+            .put("required", JSONArray(listOf("action")))
+            .put("additionalProperties", false)
+        return AgentToolSchema.function(
+            name = PROFILE_TOOL_NAME,
+            description = "Manage persistent reusable Subagent templates (`agents/<name>.md`). ONLY call `save` or `delete` when the user explicitly asks to save a reusable custom Subagent template for future sessions. For spawning specialized subagents to do work during a conversation, call `subagent` directly with an ad-hoc `subagent_type` and `role` without saving a profile.",
             parameters = parameters,
         )
     }

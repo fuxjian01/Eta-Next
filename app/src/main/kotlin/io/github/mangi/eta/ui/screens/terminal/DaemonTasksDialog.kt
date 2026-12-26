@@ -10,6 +10,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Article
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,22 +22,22 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.state.DaemonTaskUi
 import io.github.mangi.eta.ui.state.displayName
 import io.github.mangi.eta.ui.components.EtaMonospace
+import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.components.nextai.NextAiCrossfade
+import io.github.mangi.eta.ui.components.nextai.NextAiExpand
+import io.github.mangi.eta.ui.components.nextai.NextAiLoadingState
+import io.github.mangi.eta.ui.components.nextai.nextaiAnimateItem
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassDialog
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Document
-import top.yukonga.miuix.kmp.icon.symbol.Prohibit
 import top.yukonga.miuix.kmp.squircle.squircleBackground
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -53,19 +56,13 @@ internal fun DaemonTasksDialog(
         onDismissRequest = onDismiss,
     ) {
         if (tasks.isEmpty()) {
-            Text(
-                text = stringResource(R.string.terminal_daemon_empty),
-                style = MiuixTheme.textStyles.footnote1,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(vertical = 24.dp),
-            )
+            ListEmptyState(title = stringResource(R.string.terminal_daemon_empty))
         } else {
             LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
                 items(items = tasks, key = { it.id }) { task ->
-                    DaemonTaskRow(task = task, onStop = onStop, onLoadLogs = onLoadLogs)
+                    Box(modifier = nextaiAnimateItem()) {
+                        DaemonTaskRow(task = task, onStop = onStop, onLoadLogs = onLoadLogs)
+                    }
                 }
             }
         }
@@ -111,7 +108,7 @@ private fun DaemonTaskRow(
                 )
             }
             RowIconAction(
-                icon = MiuixIcons.Symbol.Document,
+                icon = Icons.AutoMirrored.Rounded.Article,
                 contentDescription = stringResource(
                     if (logsExpanded) R.string.terminal_daemon_hide_logs else R.string.terminal_daemon_view_logs,
                 ),
@@ -125,14 +122,14 @@ private fun DaemonTaskRow(
             )
             if (task.running) {
                 RowIconAction(
-                    icon = MiuixIcons.Symbol.Prohibit,
+                    icon = Icons.Rounded.Stop,
                     contentDescription = stringResource(R.string.terminal_stop),
                     tint = colors.error,
                     onClick = { onStop(task.id) },
                 )
             }
         }
-        if (logsExpanded) {
+        NextAiExpand(visible = logsExpanded) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -142,14 +139,16 @@ private fun DaemonTaskRow(
                     .verticalScroll(rememberScrollState())
                     .padding(10.dp),
             ) {
-                if (logs == null) {
-                    InfiniteProgressIndicator(size = 14.dp)
-                } else {
-                    Text(
-                        text = logs.orEmpty(),
-                        style = MiuixTheme.textStyles.footnote2.copy(fontFamily = EtaMonospace),
-                        color = colors.onSurface.copy(alpha = 0.86f),
-                    )
+                NextAiCrossfade(state = logs) { loaded ->
+                    if (loaded == null) {
+                        NextAiLoadingState(text = stringResource(R.string.next_state_loading))
+                    } else {
+                        Text(
+                            text = loaded,
+                            style = MiuixTheme.textStyles.footnote2.copy(fontFamily = EtaMonospace),
+                            color = colors.onSurface.copy(alpha = 0.86f),
+                        )
+                    }
                 }
             }
         }
@@ -160,7 +159,7 @@ private fun DaemonTaskRow(
 private fun daemonStatusColor(task: DaemonTaskUi) = when {
     task.running -> StatusSuccess
     task.status == "failed" || task.status == "timed_out" -> MiuixTheme.colorScheme.error
-    else -> MiuixTheme.colorScheme.onSurfaceVariantActions
+    else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.5f)
 }
 
 @Composable

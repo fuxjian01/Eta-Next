@@ -25,6 +25,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import io.github.mangi.eta.ui.app.TerminalSessionLease
 
 @Immutable
@@ -39,6 +41,25 @@ internal data class TerminalBlockUi(
     val truncated: Boolean = false,
     val revision: Long = 0L,
 )
+
+internal fun appendTerminalBlockOutput(block: TerminalBlockUi, chunk: String, maxChars: Int): TerminalBlockUi {
+    val combined = block.output + chunk
+    if (combined.length <= maxChars) return block.copy(output = combined, revision = block.revision + 1)
+    var start = combined.length - maxChars
+    if (start < combined.length && combined[start].isLowSurrogate()) start++
+    val nl = combined.indexOf('\n', start)
+    if (nl in start until combined.length - 1) start = nl + 1
+    var tail = combined.substring(start)
+    val esc = tail.lastIndexOf('\u001B')
+    if (esc >= 0) {
+        val m = tail.indexOf('m', esc)
+        if (m in esc..(esc + 12).coerceAtMost(tail.length - 1) && tail.substring(esc + 1, m).all { it.isDigit() || it == ';' || it == '[' }) tail = tail.substring(m + 1)
+    } else if (tail.isNotEmpty() && tail[0].let { it.isDigit() || it == ';' }) {
+        val m = tail.indexOf('m')
+        if (m in 1..12 && tail.substring(0, m).all { it.isDigit() || it == ';' }) tail = tail.substring(m + 1)
+    }
+    return block.copy(output = tail, truncated = true, revision = block.revision + 1)
+}
 
 @Immutable
 internal data class DaemonTaskUi(
@@ -87,7 +108,7 @@ internal class UserTerminalStore(
     context: Context,
     private val scope: CoroutineScope,
 ) {
-    internal companion object {
+    private companion object {
         const val MAX_BLOCKS = 200
         const val MAX_BLOCK_OUTPUT_CHARS = 64_000
         const val FLUSH_INTERVAL_MS = 120L
@@ -118,20 +139,9 @@ internal class UserTerminalStore(
         },
         linuxSharedMountsProvider = { SharedFolderMounts.current() },
     )
-    private val initialLinuxEnvironment =
-        LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
-
-    private val _uiState = MutableStateFlow(
-        UserTerminalUiState(
-            environment = if (isReady(initialLinuxEnvironment)) {
-                initialLinuxEnvironment
-            } else {
-                TerminalEnvironment.ANDROID
-            },
-            linuxEnvironment = initialLinuxEnvironment,
-            linuxReady = isReady(initialLinuxEnvironment),
-        )
-    )
+    private val linuxRefreshMutex = Mutex()
+    private var linuxEnvironmentInitialized = false
+    private val _uiState = MutableStateFlow(UserTerminalUiState())
     val uiState: StateFlow<UserTerminalUiState> = _uiState.asStateFlow()
 
     private var blockId = 0L
@@ -141,16 +151,24 @@ internal class UserTerminalStore(
     private val sessionBlocks = mutableMapOf<String, List<TerminalBlockUi>>()
     private val sessionBuffers = mutableMapOf<String, SessionOutput>()
 
-    fun refreshLinuxReady() {
-        val selected = LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
-        val ready = isReady(selected)
+    /** 首次进入终端前等待真实环境；后续刷新不改变用户已经选择的 Android 环境。 */
+    suspend fun refreshLinuxReady() = linuxRefreshMutex.withLock {
+        val (selected, ready) = withContext(Dispatchers.IO) {
+            val environment = LinuxEnvironmentSettingsRepository.current(appContext).terminalEnvironment
+            environment to isReady(environment)
+        }
         _uiState.update {
             it.copy(
                 linuxEnvironment = selected,
-                environment = if (it.environment.isLinux) selected else it.environment,
+                environment = when {
+                    !linuxEnvironmentInitialized -> if (ready) selected else TerminalEnvironment.ANDROID
+                    it.environment.isLinux -> selected
+                    else -> it.environment
+                },
                 linuxReady = ready,
             )
         }
+        linuxEnvironmentInitialized = true
     }
 
     fun refreshDaemonTasks() {
@@ -310,7 +328,7 @@ internal class UserTerminalStore(
         updateSessionBlocks(sessionId) { blocks ->
             blocks.map { block ->
                 if (block.running) {
-                    appendTerminalBlockOutput(block, "\u001B[2m" + text + "\u001B[0m\n")
+                    block.copy(output = block.output + "\u001B[2m" + text + "\u001B[0m\n")
                 } else {
                     block
                 }
@@ -326,9 +344,9 @@ internal class UserTerminalStore(
     }
 
     /** 切换环境 tab：只改目标环境；有该环境的存活会话则切过去，否则进入空态待新建。 */
-    fun switchEnvironment(environment: TerminalEnvironment) {
+    suspend fun switchEnvironment(environment: TerminalEnvironment) = linuxRefreshMutex.withLock {
         val state = _uiState.value
-        if (state.environment == environment && state.activeSessionId != null) return
+        if (state.environment == environment && state.activeSessionId != null) return@withLock
         val target = projectTarget
         val reusable = state.sessions.lastOrNull {
             it.environment == environment && it.alive && (target == null || it.projectId == target.projectId)
@@ -336,10 +354,11 @@ internal class UserTerminalStore(
         if (reusable != null) {
             switchSession(reusable.id)
         } else {
+            val ready = withContext(Dispatchers.IO) { isReady(environment) }
             _uiState.update {
                 it.copy(
                     environment = environment,
-                    linuxReady = isReady(environment),
+                    linuxReady = ready,
                     activeSessionId = null,
                     blocks = emptyList(),
                     cwd = "",
@@ -521,7 +540,7 @@ internal class UserTerminalStore(
                 if (block.id != blockId) {
                     block
                 } else {
-                    appendTerminalBlockOutput(block, chunk)
+                    appendTerminalBlockOutput(block, chunk, MAX_BLOCK_OUTPUT_CHARS)
                 }
             }
         }
@@ -621,61 +640,3 @@ internal val TerminalEnvironment.displayName: String
         TerminalEnvironment.ALPINE -> "Alpine"
         TerminalEnvironment.DEBIAN -> "Debian"
     }
-
-/**
- * 向块输出追加分片并推进版本号：超过字符上限时丢弃较早的头部、保留尾部最新输出，
- * 避免长日志在 64,000 字符后停滞。切分优先落在换行边界，否则避开代理对和 ANSI CSI 序列中间。
- */
-internal fun appendTerminalBlockOutput(
-    block: TerminalBlockUi,
-    chunk: String,
-    maxChars: Int = UserTerminalStore.MAX_BLOCK_OUTPUT_CHARS,
-): TerminalBlockUi {
-    if (chunk.isEmpty()) return block
-    require(maxChars > 0) { "maxChars 必须为正" }
-    val combined = block.output + chunk
-    if (combined.length <= maxChars) {
-        return block.copy(
-            output = combined,
-            revision = block.revision + 1,
-        )
-    }
-    var start = combined.length - maxChars
-    if (start > 0 && combined[start - 1] != '\n') {
-        val nextNewline = combined.indexOf('\n', start)
-        val maxLineAlignSkip = minOf(maxChars / 2, 1024)
-        if (nextNewline in start until (combined.length - 1) && (nextNewline - start) <= maxLineAlignSkip) {
-            start = nextNewline + 1
-        }
-    }
-    start = advancePastSplitAnsiCsi(combined, start)
-    if (start < combined.length - 1 && combined[start].isLowSurrogate()) {
-        start++
-    }
-    return block.copy(
-        output = combined.substring(start),
-        truncated = true,
-        revision = block.revision + 1,
-    )
-}
-
-/** 截断点恰好落在 ESC [ ... <final> 中间时，前进到该控制序列之后，避免残留可见的 `[31m` 片段。 */
-private fun advancePastSplitAnsiCsi(text: String, start: Int): Int {
-    if (start <= 0 || start >= text.length) return start
-    val scanLimit = (start - 32).coerceAtLeast(0)
-    for (index in (start - 1) downTo scanLimit) {
-        val ch = text[index]
-        if (ch == '\u001B' && index + 1 < text.length && text[index + 1] == '[') {
-            var end = index + 2
-            while (end < text.length && text[end] !in '@'..'~') end++
-            return if (end < text.length && end >= start) end + 1 else start
-        }
-        if (ch == '[' && index > 0 && text[index - 1] == '\u001B') {
-            var end = index + 1
-            while (end < text.length && text[end] !in '@'..'~') end++
-            return if (end < text.length && end >= start) end + 1 else start
-        }
-        if (ch !in '0'..'?' && ch !in ' '..'/') return start
-    }
-    return start
-}

@@ -1,34 +1,30 @@
 package io.github.mangi.eta.agent.model.provider.anthropic
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.AgentAssistantBlock
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.ProviderReplayOrigin
-import io.github.mangi.eta.agent.model.ProviderReplayState
+import io.github.mangi.eta.agent.model.AgentConversationCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.AssistantStopReason
-import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.readProviderSse
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.runtime.AgentTokenUsage
 import io.github.mangi.eta.core.AppStrings
 import java.io.InputStream
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal object AnthropicMessagesStream {
     fun read(
         stream: InputStream?,
         runController: AgentRunController,
-        origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.ANTHROPIC_MESSAGES),
         requireThinkingSignature: Boolean = true,
         onEvent: (ProviderEvent) -> Unit,
-    ): AgentMessage.Assistant {
+    ): JSONObject {
         if (stream == null) {
             error(AppStrings.get(R.string.provider_err_no_response_stream, "Anthropic 未返回响应流"))
         }
-
+        val content = StringBuilder()
+        val reasoning = StringBuilder()
         val blocks = linkedMapOf<Int, AnthropicBlock>()
         var sawMessageStop = false
         var finishReason: String? = null
@@ -42,6 +38,8 @@ internal object AnthropicMessagesStream {
                 event = event,
                 payload = payload,
                 blocks = blocks,
+                content = content,
+                reasoning = reasoning,
                 onEvent = onEvent,
             )
             if (result.messageStop) sawMessageStop = true
@@ -62,11 +60,10 @@ internal object AnthropicMessagesStream {
                 AppStrings.get(R.string.provider_err_anthropic_block_not_ended, "Anthropic SSE 内容块未正常结束"),
             )
         }
-        val toolCallBlocks = blocks.values
+        val toolCalls = blocks.values
             .filter { it.type == "tool_use" && it.name.isNotBlank() }
             .sortedBy { it.index }
-        if (requireThinkingSignature &&
-            toolCallBlocks.isNotEmpty() &&
+        if (requireThinkingSignature && toolCalls.isNotEmpty() &&
             blocks.values.any { it.type == "thinking" && it.signature.isEmpty() }
         ) {
             throw AgentModelFailure.incompleteStream(
@@ -74,64 +71,45 @@ internal object AnthropicMessagesStream {
             )
         }
 
-        val resolvedToolIds = toolCallBlocks.mapIndexed { position, block ->
-            block.index to block.id.ifBlank { "tool_call_$position" }
-        }.toMap()
-
-        val orderedBlocks = blocks.values.sortedBy { it.index }.mapNotNull { block ->
-            when (block.type) {
-                "text" -> AgentAssistantBlock.Text(text = block.text.toString())
-                "thinking" -> AgentAssistantBlock.Thinking(
-                    thinking = block.thinking.toString(),
-                    signature = block.signature.toString().takeIf { it.isNotEmpty() },
-                )
-                "redacted_thinking" -> AgentAssistantBlock.Thinking(
-                    thinking = "",
-                    signature = block.redactedData,
-                    redacted = true,
-                )
-                "tool_use" -> if (block.name.isBlank()) {
-                    null
-                } else {
-                    AgentAssistantBlock.ToolCall(
-                        id = resolvedToolIds.getValue(block.index),
-                        name = block.name,
-                        argumentsJson = block.arguments.toString().ifBlank { "{}" },
+        return JSONObject()
+            .put("role", "assistant")
+            .put("content", content.toString())
+            .put("reasoning_content", reasoning.toString())
+            .put("finish_reason", finishReason.orEmpty())
+            .also { message ->
+                usage?.let { message.put("usage", it.toJson()) }
+                stopDetails?.let { message.put("stop_details", it) }
+                if (toolCalls.isNotEmpty()) {
+                    val toolCallIds = toolCalls.mapIndexed { position, block ->
+                        block.index to block.id.ifBlank { "tool_call_$position" }
+                    }.toMap()
+                    message.put(
+                        "tool_calls",
+                        JSONArray().also { array ->
+                            toolCalls.forEachIndexed { position, block ->
+                                array.put(block.toToolCallJson(position))
+                            }
+                        }
+                    )
+                    AnthropicEphemeralState.attachContentBlocks(
+                        message,
+                        JSONArray().also { array ->
+                            blocks.values.sortedBy { it.index }
+                                .mapNotNull { block -> block.toContentBlockJson(toolCallIds[block.index]) }
+                                .forEach(array::put)
+                        },
                     )
                 }
-                else -> null
             }
-        }
-
-        val hasSignedOrRedactedThinking = orderedBlocks.any { block ->
-            block is AgentAssistantBlock.Thinking && (block.redacted || !block.signature.isNullOrEmpty())
-        }
-        val explanation = stopDetails
-            ?.let { details -> details.optString("explanation").takeUnless { details.isNull("explanation") } }
-            ?.trim()
-            ?.takeIf { it.isNotEmpty() }
-
-        return AgentMessage.Assistant(
-            blocks = orderedBlocks,
-            stopReason = AssistantStopReason.fromWireValue(finishReason),
-            rawStopReason = finishReason.orEmpty(),
-            refusalExplanation = explanation,
-            replayState = if (toolCallBlocks.isNotEmpty() || hasSignedOrRedactedThinking) {
-                ProviderReplayState.AnthropicSignedTurn(
-                    origin = origin,
-                    hasToolCalls = toolCallBlocks.isNotEmpty(),
-                )
-            } else {
-                null
-            },
-        )
     }
 
     private fun processEvent(
         event: String,
         payload: String,
         blocks: MutableMap<Int, AnthropicBlock>,
-        onEvent: (ProviderEvent) -> Unit,
+        content: StringBuilder,
+        reasoning: StringBuilder,
+        onEvent: (ProviderEvent) -> Unit
     ): EventResult {
         if (payload == "[DONE]") return EventResult(messageStop = true)
         val json = JSONObject(payload)
@@ -142,10 +120,12 @@ internal object AnthropicMessagesStream {
             val kind = when (block.type) {
                 "text" -> {
                     block.text.append(text)
+                    content.append(text)
                     AssistantBlockKind.TEXT
                 }
                 "thinking" -> {
                     block.thinking.append(text)
+                    reasoning.append(text)
                     AssistantBlockKind.THINKING
                 }
                 else -> return
@@ -158,7 +138,9 @@ internal object AnthropicMessagesStream {
                 json.optJSONObject("error") ?: JSONObject(),
                 AppStrings.get(R.string.provider_err_anthropic_sse_error, "Anthropic SSE 返回错误"),
             )
-            "message_start" -> EventResult(usage = parseUsage(json.optJSONObject("message")?.optJSONObject("usage")))
+            "message_start" -> {
+                EventResult(usage = parseUsage(json.optJSONObject("message")?.optJSONObject("usage")))
+            }
             "content_block_start" -> {
                 val index = json.optInt("index")
                 val block = json.optJSONObject("content_block") ?: JSONObject()
@@ -167,7 +149,7 @@ internal object AnthropicMessagesStream {
                     type = block.optString("type"),
                     id = block.optString("id"),
                     name = block.optString("name"),
-                    redactedData = block.optString("data"),
+                    initialContent = JSONObject(block.toString()),
                     signature = StringBuilder(block.optString("signature")),
                 )
                 block.optJSONObject("input")
@@ -189,7 +171,7 @@ internal object AnthropicMessagesStream {
                             index = index,
                             blockId = item.id.ifBlank { null },
                             name = item.name.ifBlank { null },
-                        ),
+                        )
                     )
                 }
                 EventResult()
@@ -219,7 +201,7 @@ internal object AnthropicMessagesStream {
                                     kind = AssistantBlockKind.TOOL_CALL,
                                     index = index,
                                     delta = partial,
-                                ),
+                                )
                             )
                         }
                     }
@@ -244,7 +226,7 @@ internal object AnthropicMessagesStream {
                         blockId = block.id.ifBlank { null },
                         name = block.name.ifBlank { null },
                         content = block.content(),
-                    ),
+                    )
                 )
                 EventResult()
             }
@@ -253,7 +235,7 @@ internal object AnthropicMessagesStream {
                 EventResult(
                     finishReason = delta?.optString("stop_reason")?.takeIf { it.isNotBlank() },
                     stopDetails = delta?.optJSONObject("stop_details"),
-                    usage = parseUsage(json.optJSONObject("usage")),
+                    usage = parseUsage(json.optJSONObject("usage"))
                 )
             }
             "message_stop" -> EventResult(messageStop = true)
@@ -266,12 +248,12 @@ internal object AnthropicMessagesStream {
         var type: String = "",
         var id: String = "",
         var name: String = "",
-        var redactedData: String = "",
         var stopped: Boolean = false,
+        val initialContent: JSONObject = JSONObject(),
         val signature: StringBuilder = StringBuilder(),
         val text: StringBuilder = StringBuilder(),
         val thinking: StringBuilder = StringBuilder(),
-        val arguments: StringBuilder = StringBuilder(),
+        val arguments: StringBuilder = StringBuilder()
     ) {
         fun content(): String =
             when (type) {
@@ -279,6 +261,33 @@ internal object AnthropicMessagesStream {
                 "thinking" -> thinking.toString()
                 else -> arguments.toString()
             }
+
+        fun toContentBlockJson(toolCallId: String?): JSONObject? = when (type) {
+            "text" -> JSONObject(initialContent.toString()).put("text", text.toString())
+            "thinking" -> JSONObject(initialContent.toString())
+                .put("thinking", thinking.toString())
+                .also { content ->
+                    if (signature.isNotEmpty()) content.put("signature", signature.toString())
+                    else content.remove("signature")
+                }
+            "redacted_thinking" -> JSONObject(initialContent.toString())
+            "tool_use" -> JSONObject(initialContent.toString())
+                .put("id", toolCallId ?: id)
+                .put("name", name)
+                .put("input", parseJsonObject(arguments.toString()))
+            else -> null
+        }
+
+        fun toToolCallJson(position: Int): JSONObject =
+            JSONObject()
+                .put("id", id.ifBlank { "tool_call_$position" })
+                .put("type", "function")
+                .put(
+                    "function",
+                    JSONObject()
+                        .put("name", name)
+                        .put("arguments", arguments.toString().ifBlank { "{}" })
+                )
     }
 
     private data class EventResult(
@@ -297,13 +306,12 @@ internal object AnthropicMessagesStream {
         val input = usage.firstInt("input_tokens")
         val cacheRead = usage.firstInt("cache_read_input_tokens")
         val cacheWrite = usage.firstInt("cache_creation_input_tokens")
-        val thinkingTokens = usage.firstInt("thinking_output_tokens")
-            ?: usage.optJSONObject("output_tokens_details")?.firstInt("thinking_tokens")
         return AgentTokenUsage(
             contextTokens = input?.let { it + (cacheRead ?: 0) + (cacheWrite ?: 0) },
             inputTokens = input,
             outputTokens = usage.firstInt("output_tokens"),
-            reasoningTokens = thinkingTokens,
+            reasoningTokens = usage.firstInt("thinking_output_tokens")
+                ?: usage.optJSONObject("output_tokens_details")?.firstInt("thinking_tokens"),
             cachedTokens = cacheRead,
             cacheWriteTokens = cacheWrite,
         ).takeUnless { it.isEmpty }
@@ -322,6 +330,9 @@ internal object AnthropicMessagesStream {
         cacheWriteTokens = later.cacheWriteTokens ?: cacheWriteTokens,
     )
 
+    private fun parseJsonObject(raw: String): JSONObject =
+        runCatching { JSONObject(raw.ifBlank { "{}" }) }.getOrDefault(JSONObject())
+
     private fun JSONObject.firstInt(vararg keys: String): Int? {
         for (key in keys) {
             if (!has(key) || isNull(key)) continue
@@ -332,4 +343,44 @@ internal object AnthropicMessagesStream {
         }
         return null
     }
+
+    private fun AgentTokenUsage.toJson(): JSONObject =
+        JSONObject().also { json ->
+            inputTokens?.let { json.put("input_tokens", it) }
+            outputTokens?.let { json.put("output_tokens", it) }
+            reasoningTokens?.let { json.put("reasoning_tokens", it) }
+            cachedTokens?.let { json.put("cached_tokens", it) }
+            cacheWriteTokens?.let { json.put("cache_write_tokens", it) }
+        }
+}
+
+/** 只在当前 Agent run 的工具回合保留 Anthropic 签名块；稳定会话 DTO 不序列化该字段。 */
+internal object AnthropicEphemeralState {
+    private const val CONTENT_BLOCKS_KEY = "_eta_anthropic_content_blocks"
+
+    fun contentBlocks(message: JSONObject): JSONArray? = message.optJSONArray(CONTENT_BLOCKS_KEY)
+
+    fun attachContentBlocks(message: JSONObject, blocks: JSONArray) {
+        message.put(CONTENT_BLOCKS_KEY, JSONArray(blocks.toString()))
+    }
+
+    fun copyContentBlocks(source: JSONObject, target: JSONObject) {
+        contentBlocks(source)?.let { attachContentBlocks(target, it) }
+    }
+
+    fun hasPendingToolResponse(messages: JSONArray): Boolean {
+        for (index in messages.length() - 1 downTo 0) {
+            val message = messages.optJSONObject(index) ?: continue
+            if (message.optString("role") == "assistant") {
+                return contentBlocks(message) != null &&
+                    AgentConversationCodec.parseToolCalls(message).isNotEmpty()
+            }
+        }
+        return false
+    }
+
+    fun withoutContentBlocks(message: JSONObject): JSONObject =
+        if (contentBlocks(message) == null) message else JSONObject(message.toString()).apply {
+            remove(CONTENT_BLOCKS_KEY)
+        }
 }

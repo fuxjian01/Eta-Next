@@ -1,26 +1,28 @@
 package io.github.mangi.eta.agent.model
 
+import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import org.json.JSONArray
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
-import io.github.mangi.eta.agent.runtime.AgentRunController
-import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 
 /** 管理可替换的模型上下文；持久快照先提交，运行 transcript 始终追加。 */
 internal class AgentContextSession(
     private val config: AgentModelClient.ModelConfig,
-    private val messages: MutableList<AgentMessage>,
+    private val messages: JSONArray,
     private val systemCount: Int,
     private val operationId: String,
     private val provider: AgentProviderClient,
     private val runController: AgentRunController,
+    private val sensitiveIds: () -> Set<String>,
     private val onEvent: (AgentEvent) -> Unit,
     private val onContextSnapshot: (AgentContextSnapshot) -> Unit,
     private val transcriptSize: () -> Int = { 0 },
     private val roleplay: Boolean = false,
-    private val mainToolsProvider: () -> List<AgentToolDefinition> = ::emptyList,
+    private val mainToolsProvider: () -> JSONArray = { JSONArray() },
     private val mainSessionId: String = operationId,
-    private val messageProjector: ((List<AgentMessage>) -> List<AgentMessage>)? = null,
+    private val messageProjector: ((JSONArray) -> JSONArray)? = null,
     private val enableCacheReuse: Boolean = false,
     private val subagentsDigestProvider: (() -> String)? = null,
     private val summaryRetry: io.github.mangi.eta.agent.model.provider.AgentModelRetry =
@@ -30,14 +32,9 @@ internal class AgentContextSession(
     private var inputTokens: Int? = null
     private var compacted = false
     private var consumedSupplementCount = 0
-    private var consumedUserTurns = (systemCount until messages.size).sumOf { index ->
-        when (val message = messages[index]) {
-            is AgentMessage.User -> 1
-            is AgentMessage.Assistant -> message.summaryMeta?.compactedUserTurns ?: 0
-            is AgentMessage.System,
-            is AgentMessage.ToolResult,
-            -> 0
-        }
+    private var consumedUserTurns = (systemCount until messages.length()).sumOf {
+        val message = messages.getJSONObject(it)
+        message.optInt("_eta_compacted_users") + if (message.optString("role") == "user") 1 else 0
     }
     private var committedSnapshot: AgentContextSnapshot? = null
 
@@ -52,7 +49,7 @@ internal class AgentContextSession(
         consumedSupplementCount++
     }
 
-    private fun publishSnapshot(candidate: List<AgentMessage> = messages) {
+    private fun publishSnapshot(candidate: JSONArray = messages) {
         if (!compacted) return
         val snapshot = createSnapshot(candidate)
         snapshot.encode()
@@ -60,7 +57,7 @@ internal class AgentContextSession(
         committedSnapshot = snapshot
     }
 
-    private fun createSnapshot(candidate: List<AgentMessage>): AgentContextSnapshot {
+    private fun createSnapshot(candidate: JSONArray): AgentContextSnapshot {
         val history = durableHistory(candidate)
         return AgentContextSnapshot(
             operationId = operationId,
@@ -101,7 +98,13 @@ internal class AgentContextSession(
             return
         }
         val operation = java.util.UUID.randomUUID().toString()
-        onEvent(AgentEvent.ContextCompaction(operation, AgentEvent.ContextCompaction.PHASE_STARTED, before))
+        onEvent(
+            AgentEvent.ContextCompaction(
+                operationId = operationId,
+                phase = AgentEvent.ContextCompaction.PHASE_STARTED,
+                tokensBefore = before,
+            ),
+        )
         try {
             val outcome = AgentContextCompactor(
                 config = config,
@@ -117,6 +120,7 @@ internal class AgentContextSession(
             ).compactWithOutcome(
                 messages,
                 systemCount,
+                sensitiveIds = sensitiveIds(),
                 retainRecentTail = retainRecentTail,
             )
             val candidate = outcome.messages
@@ -129,8 +133,8 @@ internal class AgentContextSession(
                 compacted = wasCompacted
                 throw failure
             }
-            messages.clear()
-            messages.addAll(candidate)
+            while (messages.length() > 0) messages.remove(messages.length() - 1)
+            for (index in 0 until candidate.length()) messages.put(candidate.getJSONObject(index))
             inputTokens = null
             onEvent(
                 AgentEvent.ContextCompaction(
@@ -148,7 +152,7 @@ internal class AgentContextSession(
             val modelFailure = failure as? AgentModelFailure
             onEvent(
                 AgentEvent.ContextCompaction(
-                    operationId = operation,
+                    operationId = operationId,
                     phase = AgentEvent.ContextCompaction.PHASE_FAILED,
                     tokensBefore = before,
                     reasonCode = modelFailure?.code ?: "CONTEXT_SUMMARY_FAILED",
@@ -161,10 +165,13 @@ internal class AgentContextSession(
         }
     }
 
-    private fun durableHistory(source: List<AgentMessage>): List<AgentModelClient.ConversationMessage> {
-        val durable = source.subList(systemCount, source.size)
-            .filterNot { it is AgentMessage.User && it.isTransientObservation }
-        return AgentConversationCodec.transcript(durable, 0)
+    private fun durableHistory(source: JSONArray): List<AgentModelClient.ConversationMessage> {
+        val durable = JSONArray()
+        for (index in systemCount until source.length()) {
+            val message = source.getJSONObject(index)
+            if (!message.optBoolean("_eta_observation")) durable.put(message)
+        }
+        return AgentConversationCodec.transcript(durable, 0, sensitiveIds())
     }
 
     private companion object {

@@ -1,5 +1,9 @@
 package io.github.mangi.eta.ui.components.browser
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -34,12 +38,8 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserActionReceipt
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
-import top.yukonga.miuix.kmp.icon.symbol.Lock
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -132,9 +132,8 @@ internal fun BrowserReceiptStrip(
                                 verticalArrangement = Arrangement.spacedBy(3.dp),
                             ) {
                                 Icon(
-                                    painter = rememberSymbolPainter(
-                                        if (receipt.sensitiveSkipped) MiuixIcons.Symbol.Lock else MiuixIcons.Symbol.GlobalVpn,
-                                    ),
+                                    imageVector = 
+                                        if (receipt.sensitiveSkipped) Icons.Rounded.Lock else Icons.Rounded.Language,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp),
                                     tint = colors.onSurfaceVariantSummary,

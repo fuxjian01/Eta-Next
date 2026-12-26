@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import io.github.mangi.eta.ui.animation.MotionTokens
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
@@ -121,7 +122,7 @@ internal fun EtaAssistantEdgeGlow(
     val opacity by animateFloatAsState(
         targetValue = if (active || !firstWakeComplete) 1f else 0f,
         animationSpec = tween(
-            durationMillis = if (active || !firstWakeComplete) 140 else 260,
+            durationMillis = if (active || !firstWakeComplete) MotionTokens.FastMillis else MotionTokens.StandardMillis,
             easing = FastOutSlowInEasing,
         ),
         label = "assistant_edge_glow",

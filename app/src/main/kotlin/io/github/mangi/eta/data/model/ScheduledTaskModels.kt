@@ -16,9 +16,43 @@ enum class ScheduledTaskTriggerKind(val wireValue: String) {
     WEEKDAYS("weekdays"),
     WEEKLY("weekly"),
     INTERVAL("interval"),
-    CRON("cron");
+    CRON("cron"),
+
+    /** 条件工作流：插上充电器时触发（事件型，不排闹钟）。 */
+    CHARGING_CONNECTED("charging_connected"),
+
+    /** 条件工作流：拔掉充电器时触发（事件型，不排闹钟）。 */
+    CHARGING_DISCONNECTED("charging_disconnected"),
+
+    /** 条件工作流：收到指定应用/关键词通知时触发（事件型，不排闹钟）。 */
+    NOTIFICATION("notification"),
+
+    // 条件工作流 20 内置条件（到点 DAILY + 下列事件型，不新增权限）+ 1 自定义（NOTIFICATION）。
+    BATTERY_LOW("battery_low"),
+    BATTERY_OKAY("battery_okay"),
+    BATTERY_FULL("battery_full"),
+    SCREEN_ON("screen_on"),
+    SCREEN_OFF("screen_off"),
+    USER_PRESENT("user_present"),
+    HEADSET_CONNECTED("headset_connected"),
+    HEADSET_DISCONNECTED("headset_disconnected"),
+    WIFI_CONNECTED("wifi_connected"),
+    WIFI_DISCONNECTED("wifi_disconnected"),
+    BLUETOOTH_ON("bluetooth_on"),
+    BLUETOOTH_OFF("bluetooth_off"),
+    AIRPLANE_ON("airplane_on"),
+    AIRPLANE_OFF("airplane_off"),
+    DND_ON("dnd_on"),
+    DND_OFF("dnd_off"),
+    APP_OPENED("app_opened");
+
+    /** 事件型触发不走闹钟排期，[ScheduledTask.nextRunAt] 恒为 null。 */
+    val isEventTrigger: Boolean
+        get() = this !in TIME_KINDS
 
     companion object {
+        private val TIME_KINDS = setOf(ONCE, DAILY, WEEKDAYS, WEEKLY, INTERVAL, CRON)
+
         fun fromWireValue(raw: String?): ScheduledTaskTriggerKind =
             entries.firstOrNull { it.wireValue == raw } ?: DAILY
     }
@@ -86,7 +120,21 @@ data class ScheduledTaskSchedule(
     val cronExpression: String = "",
     /** IANA 时区 ID；空字符串表示跟随设备当前本地时区。 */
     val timezoneId: String = "",
-)
+    /** NOTIFICATION 触发的目标应用包名；空表示不限应用（此时必须填关键词）。 */
+    val notificationPackage: String = "",
+    /** NOTIFICATION 触发的关键词，匹配通知标题/正文（不区分大小写）；空表示不限内容。 */
+    val notificationKeyword: String = "",
+    /** 事件型触发的冷却分钟数：同一工作流两次自动运行的最小间隔，防插拔抖动与通知刷屏。 */
+    val cooldownMinutes: Int = DEFAULT_COOLDOWN_MINUTES,
+    /** 是否由条件工作流页创建（到点型工作流靠此与普通定时任务区分列表归属）。 */
+    val isConditionalWorkflow: Boolean = false,
+) {
+    companion object {
+        const val DEFAULT_COOLDOWN_MINUTES = 30
+        const val MIN_COOLDOWN_MINUTES = 1
+        const val MAX_COOLDOWN_MINUTES = 24 * 60
+    }
+}
 
 /** 可选的安静免打扰时段；处于该窗口内的周期触发将被跳过。 */
 @Serializable
@@ -114,6 +162,90 @@ data class ScheduledTaskCapabilities(
     val guiTools: Boolean = false,
 )
 
+/** 任务详情「生效能力矩阵」的单行能力种类。 */
+internal enum class ScheduledCapabilityKind {
+    TERMINAL,
+    BROWSER,
+    DEVICE_READ,
+    DEVICE_ACTION,
+    MCP,
+    GUI,
+}
+
+/** 生效值的来源：任务开关与全局开关各自的开/关，或仅由任务开关决定。 */
+internal enum class ScheduledCapabilitySource {
+    TASK_AND_GLOBAL_ON,
+    TASK_OFF,
+    GLOBAL_OFF,
+    TASK_AND_GLOBAL_OFF,
+    TASK_ONLY_ON,
+    TASK_ONLY_OFF,
+}
+
+/**
+ * 单项能力的实际生效值。
+ *
+ * [globalEnabled] 为 null 表示没有对应的全局总开关（MCP / GUI），生效值只由任务开关决定；
+ * 其余能力与 `ScheduledTaskRunner.applyTaskPolicyToModelConfig` 一致，取任务与全局的交集。
+ */
+internal data class ScheduledEffectiveCapability(
+    val kind: ScheduledCapabilityKind,
+    val taskEnabled: Boolean,
+    val globalEnabled: Boolean?,
+    val effectiveEnabled: Boolean,
+    val source: ScheduledCapabilitySource,
+)
+
+/** 按运行时真实裁剪规则计算任务详情要展示的生效能力矩阵（纯函数，便于单测）。 */
+internal object ScheduledTaskEffectiveCapabilities {
+    fun resolve(
+        task: ScheduledTaskCapabilities,
+        globalBrowserTools: Boolean,
+        globalTerminalTools: Boolean,
+        globalDeviceSensitiveReadTools: Boolean,
+        globalDeviceSensitiveActionTools: Boolean,
+    ): List<ScheduledEffectiveCapability> = listOf(
+        intersect(ScheduledCapabilityKind.TERMINAL, task.terminalTools, globalTerminalTools),
+        intersect(ScheduledCapabilityKind.BROWSER, task.browserTools, globalBrowserTools),
+        intersect(ScheduledCapabilityKind.DEVICE_READ, task.deviceReadTools, globalDeviceSensitiveReadTools),
+        intersect(ScheduledCapabilityKind.DEVICE_ACTION, task.deviceActionTools, globalDeviceSensitiveActionTools),
+        taskOnly(ScheduledCapabilityKind.MCP, task.mcpTools),
+        taskOnly(ScheduledCapabilityKind.GUI, task.guiTools),
+    )
+
+    private fun intersect(
+        kind: ScheduledCapabilityKind,
+        taskEnabled: Boolean,
+        globalEnabled: Boolean,
+    ): ScheduledEffectiveCapability = ScheduledEffectiveCapability(
+        kind = kind,
+        taskEnabled = taskEnabled,
+        globalEnabled = globalEnabled,
+        effectiveEnabled = taskEnabled && globalEnabled,
+        source = when {
+            taskEnabled && globalEnabled -> ScheduledCapabilitySource.TASK_AND_GLOBAL_ON
+            taskEnabled -> ScheduledCapabilitySource.GLOBAL_OFF
+            globalEnabled -> ScheduledCapabilitySource.TASK_OFF
+            else -> ScheduledCapabilitySource.TASK_AND_GLOBAL_OFF
+        },
+    )
+
+    private fun taskOnly(
+        kind: ScheduledCapabilityKind,
+        taskEnabled: Boolean,
+    ): ScheduledEffectiveCapability = ScheduledEffectiveCapability(
+        kind = kind,
+        taskEnabled = taskEnabled,
+        globalEnabled = null,
+        effectiveEnabled = taskEnabled,
+        source = if (taskEnabled) {
+            ScheduledCapabilitySource.TASK_ONLY_ON
+        } else {
+            ScheduledCapabilitySource.TASK_ONLY_OFF
+        },
+    )
+}
+
 /** 定时任务单次执行终态或进行中状态。 */
 @Serializable
 enum class ScheduledTaskRunStatus(val wireValue: String) {
@@ -140,7 +272,10 @@ enum class ScheduledTaskRunStatus(val wireValue: String) {
 enum class ScheduledTaskTriggerSource(val wireValue: String) {
     SCHEDULE("schedule"),
     MANUAL("manual"),
-    MISFIRE_CATCHUP("misfire_catchup");
+    MISFIRE_CATCHUP("misfire_catchup"),
+
+    /** 条件工作流事件触发（充电/通知）。 */
+    EVENT("event");
 
     companion object {
         fun fromWireValue(raw: String?): ScheduledTaskTriggerSource =
@@ -244,7 +379,7 @@ internal object ScheduledTaskPresets {
                 browserTools = true,
                 deviceReadTools = true,
                 deviceActionTools = false,
-                terminalTools = false,
+                terminalTools = true,
                 mcpTools = false,
                 guiTools = false,
             ),
@@ -266,7 +401,7 @@ internal object ScheduledTaskPresets {
                 browserTools = true,
                 deviceReadTools = true,
                 deviceActionTools = false,
-                terminalTools = false,
+                terminalTools = true,
                 mcpTools = true,
                 guiTools = false,
             ),
@@ -287,7 +422,7 @@ internal object ScheduledTaskPresets {
                 browserTools = true,
                 deviceReadTools = false,
                 deviceActionTools = false,
-                terminalTools = false,
+                terminalTools = true,
                 mcpTools = false,
                 guiTools = false,
             ),

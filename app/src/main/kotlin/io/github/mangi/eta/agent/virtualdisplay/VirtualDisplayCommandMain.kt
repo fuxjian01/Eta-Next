@@ -182,8 +182,18 @@ internal object VirtualDisplayCommandMain {
         Thread({
             try {
                 while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.trim() == "release") break
+                    val line = reader.readLine()?.trim() ?: break
+                    if (line == "release") break
+                    // 1.6.9 接管输入法：ime_local 切本地显示（用户自己的
+                    // 输入法跟随焦点到虚拟屏），ime_hide 交还恢复隐藏。
+                    when (line) {
+                        "ime_local" -> applyDisplayImePolicy(
+                            displayId, CanvasRoutingPolicy.DISPLAY_IME_POLICY_LOCAL,
+                        )
+                        "ime_hide" -> applyDisplayImePolicy(
+                            displayId, CanvasRoutingPolicy.DISPLAY_IME_POLICY_HIDE,
+                        )
+                    }
                 }
             } catch (_: Throwable) {
                 // 宿主关闭管道或取消任务
@@ -235,7 +245,13 @@ internal object VirtualDisplayCommandMain {
         }
     }
 
-    private fun applyDisplayImePolicyHide(displayId: Int): CanvasRoutingPolicy.ImePolicyCheckResult {
+    private fun applyDisplayImePolicyHide(displayId: Int): CanvasRoutingPolicy.ImePolicyCheckResult =
+        applyDisplayImePolicy(displayId, CanvasRoutingPolicy.DISPLAY_IME_POLICY_HIDE)
+
+    private fun applyDisplayImePolicy(
+        displayId: Int,
+        policy: Int,
+    ): CanvasRoutingPolicy.ImePolicyCheckResult {
         if (!CanvasRoutingPolicy.isVirtualDisplay(displayId)) {
             return CanvasRoutingPolicy.ImePolicyCheckResult(ok = false, reason = "INVALID_DISPLAY_ID")
         }
@@ -243,9 +259,10 @@ internal object VirtualDisplayCommandMain {
         return try {
             val wms = resolveWindowManagerService()
             // DisplayContent 与 mDisplayImePolicyCache 在刚创建虚拟屏时可能存在短暂异步就绪窗口，短重试后再决定回退主屏。
-            CanvasRoutingPolicy.applyDisplayImePolicyHide(
+            CanvasRoutingPolicy.applyDisplayImePolicy(
                 wms = wms,
                 displayId = displayId,
+                policy = policy,
                 retryDelaysMs = longArrayOf(15L, 30L, 50L),
             )
         } catch (exception: Exception) {
@@ -357,6 +374,18 @@ internal object VirtualDisplayCommandMain {
         val activityThreadClass = Class.forName("android.app.ActivityThread")
         val thread = activityThreadClass.getMethod("systemMain").invoke(null)
         val systemContext = activityThreadClass.getMethod("getSystemContext").invoke(thread) as android.content.Context
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            // VirtualDisplayConfig 为 API 34 引入；Android 13 用旧签名创建。
+            val dm = systemContext.getSystemService(android.hardware.display.DisplayManager::class.java)
+            return@runCatching dm?.createVirtualDisplay(
+                CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
+                width,
+                height,
+                densityDpi,
+                surface,
+                CanvasRoutingPolicy.TRUSTED_INTERACTIVE_FLAGS,
+            )
+        }
         val config = android.hardware.display.VirtualDisplayConfig.Builder(
             CanvasRoutingPolicy.VIRTUAL_DISPLAY_NAME,
             width,

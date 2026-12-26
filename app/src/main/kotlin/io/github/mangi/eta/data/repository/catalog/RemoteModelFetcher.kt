@@ -19,7 +19,6 @@ import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ModelSource
 import io.github.mangi.eta.data.model.ProviderSetting
 import io.github.mangi.eta.data.model.ReasoningEffort
-import io.github.mangi.eta.data.provider.BuiltinProviders
 import io.github.mangi.eta.data.provider.OfficialModelCatalog
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import java.util.UUID
@@ -215,10 +214,9 @@ internal object RemoteModelFetcher {
         controller: AgentRunController,
         client: OkHttpClient,
         credentials: Credentials,
-        baseUrlOverride: String? = null,
     ): List<Model> {
         val profile = ProviderConnectionProfile.forAuthMode(provider.authMode)
-        val baseUrl = baseUrlOverride ?: profile?.baseUrl ?: provider.baseUrl
+        val baseUrl = profile?.baseUrl ?: provider.baseUrl
         val request = Request.Builder()
             .url(profile?.modelsUrl ?: ProviderUrls.openAiModelsUrl(baseUrl))
             .headers(
@@ -246,12 +244,11 @@ internal object RemoteModelFetcher {
         }
     }
 
-    internal fun fetchAnthropic(
+    private fun fetchAnthropic(
         provider: AnthropicProviderSetting,
         controller: AgentRunController,
         client: OkHttpClient,
         credentials: Credentials,
-        fallbackBaseUrlResolver: (AnthropicProviderSetting) -> String? = BuiltinProviders::openAiModelsFallbackBaseUrl,
     ): List<Model> {
         val request = Request.Builder()
             .url(ProviderUrls.anthropicModelsUrl(provider.baseUrl))
@@ -269,21 +266,7 @@ internal object RemoteModelFetcher {
             )
             .get()
             .build()
-        val body = try {
-            executeJson(request, provider, controller, client, credentials)
-        } catch (failure: AgentModelFailure) {
-            val fallbackBaseUrl = fallbackBaseUrlResolver(provider)?.takeIf { failure.code == "HTTP_404" }
-                ?: throw failure
-            // 仅在内置官方 Anthropic 路径明确返回 404 时，于同主机 OpenAI 兼容端点补拉模型目录。
-            return fetchOpenAiCompatible(
-                provider = provider,
-                controller = controller,
-                client = client,
-                credentials = credentials,
-                baseUrlOverride = fallbackBaseUrl,
-            )
-        }
-        return OfficialModelCatalog.enrich(provider, parseAnthropicModels(body))
+        return OfficialModelCatalog.enrich(provider, executeJson(request, provider, controller, client, credentials).let(::parseAnthropicModels))
     }
 
     private fun executeJson(
@@ -370,14 +353,6 @@ internal object RemoteModelFetcher {
                 "max_input_tokens",
                 "maxInputTokens",
             ),
-            maxOutputTokens = positiveInt(
-                "max_output_tokens",
-                "maxOutputTokens",
-                "max_completion_tokens",
-                "maxCompletionTokens",
-                "output_token_limit",
-                "outputTokenLimit",
-            ),
             inputModalities = inputModalities(architecture),
             outputModalities = stringList("output_modalities", "outputModalities")
                 ?: architecture?.stringList("output_modalities", "outputModalities")
@@ -424,7 +399,6 @@ internal object RemoteModelFetcher {
         val reasoningSupported = effortSupported || thinkingSupported
         return base.copy(
             contextWindow = positiveInt("max_input_tokens") ?: base.contextWindow,
-            maxOutputTokens = positiveInt("max_tokens") ?: base.maxOutputTokens,
             attachment = capabilities?.capabilitySupported("image_input") ?: base.attachment,
             reasoning = reasoningSupported.takeIf { capabilities != null } ?: base.reasoning,
             reasoningCapabilities = if (reasoningSupported) {

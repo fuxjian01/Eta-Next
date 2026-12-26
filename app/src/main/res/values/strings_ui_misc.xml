@@ -7,7 +7,7 @@
   <string name="catalog_i18n_search_providers">Search providers</string>
   <string name="catalog_i18n_status_section">Catalog status</string>
   <string name="catalog_i18n_community_title">models.dev community catalog</string>
-  <string name="catalog_i18n_community_privacy">Reading the catalog never uploads your Eta API keys</string>
+  <string name="catalog_i18n_community_privacy">Reading the catalog never uploads your Next API keys</string>
   <string name="catalog_i18n_candidate_title">Community candidate entries</string>
   <string name="catalog_i18n_candidate_summary">Availability depends on your provider account permissions and live API</string>
   <string name="catalog_i18n_loading_local">Reading local catalog</string>
@@ -39,12 +39,6 @@
   <string name="catalog_i18n_models_selected">Models (%1$d / %2$d selected)</string>
   <string name="catalog_i18n_no_matching_models">No matching models found</string>
   <string name="catalog_i18n_context_tokens">%1$s tokens context</string>
-  <string name="catalog_i18n_protocol_mixed">%1$s (some models route via %2$s)</string>
-  <string name="catalog_i18n_filter_all">All (%1$d)</string>
-  <string name="catalog_i18n_reasoning_efforts">Reasoning %1$s</string>
-  <string name="catalog_i18n_reasoning_toggle">Toggleable reasoning</string>
-  <string name="catalog_i18n_reasoning_always_on">Always-on reasoning</string>
-  <string name="catalog_i18n_reasoning_supported">Reasoning</string>
   <string name="catalog_i18n_source_snapshot">Built-in catalog snapshot</string>
   <string name="catalog_i18n_source_cache">Local cached catalog</string>
   <string name="catalog_i18n_source_online">Online catalog</string>
@@ -65,9 +59,6 @@
 
   <!-- Providers -->
   <string name="provider_i18n_builtin_bailian">Alibaba Bailian</string>
-  <string name="provider_i18n_builtin_volcengine">Volcengine Ark</string>
-  <string name="provider_i18n_builtin_zhipu">Zhipu AI</string>
-  <string name="provider_i18n_builtin_hunyuan">Tencent Hunyuan</string>
   <string name="provider_i18n_builtin_siliconflow">SiliconFlow</string>
   <string name="provider_i18n_reorder">Reorder providers</string>
   <string name="provider_i18n_reorder_done">Done reordering</string>
@@ -93,6 +84,8 @@
   <string name="provider_i18n_model_protocol_inherit_hint">Using provider default: %1$s</string>
   <string name="provider_i18n_model_base_url_override_label">Custom Base URL (optional; leave blank to use provider URL)</string>
   <string name="repo_err_model_protocol_invalid">Unsupported model API protocol</string>
+  <string name="provider_i18n_add_gemini">Add Gemini</string>
+  <string name="provider_i18n_add_gemini_summary">Supports Google AI Studio and Vertex AI</string>
   <string name="provider_i18n_account_title">%1$s account</string>
   <string name="provider_i18n_login_loading">Checking sign-in status…</string>
   <string name="provider_i18n_login_saving">Saving configuration…</string>
@@ -119,7 +112,7 @@
     <item quantity="one">%d header set</item>
     <item quantity="other">%d headers set</item>
   </plurals>
-  <string name="provider_i18n_headers_summary">Can override User-Agent; authentication and transport headers are managed by the system.</string>
+  <string name="provider_i18n_headers_summary">Can override User-Agent</string>
   <string name="provider_i18n_add_header">Add header</string>
   <string name="provider_i18n_header_name">Name</string>
   <string name="provider_i18n_header_value">Value</string>
@@ -147,6 +140,9 @@
   <string name="provider_i18n_max_output_tokens_label">Max output tokens (optional)</string>
   <string name="provider_i18n_max_output_tokens_invalid">Max output tokens must be a positive integer</string>
   <string name="provider_i18n_max_output_tokens_fallback">Leave blank to follow catalog default (%1$s tokens)</string>
+  <string name="provider_i18n_gemini_platform">Platform</string>
+  <string name="provider_i18n_gemini_vertex_summary">Standard Vertex AI endpoint (Gemini 4)</string>
+  <string name="provider_i18n_gemini_ai_studio_summary">Native Interactions API (AI Studio API Key)</string>
   <string name="provider_i18n_auth_method">Authentication</string>
   <string name="provider_i18n_auth_account_login">Account sign-in</string>
   <string name="provider_i18n_login_interrupted">Sign-in was interrupted. Please try again</string>
@@ -168,6 +164,7 @@
   </plurals>
   <string name="provider_i18n_gemini_thinking_levels">Configure reasoning levels</string>
   <string name="provider_i18n_gemini_thinking_summary">When off, only Default is used without sending a level parameter; does not disable the model’s own thinking.</string>
+  <string name="provider_i18n_vertex_effort_help">Levels are provided per Gemini 4 model; Default is always available.</string>
   <string name="provider_i18n_gemini_effort_help">Pick levels manually; support is verified by the server. Default is always available.</string>
   <string name="provider_i18n_vertex_test_ok">Connected (verified model: %1$s)</string>
   <string name="provider_i18n_vertex_config_invalid">Invalid Vertex AI connection configuration.</string>
@@ -218,6 +215,10 @@
   <string name="stats_duration_min_sec">%1$dm %2$ds</string>
 
   <!-- Subagent -->
+  <string name="subagent_i18n_explore_summary">Read-only exploration and multi-source search</string>
+  <string name="subagent_i18n_coder_summary">Engineering tasks, file editing, and terminal execution</string>
+  <string name="subagent_i18n_plan_summary">Read-only architecture analysis and step-by-step planning</string>
+  <string name="subagent_i18n_ephemeral_summary">Temporary specialized Subagent</string>
   <string name="subagent_i18n_reasoning_auto">Auto</string>
   <string name="subagent_i18n_action_thinking">Thinking…</string>
   <string name="subagent_i18n_action_thinking_round">Thinking (round %1$d)…</string>
@@ -233,7 +234,7 @@
   <string name="workstep_exec_done_label">Completed</string>
 
   <!-- General UI & misc -->
-  <string name="ui_misc_route_subagents">Subagents</string>
+  <string name="ui_misc_route_subagents">Subagent</string>
   <string name="ui_misc_route_character_detail">Character details</string>
   <string name="ui_misc_route_character_editor">Edit character</string>
   <string name="ui_misc_route_character_persona">My persona</string>
@@ -277,13 +278,15 @@
   <string name="ui_misc_tool_character_memory_get_desc">Character chats only. Read long-term story events and relationships for the current character.</string>
   <string name="ui_misc_tool_character_memory_write">Update story memory</string>
   <string name="ui_misc_tool_character_memory_write_desc">Character chats only. Update the current character’s story memory without writing to MEMORY.md.</string>
-  <string name="ui_misc_perm_calendar_title">Calendar</string>
-  <string name="ui_misc_perm_calendar_summary">Read, create, and edit events and reminders</string>
+  <string name="ui_misc_perm_calendar_title">Calendar access</string>
+  <string name="ui_misc_perm_calendar_summary">Read schedules and create or edit events and reminders; falls back to Root channel only if Root is granted.</string>
   <string name="ui_misc_perm_action_authorize">Grant</string>
   <string name="ui_misc_perm_dnd_title">Do Not Disturb</string>
   <string name="ui_misc_perm_dnd_summary">Switch silent, vibrate, and ring modes</string>
+  <string name="ui_misc_not_enabled">Off</string>
+  <string name="ui_misc_enabled_with_value">On · %1$s</string>
   <string name="ui_misc_saving">Saving…</string>
-  <string name="ui_misc_image_saved_gallery">Saved to gallery Pictures/Eta</string>
+  <string name="ui_misc_image_saved_gallery">Saved to gallery Pictures/Next</string>
   <string name="ui_misc_save_failed_retry">Save failed. Please try again</string>
   <string name="ui_misc_share">Share</string>
   <string name="ui_misc_share_failed">Share failed</string>
@@ -311,4 +314,14 @@
   <string name="chat_sources_sheet_title">Sources (%1$d)</string>
   <string name="chat_sources_open_desc">Open in browser</string>
   <string name="chat_sources_open_failed">Unable to open link</string>
+  <!-- Eta-side strings retained after merge (removed on Next side, still defined on Eta side) -->
+  <string name="catalog_i18n_protocol_mixed">%1$s (some models route via %2$s)</string>
+  <string name="catalog_i18n_filter_all">All (%1$d)</string>
+  <string name="catalog_i18n_reasoning_efforts">Reasoning %1$s</string>
+  <string name="catalog_i18n_reasoning_toggle">Toggleable reasoning</string>
+  <string name="catalog_i18n_reasoning_always_on">Always-on reasoning</string>
+  <string name="catalog_i18n_reasoning_supported">Reasoning</string>
+  <string name="provider_i18n_builtin_volcengine">Volcengine Ark</string>
+  <string name="provider_i18n_builtin_zhipu">Zhipu AI</string>
+  <string name="provider_i18n_builtin_hunyuan">Tencent Hunyuan</string>
 </resources>

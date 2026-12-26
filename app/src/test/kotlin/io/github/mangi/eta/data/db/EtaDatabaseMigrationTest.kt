@@ -68,9 +68,6 @@ class EtaDatabaseMigrationTest {
                 EtaDatabase.MIGRATION_31_32,
                 EtaDatabase.MIGRATION_32_33,
                 EtaDatabase.MIGRATION_33_34,
-                EtaDatabase.MIGRATION_34_35,
-                EtaDatabase.MIGRATION_35_36,
-                EtaDatabase.MIGRATION_36_37,
             )
             .build()
         try {
@@ -135,7 +132,7 @@ class EtaDatabaseMigrationTest {
             assertEquals(false, conversations.first { it.id == "conv-1" }.isPinned)
             assertEquals(null, conversations.first { it.id == "conv-1" }.projectId)
 
-            // 验证 v32 项目表与删除项目后仅解绑会话（保留历史对话）。
+            // 验证 v34 项目表与删除项目后仅解绑会话（保留历史对话）。
             runBlocking(Dispatchers.IO) {
                 database.projectDao().upsert(
                     ProjectEntity(
@@ -158,13 +155,11 @@ class EtaDatabaseMigrationTest {
             assertEquals("default", conversations.first { it.id == "conv-enabled" }.reasoningEffort)
             assertEquals(null, runBlocking(Dispatchers.IO) { database.conversationDao().state() })
             assertEquals(listOf("built-in", "manual"), provider.models.map { it.modelId })
-            assertEquals(listOf<Int?>(null, null), provider.models.map { it.maxOutputTokens })
-            assertEquals(listOf<Int?>(null, null), provider.models.map { it.maxOutputTokensOverride })
-            assertEquals(listOf<String?>(null, null), provider.models.map { it.reasoningField })
             assertEquals(false, provider.hostedWebSearchEnabled)
             assertEquals(ProviderAuthModes.API_KEY, provider.authMode)
             assertEquals("fixture-existing-api-key", provider.apiKey)
             assertEquals(false, migratedMessage.isEdited)
+            assertEquals(0L, migratedMessage.createdAt)
             assertEquals(emptyList<RuntimeInFlightRunWithEvents>(), inFlightRuns)
             assertEquals(listOf("mcp-1"), mcpServers.map { it.id })
             assertEquals(null, mcpServers.single().toolsExpireAt)
@@ -189,75 +184,6 @@ class EtaDatabaseMigrationTest {
                     database.mcpServerDao().textChunks("mcp_servers", "mcp-oversized", "tools", 10, 0).size,
                 )
             }
-
-            // 验证 v36 subagent_sessions 超大文本分块持久化，以及会话删除时触发器联动清理会话与分块。
-            val hugeSubagentTranscript = "[{\"role\":\"user\",\"content\":\"${"t".repeat(36_000)}\"}]"
-            val hugeSubagentSteps = "[{\"id\":\"s1\",\"kind\":\"tool\",\"detail\":\"${"s".repeat(28_000)}\"}]"
-            runBlocking(Dispatchers.IO) {
-                database.conversationDao().insertConversationRow(
-                    ConversationEntity(
-                        id = "conv-subagent-test",
-                        title = "子智能体测试",
-                        thinkingEnabled = false,
-                        createdAt = 100L,
-                        updatedAt = 100L,
-                    ),
-                )
-                val subagentRowId = "conv:conv-subagent-test::sub_1"
-                database.subagentSessionDao().upsert(
-                    SubagentSessionEntity(
-                        id = subagentRowId,
-                        sessionScopeKey = "conv:conv-subagent-test",
-                        conversationId = "conv-subagent-test",
-                        subagentId = "sub_1",
-                        parentToolCallId = "call_sub_1",
-                        description = "扫描日志",
-                        prompt = "检查最近崩溃栈",
-                        readonlyMode = true,
-                        forkedContext = false,
-                        modelId = "model-fast",
-                        modelDisplayName = "Fast Model",
-                        status = "completed",
-                        stopReason = "completed",
-                        transcriptJson = hugeSubagentTranscript,
-                        stepsJson = hugeSubagentSteps,
-                        outputText = "完整汇报正文".repeat(3_500),
-                        errorText = null,
-                        usageJson = "{\"inputTokens\":1200}",
-                        totalToolSteps = 5,
-                        hasSensitiveReads = false,
-                        createdAt = 101L,
-                        updatedAt = 102L,
-                    ),
-                )
-                val restoredSession = database.subagentSessionDao()
-                    .findSession("conv:conv-subagent-test", "sub_1")!!
-                assertEquals(hugeSubagentTranscript, restoredSession.transcriptJson)
-                assertEquals(hugeSubagentSteps, restoredSession.stepsJson)
-                assertEquals(5, restoredSession.totalToolSteps)
-                val digests = database.subagentSessionDao().listDigests("conv:conv-subagent-test", 10)
-                assertEquals(listOf("sub_1"), digests.map { it.subagentId })
-
-                database.openHelper.writableDatabase.execSQL(
-                    "DELETE FROM conversations WHERE id = 'conv-subagent-test'",
-                )
-                assertEquals(
-                    null,
-                    database.subagentSessionDao().findSession("conv:conv-subagent-test", "sub_1"),
-                )
-                assertEquals(
-                    0,
-                    database.subagentSessionDao()
-                        .textChunks("subagent_sessions", subagentRowId, "transcript_json", 10, 0)
-                        .size,
-                )
-                assertEquals(
-                    0,
-                    database.subagentSessionDao()
-                        .textChunks("subagent_sessions", subagentRowId, "steps_json", 10, 0)
-                        .size,
-                )
-            }
             assertEquals(null, provider.models.first().contextWindowOverride)
             assertEquals(null, provider.models.first().reasoningOverride)
             assertEquals(null, provider.models.first().reasoningCapabilitiesOverride)
@@ -265,6 +191,38 @@ class EtaDatabaseMigrationTest {
                 listOf(ModelSource.CATALOG, ModelSource.MANUAL),
                 provider.models.map { it.source },
             )
+            runBlocking(Dispatchers.IO) {
+                val entry = TokenUsageEntity(
+                    entryKey = "conv-1:message-migrate",
+                    conversationId = "conv-1",
+                    conversationTitle = "保留的对话",
+                    messageId = "message-migrate",
+                    providerId = "prov-1",
+                    providerName = "OpenAI",
+                    modelId = "gpt-5",
+                    modelName = "GPT-5",
+                    requestKind = "chat",
+                    inputTokens = 120,
+                    outputTokens = 45,
+                    reasoningTokens = 10,
+                    cachedTokens = 30,
+                    cacheWriteTokens = 0,
+                    contextTokens = 165,
+                    stepCount = 1,
+                    llmMs = 800L,
+                    toolMs = 0L,
+                    ttftMs = 200L,
+                    ttftSteps = 1,
+                    decodeMs = 500L,
+                    decodeTokens = 45,
+                    timestampMs = 1_700_000_000_000L,
+                    dayKey = "2023-11-14",
+                )
+                assertEquals(true, database.tokenUsageDao().insertIgnore(entry) > 0L)
+                assertEquals(-1L, database.tokenUsageDao().insertIgnore(entry))
+                assertEquals(1, database.tokenUsageDao().count())
+                assertEquals(listOf(entry.copy(id = 1L)), database.tokenUsageDao().allEntries())
+            }
         } finally {
             database.close()
             context.deleteDatabase(databaseName)

@@ -1,11 +1,8 @@
 package io.github.mangi.eta.agent.model.provider
 
-import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.runtime.AgentRunCancelledException
 import io.github.mangi.eta.agent.runtime.AgentRunController
-import java.io.IOException
-import java.net.SocketTimeoutException
-import javax.net.ssl.SSLHandshakeException
+import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -15,6 +12,9 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.IOException
+import java.net.SocketTimeoutException
+import javax.net.ssl.SSLHandshakeException
 
 class AgentModelRetryTest {
     @Test
@@ -79,7 +79,7 @@ class AgentModelRetryTest {
         for (status in listOf(408, 429, 500, 502, 503, 504, 529)) {
             assertTrue(AgentModelFailure.http(status, "").retryable)
         }
-        for (status in listOf(400, 401, 403, 404)) {
+        for (status in listOf(400, 401, 402, 403, 404)) {
             assertFalse(AgentModelFailure.http(status, "").retryable)
         }
         assertFalse(AgentModelFailure.http(429, """{"error":{"code":"insufficient_quota"}}""").retryable)
@@ -128,6 +128,24 @@ class AgentModelRetryTest {
         assertEquals("HTTP_429", throttled.code)
         assertTrue(throttled.retryable)
         assertFalse(AgentModelFailure.http(503, "secret request text").message.orEmpty().contains("secret"))
+        // 402 单独分类：余额/额度不足 + 脱敏服务商原因，不可同 Key 重试。
+        val balance = AgentModelFailure.http(
+            402, """{"error":{"message":"Insufficient balance, key sk-secret123456789"}}""",
+        )
+        assertEquals("HTTP_402", balance.code)
+        assertFalse(balance.retryable)
+        assertTrue(balance.message.orEmpty().contains("余额或额度不足"))
+        assertTrue(balance.message.orEmpty().contains("Insufficient balance"))
+        assertFalse(balance.message.orEmpty().contains("sk-secret"))
+        // 余额类文案即使以 429/stream 出现也判永久，不做同 Key 退避重试。
+        assertFalse(AgentModelFailure.http(429, """{"error":{"message":"余额不足"}}""").retryable)
+        assertFalse(AgentModelFailure.http(429, """{"error":{"message":"额度不足"}}""").retryable)
+        assertFalse(
+            AgentModelFailure.stream(
+                JSONObject().put("type", "overloaded_error").put("message", "insufficient balance"),
+                "余额不足",
+            ).retryable,
+        )
     }
 
     private fun complete(
@@ -138,13 +156,8 @@ class AgentModelRetryTest {
     ) = retry.complete(
         initialRound = 1,
         request = ProviderRequest(
-            AgentModelClient.ModelConfig(
-                baseUrl = "https://example.invalid",
-                apiKey = "test-key",
-                model = "test-model",
-                systemPrompt = "",
-            ),
-            emptyList(),
+            AgentModelClient.ModelConfig(baseUrl = "https://example.invalid", apiKey = "test-key", model = "test-model", systemPrompt = ""),
+            JSONArray(), JSONArray(),
         ),
         provider = provider,
         controller = controller,
@@ -153,12 +166,12 @@ class AgentModelRetryTest {
         discardAttemptReasoning = {},
     )
 
-    private fun response() = ProviderResponse(AgentMessage.assistant(content = "完成", rawStopReason = "stop"))
+    private fun response() = ProviderResponse(JSONObject().put("content", "完成").put("finish_reason", "stop"))
 
     private fun provider(action: (ProviderRequest, (ProviderEvent) -> Unit) -> ProviderResponse) =
         object : AgentProviderClient {
             override val id = "test"
-            override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, toolResultImages = false)
+            override val capabilities = ProviderCapabilities(EndpointKind.CHAT_COMPLETIONS, true, true, true, false, false, false)
             override fun complete(
                 request: ProviderRequest,
                 runController: AgentRunController,

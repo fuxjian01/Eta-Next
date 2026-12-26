@@ -1,7 +1,12 @@
 package io.github.mangi.eta.agent.device
 
+import android.content.ContentUris
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.os.ParcelFileDescriptor
+import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.safeLogType
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -66,7 +71,8 @@ internal class AgentFileReferenceGateway(
                 DocumentsContract.getDocumentId(uri)
             }
         }.getOrNull()
-        val mappedPath = documentId?.let { mapPrimaryStorageDocument(uri.authority, it) }
+        val mappedPath = documentId?.let { mapExternalStorageDocument(uri.authority, it) }
+            ?: documentId?.let { mapDownloadsDocument(uri.authority, it) }
             ?: resolveDocumentPath(uri)
         val resolved = mappedPath?.let { resolveAbsolutePath(it, expectedKind) }
         if (resolved is Resolution.Success) return resolved
@@ -199,20 +205,30 @@ internal class AgentFileReferenceGateway(
             val importDirectory = File(workspace, "imports/${UUID.randomUUID()}")
             var completed = false
             return try {
+                // 部分文档提供方只在回调瞬间放行临时授权；导入前主动持久化一次，失败则继续用现有临时授权。
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
                 val metadata = documentMetadata(context, uri)
                 val displayName = safeImportName(metadata.displayName)
-                if (!importDirectory.mkdirs()) return Resolution.Failure(Error.ImportFailed)
+                if (!importDirectory.mkdirs() && !importDirectory.isDirectory) {
+                    logImportFailure(context, uri, "mkdirs_failed", null)
+                    return Resolution.Failure(Error.ImportFailed)
+                }
                 val importedFile = File(importDirectory, displayName)
-                val input = context.contentResolver.openInputStream(uri)
-                    ?: return Resolution.Failure(Error.ImportFailed)
-                input.use { source ->
-                    importedFile.outputStream().use { destination ->
-                        BoundedFileCopy.copyWithStorageReserve(
-                            input = source,
-                            output = destination,
-                            targetDirectory = importDirectory,
-                            declaredBytes = metadata.declaredSize,
-                        )
+                val failure = copyDocumentToFile(context, uri, importedFile, metadata.declaredSize)
+                if (failure != null) {
+                    logImportFailure(context, uri, "copy_failed", failure)
+                    return when (failure) {
+                        is BoundedFileCopy.InsufficientStorageException -> Resolution.Failure(Error.InsufficientStorage)
+                        is SecurityException -> Resolution.Failure(Error.AccessDenied)
+                        // 来源已被移动/删除或提供方拒绝打开该类型（如 MediaDocumentsProvider 拒开 APK）：
+                        // 与「路径不存在或不再可访问」同义，给用户可执行的下一步而非笼统重试。
+                        is java.io.FileNotFoundException -> Resolution.Failure(Error.PathNotFound)
+                        else -> Resolution.Failure(Error.ImportFailed)
                     }
                 }
                 completed = true
@@ -225,15 +241,104 @@ internal class AgentFileReferenceGateway(
                 )
             } catch (_: BoundedFileCopy.InsufficientStorageException) {
                 Resolution.Failure(Error.InsufficientStorage)
-            } catch (_: SecurityException) {
+            } catch (failure: SecurityException) {
+                logImportFailure(context, uri, "security_exception", failure)
                 Resolution.Failure(Error.AccessDenied)
-            } catch (_: IOException) {
+            } catch (failure: IOException) {
+                logImportFailure(context, uri, "io_exception", failure)
                 Resolution.Failure(Error.ImportFailed)
-            } catch (_: RuntimeException) {
+            } catch (failure: RuntimeException) {
+                logImportFailure(context, uri, "runtime_exception", failure)
                 Resolution.Failure(Error.ImportFailed)
             } finally {
                 if (!completed) importDirectory.deleteRecursively()
             }
+        }
+
+        /** 依次尝试标准输入流与文件描述符两种读取方式，任一成功即返回 null，否则返回最后一个原因。 */
+        private fun copyDocumentToFile(
+            context: Context,
+            uri: Uri,
+            target: File,
+            declaredBytes: Long,
+        ): Throwable? {
+            val resolver = context.contentResolver
+            val parent = target.parentFile ?: return IOException("Missing import directory")
+            var lastFailure: Throwable? = null
+
+            fun copyFrom(open: () -> java.io.InputStream?): Boolean {
+                target.delete()
+                return try {
+                    val input = open() ?: return false
+                    val copied = input.use { source ->
+                        target.outputStream().use { output ->
+                            BoundedFileCopy.copyWithStorageReserve(
+                                input = source,
+                                output = output,
+                                targetDirectory = parent,
+                                declaredBytes = declaredBytes,
+                            )
+                        }
+                    }
+                    // 提供方中途截断/返回空流时不能把残缺文件当成功导入：声明大小已知且不一致则换下一种读取方式。
+                    if (declaredBytes > 0L && copied != declaredBytes) {
+                        lastFailure = IOException(
+                            "Imported size mismatch declared=$declaredBytes copied=$copied",
+                        )
+                        return false
+                    }
+                    true
+                } catch (failure: BoundedFileCopy.InsufficientStorageException) {
+                    lastFailure = failure
+                    false
+                } catch (failure: SecurityException) {
+                    lastFailure = failure
+                    false
+                } catch (failure: IOException) {
+                    lastFailure = failure
+                    false
+                } catch (failure: RuntimeException) {
+                    lastFailure = failure
+                    false
+                }
+            }
+
+            if (copyFrom { resolver.openInputStream(uri) }) return null
+            // 某些第三方文档提供方只实现 openFileDescriptor；若第一次已明确是空间不足则不再重试。
+            if (lastFailure is BoundedFileCopy.InsufficientStorageException) return lastFailure
+            if (copyFrom {
+                    resolver.openFileDescriptor(uri, "r")?.let { descriptor ->
+                        ParcelFileDescriptor.AutoCloseInputStream(descriptor)
+                    }
+                }
+            ) return null
+            if (lastFailure is BoundedFileCopy.InsufficientStorageException) return lastFailure
+            if (copyFrom {
+                    resolver.openAssetFileDescriptor(uri, "r")?.let { descriptor ->
+                        descriptor.createInputStream()
+                    }
+                }
+            ) return null
+            // 部分 ColorOS 文件选择器会返回 MediaDocumentsProvider 的 document:<id> URI，
+            // 但该提供方无法直接打开 APK 等非媒体文件；改走 MediaStore.Files 的同 ID 条目读取。
+            for (fallbackUri in mediaStoreFallbackUris(uri)) {
+                if (copyFrom { resolver.openInputStream(fallbackUri) }) return null
+                if (lastFailure is BoundedFileCopy.InsufficientStorageException) return lastFailure
+            }
+            return lastFailure ?: IOException("Document provider returned no stream")
+        }
+
+        private fun logImportFailure(
+            context: Context,
+            uri: Uri,
+            phase: String,
+            failure: Throwable?,
+        ) {
+            val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull().orEmpty()
+            AndroidAgentLogger.warn(
+                "File import failed phase=$phase authority=${uri.authority.orEmpty()} scheme=${uri.scheme.orEmpty()} " +
+                    "mime=${mime.ifBlank { "unknown" }} errorType=${failure?.safeLogType().orEmpty()}",
+            )
         }
 
         private fun documentMetadata(context: Context, uri: Uri): DocumentMetadata = try {
@@ -259,12 +364,47 @@ internal class AgentFileReferenceGateway(
             DocumentMetadata(null, -1L)
         }
 
-        internal fun safeImportName(name: String?): String = name.orEmpty()
-            .map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }
-            .joinToString("")
-            .take(80)
-            .takeUnless { it.isBlank() || it == "." || it == ".." }
-            ?: "imported-file"
+        internal fun safeImportName(name: String?): String {
+            val cleaned = name.orEmpty()
+                .map { if (it == '/' || it == '\\' || it.isISOControl()) '_' else it }
+                .joinToString("")
+                .trim()
+                .takeUnless { it.isBlank() || it == "." || it == ".." }
+                ?: return "imported-file"
+            // f2fs 文件名上限 255 字节：按 UTF-8 字节截断主体并保留扩展名，避免中文/emoji 长文件名写入失败。
+            val dot = cleaned.lastIndexOf('.')
+            val extension = if (
+                dot in 1 until cleaned.length - 1 && cleaned.length - dot <= 12 &&
+                cleaned.substring(0, dot).isNotBlank() &&
+                cleaned.substring(0, dot).trimEnd('.', ' ').isNotEmpty()
+            ) {
+                cleaned.substring(dot)
+            } else {
+                ""
+            }
+            val base = (if (extension.isEmpty()) cleaned else cleaned.dropLast(extension.length))
+                .trimEnd('.', ' ')
+                .ifBlank { "imported-file" }
+            val maxBytes = (NAME_MAX_BYTES - extension.toByteArray(Charsets.UTF_8).size).coerceAtLeast(16)
+            // 按码点截断，避免把 emoji 等代理对从中间切开产生孤代理（写盘时会被替换成 ? 或直接失败）。
+            val truncated = buildString {
+                var used = 0
+                var index = 0
+                while (index < base.length) {
+                    val codePoint = Character.codePointAt(base, index)
+                    val charCount = Character.charCount(codePoint)
+                    val segment = base.substring(index, index + charCount)
+                    val bytes = segment.toByteArray(Charsets.UTF_8).size
+                    if (used + bytes > maxBytes) break
+                    append(segment)
+                    used += bytes
+                    index += charCount
+                }
+            }.trimEnd('.', ' ').ifBlank { "imported-file" }
+            return truncated + extension
+        }
+
+        private const val NAME_MAX_BYTES = 180
 
         fun mapPrimaryStorageDocument(authority: String?, documentId: String): String? {
             if (authority != EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY) return null
@@ -287,8 +427,88 @@ internal class AgentFileReferenceGateway(
             }
         }
 
+        /**
+         * 外部存储文档映射：主存储走 [mapPrimaryStorageDocument]，SD 卡/USB 等可移动卷
+         * （卷 ID 形如 `1234-ABCD`）映射到 `/storage/<卷ID>/...`。
+         * 此前非 primary 卷一律返回 null，文件夹选择 SD 卡目录会直接报「不支持的提供方」。
+         */
+        internal fun mapExternalStorageDocument(authority: String?, documentId: String): String? {
+            mapPrimaryStorageDocument(authority, documentId)?.let { return it }
+            if (authority != EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY) return null
+            if (documentId.hasUnsupportedControlCharacter()) return null
+            val separator = documentId.indexOf(':')
+            if (separator <= 0) return null
+            val volumeId = documentId.substring(0, separator)
+            // 卷 ID 只允许字母数字与连字符，拒绝借卷 ID 做路径穿越。
+            if (!volumeId.matches(Regex("[A-Za-z0-9][A-Za-z0-9-]*"))) return null
+            val relativePath = documentId.substring(separator + 1)
+            if (
+                relativePath.startsWith('/') ||
+                relativePath.split('/').any { it == "." || it == ".." }
+            ) {
+                return null
+            }
+            val root = "/storage/$volumeId"
+            return if (relativePath.isEmpty()) root else "$root/$relativePath"
+        }
+
+        /**
+         * DownloadsProvider 文档映射：`raw:/storage/...` 直接还原真实路径（仅限 /storage 下且无穿越段）；
+         * `msf:<id>` / 纯数字 ID 由调用方走 MediaStore 查询，这里只处理 raw 形式。
+         */
+        internal fun mapDownloadsDocument(authority: String?, documentId: String): String? {
+            if (authority != DOWNLOADS_DOCUMENTS_AUTHORITY) return null
+            if (documentId.hasUnsupportedControlCharacter()) return null
+            if (!documentId.startsWith("raw:")) return null
+            val path = documentId.removePrefix("raw:")
+            if (!path.startsWith("/storage/")) return null
+            if (path.split('/').any { it == "." || it == ".." }) return null
+            return path
+        }
+
+        /**
+         * 由 MediaStore 的 display name + relative_path 还原共享存储路径。
+         * 名称或相对路径含穿越段、或相对路径是共享存储之外的绝对路径时拒绝，
+         * 避免被污染的 MediaStore 记录把引用指向任意文件。
+         */
+        internal fun mediaStoreSharedPath(displayName: String?, relativePath: String?): String? {
+            val name = displayName?.takeIf { it.isNotBlank() } ?: return null
+            if (name.contains('/') || name.contains('\\') || name == "." || name == "..") return null
+            if (name.hasUnsupportedControlCharacter()) return null
+            val relative = relativePath.orEmpty().trim()
+            if (relative.hasUnsupportedControlCharacter()) return null
+            val directory = when {
+                relative.isEmpty() -> SHARED_STORAGE_ROOT
+                relative.startsWith("/") -> {
+                    val trimmed = relative.trimEnd('/')
+                    if (trimmed != SHARED_STORAGE_ROOT && !trimmed.startsWith("$SHARED_STORAGE_ROOT/")) {
+                        return null
+                    }
+                    trimmed
+                }
+                else -> "$SHARED_STORAGE_ROOT/${relative.trimEnd('/')}"
+            }
+            if (directory.split('/').any { it == ".." }) return null
+            return "$directory/$name"
+        }
+
+        private const val DOWNLOADS_DOCUMENTS_AUTHORITY = "com.android.providers.downloads.documents"
+
         private fun queryLocalDocumentPath(context: Context, uri: Uri): String? {
+            // DownloadsProvider 的 msf:<id> 与 MediaDocumentsProvider 同理，用 MediaStore.Files 还原路径。
+            if (uri.authority == DOWNLOADS_DOCUMENTS_AUTHORITY) {
+                val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull()
+                val mediaId = documentId
+                    ?.removePrefix("msf:")
+                    ?.toLongOrNull()
+                if (mediaId != null) {
+                    queryMediaStorePathById(context, mediaId)?.let { return it }
+                }
+            }
             queryDataColumn(context, uri)?.let { return it }
+            // ColorOS 文件选择器「最近」列表返回 media.documents/document:<id>，APK 等非媒体类型
+            // 无法通过该提供方 openInputStream；先用 MediaStore.Files 把 <id> 还原成真实路径。
+            resolveMediaStoreDocumentPath(context, uri)?.let { return it }
             if (
                 uri.authority != EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY &&
                 uri.authority != MEDIA_DOCUMENTS_AUTHORITY
@@ -300,7 +520,58 @@ internal class AgentFileReferenceGateway(
             } catch (_: RuntimeException) {
                 null
             } ?: return null
-            return queryDataColumn(context, mediaUri)
+            queryDataColumn(context, mediaUri)?.let { return it }
+            return resolveMediaStoreUriPath(context, mediaUri)
+        }
+
+        private fun resolveMediaStoreDocumentPath(context: Context, uri: Uri): String? {
+            if (uri.authority != MEDIA_DOCUMENTS_AUTHORITY) return null
+            val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return null
+            return queryMediaStorePathById(context, mediaDocumentIdToMediaId(documentId) ?: return null)
+        }
+
+        private fun resolveMediaStoreUriPath(context: Context, mediaUri: Uri): String? {
+            val id = mediaUri.lastPathSegment?.toLongOrNull() ?: return null
+            return queryMediaStorePathById(context, id)
+        }
+
+        private fun mediaDocumentIdToMediaId(documentId: String): Long? =
+            documentId.substringAfter(':', documentId).toLongOrNull()
+
+        private fun mediaStoreFallbackUris(uri: Uri): List<Uri> {
+            if (uri.authority != MEDIA_DOCUMENTS_AUTHORITY) return emptyList()
+            val documentId = runCatching { DocumentsContract.getDocumentId(uri) }.getOrNull() ?: return emptyList()
+            val mediaId = mediaDocumentIdToMediaId(documentId) ?: return emptyList()
+            return listOf(
+                ContentUris.withAppendedId(MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL), mediaId),
+                ContentUris.withAppendedId(MediaStore.Files.getContentUri("external"), mediaId),
+            )
+        }
+
+        private fun queryMediaStorePathById(context: Context, mediaId: Long): String? {
+            val projection = arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.RELATIVE_PATH,
+            )
+            val selection = "${MediaStore.MediaColumns._ID} = ?"
+            val args = arrayOf(mediaId.toString())
+            val volumes = listOf(MediaStore.VOLUME_EXTERNAL, "external")
+            for (volume in volumes) {
+                val path = runCatching {
+                    context.contentResolver.query(
+                        MediaStore.Files.getContentUri(volume),
+                        projection,
+                        selection,
+                        args,
+                        null,
+                    )?.use { cursor ->
+                        if (!cursor.moveToFirst()) return@use null
+                        mediaStoreSharedPath(cursor.getString(0), cursor.getString(1))
+                    }
+                }.getOrNull()
+                if (!path.isNullOrBlank()) return path
+            }
+            return null
         }
 
         @Suppress("DEPRECATION")
@@ -314,7 +585,13 @@ internal class AgentFileReferenceGateway(
             )?.use { cursor ->
                 val dataIndex = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
                 if (dataIndex >= 0 && cursor.moveToFirst() && !cursor.isNull(dataIndex)) {
-                    cursor.getString(dataIndex)
+                    // 只信任共享存储下的 DATA 路径；提供方返回的私有目录路径不直接引用，
+                    // 否则会借 Root 校验把引用指向本不该读到的文件（流式导入仍可走授权读取）。
+                    cursor.getString(dataIndex)?.takeIf { path ->
+                        path.startsWith("/storage/") &&
+                            !path.hasUnsupportedControlCharacter() &&
+                            path.split('/').none { it == ".." }
+                    }
                 } else {
                     null
                 }

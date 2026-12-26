@@ -22,12 +22,13 @@ class AgentFileOperationsTest {
     private fun operations(): AgentFileOperations = AgentFileOperations(LocalFileToolBackend(temporary.root))
 
     @Test fun bytePaginationNeverSkipsContentHiddenByOutputLimit() {
-        val file = temporary.newFile("large.txt").apply { writeText("a".repeat(20_000)) }
+        // 显式 max_bytes 放宽到硬上限 128_000，超过部分按 next_offset_bytes 续读不丢内容。
+        val file = temporary.newFile("large.txt").apply { writeText("a".repeat(200_000)) }
         val operations = operations()
-        val first = JSONObject(operations.readFile(file.name, maxBytes = 65_536))
+        val first = JSONObject(operations.readFile(file.name, maxBytes = 262_144))
         assertTrue(first.toString(), first.getBoolean("truncated"))
-        assertEquals(16_000, first.getInt("bytes_read"))
-        val second = JSONObject(operations.readFile(file.name, offsetBytes = first.getLong("next_offset_bytes")))
+        assertEquals(128_000, first.getInt("bytes_read"))
+        val second = JSONObject(operations.readFile(file.name, offsetBytes = first.getLong("next_offset_bytes"), maxBytes = 262_144))
         assertFalse(second.getBoolean("truncated"))
         assertEquals(file.readText(), first.getString("content") + second.getString("content"))
     }
@@ -35,7 +36,7 @@ class AgentFileOperationsTest {
     @Test fun chineseAndSupplementaryCharactersSurviveByteBoundaries() {
         val original = "a".repeat(15_999) + "汉😀字"
         val file = temporary.newFile("utf8.txt").apply { writeText(original) }
-        val first = JSONObject(operations().readFile(file.name))
+        val first = JSONObject(operations().readFile(file.name, maxBytes = 16_000))
         assertEquals(15_999, first.getInt("bytes_read"))
         val second = JSONObject(operations().readFile(file.name, offsetBytes = first.getLong("next_offset_bytes")))
         assertEquals(original, first.getString("content") + second.getString("content"))
@@ -65,7 +66,7 @@ class AgentFileOperationsTest {
         val second = JSONObject(operations().readFile(file.name, startLine = 2, maxLines = 1))
         assertEquals("二\n", second.getString("content"))
         assertEquals(3, second.getInt("next_line"))
-        val longLine = JSONObject(operations().readFile(file.name, startLine = 3))
+        val longLine = JSONObject(operations().readFile(file.name, startLine = 3, maxBytes = 16_000))
         assertTrue(longLine.getBoolean("line_truncated"))
         assertEquals(3, longLine.getInt("next_line"))
         val remainder = JSONObject(operations().readFile(file.name, offsetBytes = longLine.getLong("next_offset_bytes")))

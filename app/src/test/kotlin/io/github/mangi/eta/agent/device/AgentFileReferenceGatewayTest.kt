@@ -272,6 +272,103 @@ class AgentFileReferenceGatewayTest {
         )
     }
 
+    @Test
+    fun mapExternalStorageDocument_mapsRemovableVolumeAndRejectsTraversal() {
+        assertEquals(
+            "/storage/1234-ABCD/Download/report.apk",
+            AgentFileReferenceGateway.mapExternalStorageDocument(
+                AgentFileReferenceGateway.EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY,
+                "1234-ABCD:Download/report.apk",
+            ),
+        )
+        assertEquals(
+            "/storage/1234-ABCD",
+            AgentFileReferenceGateway.mapExternalStorageDocument(
+                AgentFileReferenceGateway.EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY,
+                "1234-ABCD:",
+            ),
+        )
+        assertNull(
+            AgentFileReferenceGateway.mapExternalStorageDocument(
+                AgentFileReferenceGateway.EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY,
+                "1234-ABCD:Download/../secret",
+            ),
+        )
+        assertNull(
+            AgentFileReferenceGateway.mapExternalStorageDocument(
+                AgentFileReferenceGateway.EXTERNAL_STORAGE_DOCUMENTS_AUTHORITY,
+                "../../etc:passwd",
+            ),
+        )
+    }
+
+    @Test
+    fun mapDownloadsDocument_onlyAcceptsRawStoragePaths() {
+        assertEquals(
+            "/storage/emulated/0/Download/app.apk",
+            AgentFileReferenceGateway.mapDownloadsDocument(
+                "com.android.providers.downloads.documents",
+                "raw:/storage/emulated/0/Download/app.apk",
+            ),
+        )
+        assertNull(
+            AgentFileReferenceGateway.mapDownloadsDocument(
+                "com.android.providers.downloads.documents",
+                "raw:/data/data/com.example/secret",
+            ),
+        )
+        assertNull(
+            AgentFileReferenceGateway.mapDownloadsDocument(
+                "com.android.providers.downloads.documents",
+                "raw:/storage/emulated/0/../secret",
+            ),
+        )
+        assertNull(
+            AgentFileReferenceGateway.mapDownloadsDocument(
+                "com.android.providers.downloads.documents",
+                "msf:123",
+            ),
+        )
+    }
+
+    @Test
+    fun mediaStoreSharedPath_rejectsTraversalAndOutsideAbsolutePaths() {
+        assertEquals(
+            "/storage/emulated/0/Download/app.apk",
+            AgentFileReferenceGateway.mediaStoreSharedPath("app.apk", "Download/"),
+        )
+        assertEquals(
+            "/storage/emulated/0/app.apk",
+            AgentFileReferenceGateway.mediaStoreSharedPath("app.apk", ""),
+        )
+        assertNull(AgentFileReferenceGateway.mediaStoreSharedPath("../secret", "Download/"))
+        assertNull(AgentFileReferenceGateway.mediaStoreSharedPath("a/b.apk", "Download/"))
+        assertNull(AgentFileReferenceGateway.mediaStoreSharedPath("app.apk", "/data/data/com.example/"))
+        assertNull(AgentFileReferenceGateway.mediaStoreSharedPath("app.apk", "Download/../../secret/"))
+    }
+
+    @Test
+    fun safeImportName_truncatesEmojiWithoutSplittingSurrogatePairs() {
+        val name = "😀".repeat(80) + ".apk"
+        val safe = AgentFileReferenceGateway.safeImportName(name)
+        assertTrue(safe.endsWith(".apk"))
+        assertTrue(safe.toByteArray(Charsets.UTF_8).size <= 180)
+        // 不应出现孤代理：每个高代理后必须跟低代理。
+        var index = 0
+        while (index < safe.length) {
+            val char = safe[index]
+            if (char.isHighSurrogate()) {
+                assertTrue(index + 1 < safe.length && safe[index + 1].isLowSurrogate())
+                index += 2
+            } else {
+                assertFalse(char.isLowSurrogate())
+                index += 1
+            }
+        }
+        assertEquals("report.apk", AgentFileReferenceGateway.safeImportName("report .apk"))
+        assertEquals("imported-file", AgentFileReferenceGateway.safeImportName("..."))
+    }
+
     private fun assertFailure(
         expected: AgentFileReferenceGateway.Error,
         result: AgentFileReferenceGateway.Resolution,

@@ -487,8 +487,8 @@ internal object SpeechModelCatalog {
     fun resolveTts(settings: SpeechSettings): ResolvedTtsModel {
         val presets = ttsPresets(settings.tts)
         return when (settings.tts) {
-            TtsProvider.NONE -> ResolvedTtsModel(
-                provider = TtsProvider.NONE,
+            TtsProvider.NONE, TtsProvider.SYSTEM -> ResolvedTtsModel(
+                provider = settings.tts,
                 preset = null,
                 modelId = "",
                 streamModelId = null,
@@ -666,7 +666,7 @@ internal object SpeechModelCatalog {
         val before = resolveTts(settings)
         val trimmed = modelId.trim()
         val updated = when (settings.tts) {
-            TtsProvider.NONE, TtsProvider.DEEPSEEK -> settings
+            TtsProvider.NONE, TtsProvider.DEEPSEEK, TtsProvider.SYSTEM -> settings
             TtsProvider.QWEN -> settings.copy(
                 qwenTts = settings.qwenTts.copy(
                     model = trimmed,
@@ -705,7 +705,7 @@ internal object SpeechModelCatalog {
     }
 
     fun voiceFor(settings: SpeechSettings, provider: TtsProvider): String = when (provider) {
-        TtsProvider.NONE -> ""
+        TtsProvider.NONE, TtsProvider.SYSTEM -> ""
         TtsProvider.QWEN -> settings.qwenVoice
         TtsProvider.DOUBAO -> {
             val group = resolveTts(settings.copy(tts = TtsProvider.DOUBAO)).voiceGroup
@@ -719,7 +719,7 @@ internal object SpeechModelCatalog {
     }
 
     fun withVoice(settings: SpeechSettings, provider: TtsProvider, voice: String): SpeechSettings = when (provider) {
-        TtsProvider.NONE -> settings
+        TtsProvider.NONE, TtsProvider.SYSTEM -> settings
         TtsProvider.QWEN -> settings.copy(qwenVoice = voice)
         TtsProvider.DOUBAO -> settings.copy(doubaoVoice = voice)
         TtsProvider.GEMINI -> settings.copy(geminiTts = settings.geminiTts.copy(voice = voice))

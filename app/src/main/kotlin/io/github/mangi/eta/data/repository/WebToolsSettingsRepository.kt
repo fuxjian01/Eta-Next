@@ -79,20 +79,8 @@ internal object WebToolsSettingsRepository {
             val provider = builtin ?: ProviderRepository.allProviders().firstOrNull {
                 ProviderSourceRegistry.resolve(it) == ProviderSourceTypes.DEEPSEEK && it.apiKey.isNotBlank()
             }
-            provider?.let { it.apiKey.trim() to normalizeDeepSeekBaseUrl(it.baseUrl) }
+            provider?.let { it.apiKey.trim() to it.baseUrl.trim() }
         }.getOrNull()
-    }
-
-    /** 将 DeepSeek Anthropic 兼容地址规范化为根服务地址，避免网页搜索/抓取拼出 `/anthropic/v1/tools/...`。 */
-    internal fun normalizeDeepSeekBaseUrl(raw: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        val lower = trimmed.lowercase()
-        val stripped = when {
-            lower.endsWith("/anthropic/v1") -> trimmed.dropLast("/anthropic/v1".length)
-            lower.endsWith("/anthropic") -> trimmed.dropLast("/anthropic".length)
-            else -> trimmed
-        }
-        return stripped.trimEnd('/')
     }
 
     suspend fun resolveRuntimeConfig(context: Context): WebToolsRuntimeConfig = withContext(Dispatchers.IO) {

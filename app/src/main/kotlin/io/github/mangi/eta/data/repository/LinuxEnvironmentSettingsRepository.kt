@@ -17,6 +17,11 @@ internal object LinuxEnvironmentSettingsRepository {
     private var cachedSelection: LinuxDistribution? = null
     private val cachedBackends = java.util.concurrent.ConcurrentHashMap<LinuxDistribution, LinuxExecutionBackend>()
 
+    /** 页面首帧只取已读取的值；缺失时由后台 Flow 解析真实环境。 */
+    fun cachedSelectionForUi(): LinuxDistribution? = cachedSelection
+
+    fun cachedBackendForUi(distribution: LinuxDistribution): LinuxExecutionBackend? = cachedBackends[distribution]
+
     fun backend(context: Context, distribution: LinuxDistribution): LinuxExecutionBackend =
         cachedBackends[distribution] ?: defaultBackend(context, distribution)
 
@@ -38,10 +43,11 @@ internal object LinuxEnvironmentSettingsRepository {
         rootAvailable = TerminalRuntime.rootAvailable,
     )
 
+    // 2.0.6：构建默认走 root chroot（快一倍）；PRoot 保留日常终端，用户手动选择优先于默认。
     internal fun resolveBackend(legacyReady: Boolean, prootReady: Boolean, rootAvailable: Boolean): LinuxExecutionBackend = when {
+        rootAvailable -> LinuxExecutionBackend.CHROOT
         legacyReady -> LinuxExecutionBackend.CHROOT
         prootReady -> LinuxExecutionBackend.PROOT
-        rootAvailable -> LinuxExecutionBackend.CHROOT
         else -> LinuxExecutionBackend.PROOT
     }
 

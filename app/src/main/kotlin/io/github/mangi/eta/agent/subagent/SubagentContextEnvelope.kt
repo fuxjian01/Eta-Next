@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.subagent
 
+import io.github.mangi.eta.agent.device.AgentDeviceProfile
 import io.github.mangi.eta.agent.terminal.TerminalEnvironment
 import io.github.mangi.eta.agent.terminal.TerminalExecutionContext
 import java.time.ZoneId
@@ -40,6 +41,9 @@ internal object SubagentContextEnvelope {
             .append(now.zone.id)
             .appendLine(")")
         append("root_status: ").appendLine(if (rootAvailable) "granted" else "unconfirmed")
+        AgentDeviceProfile.current().formatSummary().takeIf { it.isNotBlank() }?.let {
+            append("device: ").appendLine(it)
+        }
         if (executionContext != null) {
             append("android_cwd: ").appendLine(
                 executionContext.androidCwdFor(executionContext.identityFor(TerminalEnvironment.ANDROID, rootAvailable)),
@@ -59,7 +63,7 @@ internal object SubagentContextEnvelope {
             append("当前处于只读取证锁（readonly=true）：文件写入/编辑、终端命令执行、设备与个人数据写操作、网页表单输入及屏幕 GUI 手势均已在执行器边界锁定拒绝，请仅调用只读检索与读取工具高效取证。")
         } else {
             append("当前处于可执行模式：不可嵌套调用 subagent，也不可修改长期记忆（memory_write）、安装技能、创建持久守护进程（terminal_daemon）或管理定时任务。")
-            append("离屏浏览器（browser_use）已自动隔离至当前子分身专属会话；屏幕 GUI 工具受全局互斥锁排队保护，仅在确需操作无接口第三方应用时优先于后台虚拟屏执行，严禁替用户完成支付、密码输入或不可逆外发确认。")
+            append("Next 子代理不使用屏幕 GUI 与 browser_use（虚拟屏操作由主 Agent 亲自执行）；文件交付 create_deliverable 按 Profile 白名单可用。")
         }
         appendLine()
         appendLine("</subagent_context>")

@@ -1,0 +1,26 @@
+# Next 内置应用知识：纯文本，可被用户知识文件整体覆盖。深链为候选，失败降级路径复跑。
+id: taobao
+name: 淘宝
+package: com.taobao.taobao
+aliases: taobao, 淘
+keywords: 购物, 商品, 订单, 购物车, 快递, 物流
+notes: 下单付款只导航到确认页，付款由用户本人完成。
+
+route: search
+title: 搜索商品
+keywords: 搜索, 搜, 买, 找商品
+deeplink: taobao://s.taobao.com?q={query}
+path: 搜索 > 输入:{query}
+verify: 综合, 销量, 价格
+
+route: orders
+title: 我的订单
+keywords: 订单, 物流, 快递, 售后
+path: 我的淘宝 > 我的订单
+verify: 全部订单, 待发货, 待收货
+
+route: cart
+title: 购物车
+keywords: 购物车
+path: 购物车
+verify: 购物车, 结算

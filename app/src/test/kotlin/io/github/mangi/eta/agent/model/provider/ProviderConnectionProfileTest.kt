@@ -4,11 +4,12 @@ import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderAuthModes
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
-import io.github.mangi.eta.agent.model.AgentMessage
 import io.github.mangi.eta.agent.model.provider.openai.OpenAiResponsesProvider
 
 class ProviderConnectionProfileTest {
@@ -19,7 +20,7 @@ class ProviderConnectionProfileTest {
             openAiEndpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
             authMode = ProviderAuthModes.OPENAI_CHATGPT,
         )
-        val effective = ProviderRequest(original, emptyList()).effectiveConfig
+        val effective = ProviderRequest(original, JSONArray(), JSONArray()).effectiveConfig
         assertEquals("https://chatgpt.com/backend-api/codex", effective.baseUrl)
         assertEquals(OpenAiEndpointMode.RESPONSES, effective.openAiEndpointMode)
         assertEquals("", effective.apiKey)
@@ -30,7 +31,7 @@ class ProviderConnectionProfileTest {
     @Test
     fun ApiKeyProjectionKeepsCustomEndpointAndCredentials() {
         val original = config().copy(baseUrl = "https://custom-gateway.example/v1", apiKey = "api-fixture")
-        assertEquals(original, ProviderRequest(original, emptyList()).effectiveConfig)
+        assertEquals(original, ProviderRequest(original, JSONArray(), JSONArray()).effectiveConfig)
     }
 
     @Test
@@ -39,7 +40,7 @@ class ProviderConnectionProfileTest {
             authMode = ProviderAuthModes.XAI_GROK,
             openAiEndpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
         )
-        val effective = ProviderRequest(original, emptyList()).effectiveConfig
+        val effective = ProviderRequest(original, JSONArray(), JSONArray()).effectiveConfig
         assertEquals(OpenAiEndpointMode.RESPONSES, effective.openAiEndpointMode)
         assertEquals("https://cli-chat-proxy.grok.com/v1", effective.baseUrl)
         assertEquals(OpenAiResponsesProvider, ProviderClientFactory.getClient(original))
@@ -69,7 +70,8 @@ class ProviderConnectionProfileTest {
                 authMode = ProviderAuthModes.XAI_GROK,
                 extraBodyJson = """{"model":"unexpected-model","stream":false}""",
             ),
-            listOf(AgentMessage.userText("fixture")),
+            JSONArray().put(JSONObject().put("role", "user").put("content", "fixture")),
+            JSONArray(),
         )
         assertEquals("grok-fixture", request.getString("model"))
         assertTrue(request.getBoolean("stream"))

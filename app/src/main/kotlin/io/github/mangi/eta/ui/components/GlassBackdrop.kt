@@ -6,12 +6,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.Density
 import io.github.mangi.eta.ui.app.LocalGlassPageBackdrop
 import io.github.mangi.eta.ui.app.LocalGlassSceneBackdrop
@@ -29,11 +31,39 @@ internal fun rememberGlassBackdrop(
     containerColor: Color = MiuixTheme.colorScheme.surface,
 ): LayerBackdrop? {
     if (!isRuntimeShaderSupported()) return null
-    return rememberLayerBackdrop(backgroundColor = containerColor)
+    return rememberLayerBackdrop {
+        drawRect(containerColor)
+        drawContent()
+    }
 }
 
 internal fun Modifier.captureGlassBackdrop(backdrop: LayerBackdrop?): Modifier =
     if (backdrop == null) this else layerBackdrop(backdrop)
+
+/**
+ * 组合壁纸层与前景滚动层为单一 [LayerBackdrop]：仅用于主页液态玻璃模式，
+ * 让底部输入栏与悬浮按钮能同时折射底层壁纸和滚过其下方的消息卡片。
+ */
+@Composable
+internal fun rememberCompositeGlassBackdrop(
+    baseBackdrop: Backdrop?,
+    fallbackColor: Color = MiuixTheme.colorScheme.surface,
+): Pair<LayerBackdrop?, Modifier> {
+    if (!isRuntimeShaderSupported()) return null to Modifier
+    var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val backdrop = rememberLayerBackdrop {
+        if (baseBackdrop != null) {
+            val attached = coordinates?.takeIf { it.isAttached }
+            with(baseBackdrop) { drawBackdrop(this@rememberLayerBackdrop, attached) }
+        } else if (fallbackColor.alpha > 0f) {
+            drawRect(fallbackColor)
+        }
+        drawContent()
+    }
+    return backdrop to Modifier
+        .onGloballyPositioned { coordinates = it }
+        .layerBackdrop(backdrop)
+}
 
 /**
  * 按需录制根场景的 Backdrop 代理：仅当弹窗、底部抽屉或气泡菜单实际采样时才将根容器
@@ -42,8 +72,7 @@ internal fun Modifier.captureGlassBackdrop(backdrop: LayerBackdrop?): Modifier =
 @Stable
 internal class DemandSceneBackdrop(
     private val delegate: LayerBackdrop,
-    @Volatile
-    var fallbackColor: Color = Color.Transparent,
+    private val fallbackColor: Color = Color.Transparent,
 ) : Backdrop {
     private val mainHandler = Handler(Looper.getMainLooper())
 

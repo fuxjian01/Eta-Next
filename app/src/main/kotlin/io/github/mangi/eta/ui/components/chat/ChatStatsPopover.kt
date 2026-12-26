@@ -23,10 +23,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
@@ -77,6 +75,7 @@ import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.label
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
 
 /**
  * 单轮回答底部的轻量性能统计胶囊：
@@ -112,7 +111,7 @@ internal fun TurnStatsPill(
     }
 
     val interactionSource = remember { MutableInteractionSource() }
-    val restingTint = MiuixTheme.colorScheme.onSurfaceVariantActions
+    val restingTint = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.78f)
     val activeBg = if (open) {
         MiuixTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     } else {
@@ -233,6 +232,7 @@ internal fun ContextUsageStatsPopoverPopup(
     canCompact: Boolean,
     onCompact: () -> Unit,
     onDismissRequest: () -> Unit,
+    onOpenTokenUsageDashboard: (() -> Unit)? = null,
     show: Boolean = true,
     anchor: GlassPopupAnchor? = null,
     anchorContent: (@Composable () -> Unit)? = null,
@@ -241,20 +241,21 @@ internal fun ContextUsageStatsPopoverPopup(
     onMeasured: ((Size) -> Unit)? = null,
 ) {
     val stats = usage.sessionStats
-    val cacheHit = if (stats.promptTokens > 0L && stats.cachedTokens > 0L) {
+    // 命中率常显：有输入就显示，缓存为 0 显示 0%，不再整行消失（1.5.5）
+    val cacheHit = if (stats.promptTokens > 0) {
         formatCacheHitPercent(stats.cachedTokens, stats.promptTokens)
     } else {
         null
     }
     val avgTtftMs = if (stats.ttftSteps > 0) stats.ttftMs / stats.ttftSteps else null
-    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0L) {
+    val sessionSpeed = if (stats.decodeMs > 0L && stats.decodeTokens > 0) {
         "${formatTokensPerSecond(stats.decodeTokens.toDouble() / (stats.decodeMs.toDouble() / 1_000.0))} tok/s"
     } else {
         null
     }
 
     // GlassTransformPopup 内部 GlassPopupColumn 仅采样前 8 个直接子节点的固有高度；
-    // 整张统计卡包成单一 Column，避免末尾「压缩上下文」按钮落到第 9 个子节点而被漏算裁切。
+    // 整张统计卡包成单一 Column，避免末尾「压缩上下文」与「用量监控」按钮落到第 9 个子节点而被漏算裁切。
     val body: @Composable ColumnScope.() -> Unit = {
         Column(modifier = Modifier.fillMaxWidth()) {
             StatsSectionHeader(
@@ -269,7 +270,7 @@ internal fun ContextUsageStatsPopoverPopup(
                         label = stringResource(R.string.ui_contextual_usage_d12810),
                         value = summaryText.replace(" tokens · ", " · "),
                     )
-                } else {
+                } else if (usage.contextWindow != null) {
                     Text(
                         text = detailText,
                         style = MiuixTheme.textStyles.footnote1.copy(
@@ -280,7 +281,7 @@ internal fun ContextUsageStatsPopoverPopup(
                     )
                 }
                 if (stats.hasTokenUsage) {
-                    if (stats.promptTokens > 0L || stats.outputTokens > 0L) {
+                    if (stats.promptTokens > 0 || stats.outputTokens > 0) {
                         if (cacheHit != null) {
                             StatsDetailRow(label = stringResource(R.string.stats_cache_hit), value = "$cacheHit%")
                         }
@@ -288,13 +289,13 @@ internal fun ContextUsageStatsPopoverPopup(
                             label = stringResource(R.string.stats_cache_miss),
                             value = "${formatExactTokenCount(stats.uncachedInputTokens)} tok",
                         )
-                        if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0L) {
+                        if (stats.hasCacheWriteTokens || stats.cacheWriteTokens > 0) {
                             StatsDetailRow(
                                 label = stringResource(R.string.stats_cache_write),
                                 value = "${formatExactTokenCount(stats.cacheWriteTokens)} tok",
                             )
                         }
-                        if (stats.cachedTokens > 0L) {
+                        if (stats.cachedTokens > 0) {
                             StatsDetailRow(
                                 label = stringResource(R.string.stats_cache_read),
                                 value = "${formatExactTokenCount(stats.cachedTokens)} tok",
@@ -366,7 +367,7 @@ internal fun ContextUsageStatsPopoverPopup(
                         }
                         StatsDetailRow(label = subLabel, value = subValue)
                     }
-                    if (stats.ttlOrPrefixMissTokens > 5_000L) {
+                    if (stats.ttlOrPrefixMissTokens > 5_000) {
                         StatsDetailRow(
                             label = stringResource(R.string.stats_non_incremental_miss),
                             value = "${formatExactTokenCount(stats.ttlOrPrefixMissTokens)} tok",
@@ -428,6 +429,21 @@ internal fun ContextUsageStatsPopoverPopup(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            if (onOpenTokenUsageDashboard != null) {
+                Spacer(Modifier.height(8.dp))
+                TextButton(
+                    text = stringResource(R.string.token_usage_open_dashboard),
+                    onClick = {
+                        onDismissRequest()
+                        onOpenTokenUsageDashboard()
+                    },
+                    minWidth = 0.dp,
+                    minHeight = 32.dp,
+                    cornerRadius = 16.dp,
+                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 5.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
         }
     }
     val overlayBackdrop = currentGlassOverlayBackdrop()
@@ -471,10 +487,9 @@ internal fun ChatStatsPopoverPopup(
     ) {
         val cardModifier = Modifier
             .widthIn(min = 256.dp, max = 328.dp)
-            .dropShadow(
-                shape = RoundedCornerShape(18.dp),
-                shadow = Shadow(radius = 16.dp, color = Color.Black, alpha = 0.12f),
-            )
+            // 阴影统一（2.1.8）：余额胶囊同款同参数原样。
+            .graphicsLayer { outsets = balanceCapsuleShadowOutsets() }
+            .balanceCapsuleDropShadow(cornerRadius = 18.dp, elevationDp = 6f)
             .squircleSurface(
                 color = MiuixTheme.colorScheme.surfaceContainer,
                 cornerRadius = 18.dp,
@@ -595,8 +610,8 @@ private fun StatsDetailRow(
 
 @Composable
 private fun StatsOutputRow(
-    outputTokens: Long,
-    reasoningTokens: Long,
+    outputTokens: Int,
+    reasoningTokens: Int,
 ) {
     val labelColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val valueColor = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.82f)
@@ -614,7 +629,7 @@ private fun StatsOutputRow(
             color = labelColor,
         )
         Spacer(Modifier.width(16.dp))
-        val reasoningSuffix = if (reasoningTokens > 0L) {
+        val reasoningSuffix = if (reasoningTokens > 0) {
             stringResource(R.string.stats_output_reasoning_suffix, formatExactTokenCount(reasoningTokens))
         } else {
             null
@@ -725,14 +740,11 @@ internal fun formatTokensPerSecond(tps: Double): String {
     return if (decimal == 0) whole.toString() else "$whole.$decimal"
 }
 
-internal fun formatExactTokenCount(tokens: Long, locale: Locale = Locale.getDefault()): String =
-    NumberFormat.getIntegerInstance(locale).format(tokens.coerceAtLeast(0L))
-
 internal fun formatExactTokenCount(tokens: Int, locale: Locale = Locale.getDefault()): String =
-    formatExactTokenCount(tokens.toLong(), locale)
+    NumberFormat.getIntegerInstance(locale).format(tokens.coerceAtLeast(0))
 
-internal fun formatCacheHitPercent(cachedTokens: Long, promptTokens: Long): String? {
-    if (promptTokens <= 0L || cachedTokens < 0L) return null
+internal fun formatCacheHitPercent(cachedTokens: Int, promptTokens: Int): String? {
+    if (promptTokens <= 0 || cachedTokens < 0) return null
     if (cachedTokens >= promptTokens) return "100"
     val ratio = cachedTokens.toDouble() / promptTokens.toDouble() * 100.0
     val rounded = ratio.roundToInt()
@@ -740,6 +752,3 @@ internal fun formatCacheHitPercent(cachedTokens: Long, promptTokens: Long): Stri
     val oneDecimal = (ratio * 10.0).toInt() / 10.0
     return if (oneDecimal < 100.0) "%.1f".format(Locale.US, oneDecimal) else "99.9"
 }
-
-internal fun formatCacheHitPercent(cachedTokens: Int, promptTokens: Int): String? =
-    formatCacheHitPercent(cachedTokens.toLong(), promptTokens.toLong())

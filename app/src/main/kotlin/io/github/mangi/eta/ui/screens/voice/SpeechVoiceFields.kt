@@ -13,15 +13,16 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
 import io.github.mangi.eta.data.provider.SpeechVoiceCatalog
+import io.github.mangi.eta.ui.animation.MotionTokens
 import io.github.mangi.eta.ui.components.GlassSpinnerPreference
 import io.github.mangi.eta.ui.components.SettingsTextField
 import top.yukonga.miuix.kmp.basic.DropdownItem
-import top.yukonga.miuix.kmp.preference.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
 
 @Composable
 internal fun SpeechVoiceSection(store: SpeechSettingsStore) {
     val settings = store.settings
-    if (settings.tts == TtsProvider.NONE) return
+    if (settings.tts == TtsProvider.NONE || settings.tts == TtsProvider.SYSTEM) return
     val resolved = SpeechModelCatalog.resolveTts(settings)
     val voice = SpeechModelCatalog.voiceFor(settings, settings.tts)
     val presets = SpeechVoiceCatalog.presetsForGroup(resolved.voiceGroup)
@@ -60,7 +61,11 @@ internal fun SpeechVoiceSection(store: SpeechSettingsStore) {
                     onSelectedIndexChange = onSelectIndex,
                 )
             }
-            AnimatedVisibility(visible = custom) {
+            AnimatedVisibility(
+                visible = custom,
+                enter = MotionTokens.ExpandEnter,
+                exit = MotionTokens.CollapseExit,
+            ) {
                 SpeechFieldColumn {
                     SettingsTextField(
                         label = stringResource(R.string.speech_voice_id),
@@ -108,4 +113,5 @@ private fun voiceNoteText(provider: TtsProvider, modelId: String, voiceGroup: St
     TtsProvider.DEEPSEEK -> stringResource(R.string.speech_deepseek_voice_note)
     TtsProvider.OPENAI_COMPATIBLE -> stringResource(R.string.speech_openai_voice_note)
     TtsProvider.NONE -> ""
+    TtsProvider.SYSTEM -> "系统语音免 Key，使用手机自带文字转语音引擎"
 }

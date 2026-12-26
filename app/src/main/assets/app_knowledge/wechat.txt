@@ -1,0 +1,33 @@
+# Next 内置应用知识：纯文本，可被用户知识文件整体覆盖。微信深链能力有限，以路径复跑为主。
+id: wechat
+name: 微信
+package: com.tencent.mm
+aliases: wechat, Weixin
+keywords: 聊天, 朋友圈, 扫一扫, 小程序, 公众号, 支付
+notes: 聊天对象需在会话列表/搜索里按名字点开；发送消息等写操作按既有规则执行。
+
+route: scan
+title: 扫一扫
+keywords: 扫一扫, 扫码, 二维码
+deeplink: weixin://dl/scan
+path: 发现 > 扫一扫
+verify: 扫一扫, 相册
+
+route: moments
+title: 朋友圈
+keywords: 朋友圈, 动态
+deeplink: weixin://dl/moments
+path: 发现 > 朋友圈
+verify: 朋友圈
+
+route: chat_search
+title: 搜索聊天
+keywords: 找人, 聊天, 发消息, 联系人
+path: 搜索 > 输入:{query} > {query}
+verify: 发消息
+
+route: discover
+title: 发现页
+keywords: 发现, 小程序, 视频号
+path: 发现
+verify: 朋友圈, 视频号, 小程序

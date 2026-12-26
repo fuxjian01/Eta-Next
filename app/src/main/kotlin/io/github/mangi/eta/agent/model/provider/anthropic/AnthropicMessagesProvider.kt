@@ -1,7 +1,5 @@
 package io.github.mangi.eta.agent.model.provider.anthropic
 
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentToolDefinition
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
@@ -20,6 +18,7 @@ import okhttp3.Headers
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal object AnthropicMessagesProvider : AgentProviderClient {
@@ -30,7 +29,12 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
     override val capabilities: ProviderCapabilities =
         ProviderCapabilities(
             endpoint = EndpointKind.ANTHROPIC_MESSAGES,
+            streamingText = true,
+            streamingToolCalls = true,
+            imageInput = true,
             toolResultImages = true,
+            strictTools = false,
+            parallelToolCalls = false,
         )
 
     override fun complete(
@@ -79,11 +83,10 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
                 val assistant = AnthropicMessagesStream.read(
                     stream = response.body.byteStream(),
                     runController = runController,
-                    origin = ProtocolCompat.replayOrigin(EndpointKind.ANTHROPIC_MESSAGES, config),
                     requireThinkingSignature = compat.requiresThinkingSignatureOnToolTurn,
                     onEvent = onEvent,
                 )
-                onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
+                onEvent(ProviderEvent.Completed(assistant.optString("finish_reason").ifBlank { null }))
                 return ProviderResponse(assistant)
             }
         } catch (throwable: Throwable) {
@@ -97,8 +100,8 @@ internal object AnthropicMessagesProvider : AgentProviderClient {
 
     internal fun buildRequestJson(
         config: AgentModelClient.ModelConfig,
-        messages: List<AgentMessage>,
-        tools: List<AgentToolDefinition> = emptyList(),
+        messages: JSONArray,
+        tools: JSONArray = JSONArray(),
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject = AnthropicMessagesRequest.build(

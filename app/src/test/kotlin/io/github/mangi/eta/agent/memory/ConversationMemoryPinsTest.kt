@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.memory
 import io.github.mangi.eta.data.repository.AgentMemorySnapshot
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConversationMemoryPinsTest {
@@ -29,7 +30,15 @@ class ConversationMemoryPinsTest {
         ConversationMemoryPins.forget(id)
         assertEquals("r10", ConversationMemoryPins.contextFor(id, snapshot("# 核心记忆\n写入", "r10"), 128_000).revision)
 
-        val switched = ConversationMemoryPins.contextFor(id, snapshot("# 核心记忆\n写入", "r10"), 32_000)
-        assertEquals(AgentMemoryContextBuilder.coreBudgetChars(32_000), switched.coreBudgetChars)
+        val switched = ConversationMemoryPins.contextFor(
+            id, snapshot("# 核心记忆\n写入", "r10"), 32_000, budgetChars = 600,
+        )
+        assertEquals(600, switched.coreBudgetChars)
+
+        // 本轮问题变化时重新检索相关要点，不沿用上一轮快照。
+        val requiried = ConversationMemoryPins.contextFor(
+            id, snapshot("# 核心记忆\n- 写入要点", "r10"), 32_000, query = "写入", budgetChars = 600,
+        )
+        assertTrue(requiried.coreContent.contains("写入要点"))
     }
 }

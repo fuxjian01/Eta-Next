@@ -30,7 +30,7 @@ import androidx.room.migration.Migration
         ProjectEntity::class,
         SubagentSessionEntity::class,
     ],
-    version = 37,
+    version = 38,
     exportSchema = false,
 )
 internal abstract class EtaDatabase : RoomDatabase() {
@@ -87,6 +87,7 @@ internal abstract class EtaDatabase : RoomDatabase() {
                         MIGRATION_34_35,
                         MIGRATION_35_36,
                         MIGRATION_36_37,
+                        MIGRATION_37_38,
                     )
                     .addCallback(object : Callback() {
                         override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
@@ -274,9 +275,8 @@ internal abstract class EtaDatabase : RoomDatabase() {
             database.execSQL("ALTER TABLE provider_models ADD COLUMN reasoning_field TEXT")
         }
 
-        internal val MIGRATION_35_36 = Migration(35, 36) { database ->
-            database.execSQL(
-                "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
+        private const val SUBAGENT_SESSIONS_CREATE_SQL =
+            "CREATE TABLE IF NOT EXISTS subagent_sessions (" +
                     "id TEXT NOT NULL, " +
                     "session_scope_key TEXT NOT NULL, " +
                     "subagent_id TEXT NOT NULL, " +
@@ -300,7 +300,9 @@ internal abstract class EtaDatabase : RoomDatabase() {
                     "created_at INTEGER NOT NULL, " +
                     "updated_at INTEGER NOT NULL, " +
                     "PRIMARY KEY(id))"
-            )
+
+        internal val MIGRATION_35_36 = Migration(35, 36) { database ->
+            database.execSQL(SUBAGENT_SESSIONS_CREATE_SQL)
             database.execSQL(
                 "CREATE UNIQUE INDEX IF NOT EXISTS index_subagent_sessions_session_scope_key_subagent_id " +
                     "ON subagent_sessions(session_scope_key, subagent_id)"
@@ -319,6 +321,38 @@ internal abstract class EtaDatabase : RoomDatabase() {
 
         internal val MIGRATION_36_37 = Migration(36, 37) { database ->
             database.execSQL("ALTER TABLE provider_models ADD COLUMN max_output_tokens_override INTEGER")
+        }
+
+        // 合并版（Eta main + Next 2.2.3）：两边在 36→37 上分叉——Eta 加的是
+        // provider_models.max_output_tokens_override，Next 加的是
+        // model_providers.extra_api_keys_json 与 mcp_servers 的 stdio 列。
+        // 37→38 统一按列存在性补齐，无论旧库来自哪一侧都能无破坏升级。
+        internal val MIGRATION_37_38 = Migration(37, 38) { database ->
+            addColumnIfMissing(database, "model_providers", "extra_api_keys_json", "TEXT NOT NULL DEFAULT '[]'")
+            addColumnIfMissing(database, "mcp_servers", "transport", "TEXT NOT NULL DEFAULT 'http'")
+            addColumnIfMissing(database, "mcp_servers", "stdio_config_json", "TEXT")
+            addColumnIfMissing(database, "provider_models", "max_output_tokens_override", "INTEGER")
+            addColumnIfMissing(database, "provider_models", "max_output_tokens", "INTEGER")
+            addColumnIfMissing(database, "provider_models", "reasoning_field", "TEXT")
+            addColumnIfMissing(database, "provider_models", "api_protocol_override", "TEXT")
+            addColumnIfMissing(database, "provider_models", "base_url_override", "TEXT")
+            if (!hasTable(database, "subagent_sessions")) {
+                database.execSQL(SUBAGENT_SESSIONS_CREATE_SQL)
+            }
+        }
+
+        private fun addColumnIfMissing(
+            database: androidx.sqlite.db.SupportSQLiteDatabase,
+            table: String,
+            column: String,
+            definition: String,
+        ) {
+            database.query("PRAGMA table_info($table)").use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(cursor.getColumnIndexOrThrow("name")) == column) return
+                }
+            }
+            database.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
         }
 
         private fun createSubagentCleanup(database: androidx.sqlite.db.SupportSQLiteDatabase) {

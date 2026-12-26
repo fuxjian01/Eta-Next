@@ -4,14 +4,13 @@ import android.content.Context
 import android.util.JsonReader
 import android.util.JsonToken
 import androidx.room.withTransaction
+import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.ToolCallDetail
+import io.github.mangi.eta.agent.model.ToolCallDetailCodec
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.roleplay.RoleplayBinding
 import io.github.mangi.eta.agent.roleplay.RoleplayMessageState
-import io.github.mangi.eta.agent.runtime.AgentTokenUsage
-import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
-import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
-import io.github.mangi.eta.data.db.ChunkedTextDao
 import io.github.mangi.eta.data.db.ConversationContextCheckpointEntity
 import io.github.mangi.eta.data.db.ConversationEntity
 import io.github.mangi.eta.data.db.ConversationMetadata
@@ -26,6 +25,7 @@ import io.github.mangi.eta.data.model.toDomain
 import io.github.mangi.eta.data.repository.ConversationSearchRepository
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.core.safeLogType
 import io.github.mangi.eta.core.safeStackTrace
 import io.github.mangi.eta.ui.model.AgentChatHomeUiState
@@ -42,6 +42,7 @@ import io.github.mangi.eta.ui.model.TokenUsageUi
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
 import io.github.mangi.eta.ui.model.ToolSummaryMessageUi
+import io.github.mangi.eta.ui.model.SteeringMessageState
 import io.github.mangi.eta.ui.model.UserMessageUi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -75,6 +76,8 @@ internal object AgentConversationStore {
         val unalignedConversationIds: Set<String> = emptySet(),
     )
 
+    private val saveMutex = Mutex()
+
     /** 启动或重载会话快照时的初始选区策略。 */
     sealed interface InitialSelection {
         /** 恢复库中持久化的上次选中会话；无选区记录（如退出前新建了空对话）时保持空白新对话。 */
@@ -86,8 +89,6 @@ internal object AgentConversationStore {
         /** 恢复指定会话（用于系统后台回收重建），不存在时回到空白新对话。 */
         data class Specific(val conversationId: String) : InitialSelection
     }
-
-    private val saveMutex = Mutex()
 
     fun load(
         context: Context,
@@ -201,9 +202,8 @@ internal object AgentConversationStore {
                             }
                         }
                         phase = "write_selection"
-                        // selectedConversationId == null 代表用户主动停在未落盘的新建空对话；
-                        // 清空 conversation_state 而非回写最近历史会话，既能记住空对话也符合备份校验约束。
                         val selected = selectedConversationId?.takeIf { it in current }
+                            ?: current.maxByOrNull { it.value.updatedAt }?.key
                         if (selected == null) dao.deleteState()
                         else dao.insertState(ConversationStateEntity(selectedConversationId = selected))
                     }
@@ -307,7 +307,7 @@ internal object AgentConversationStore {
             val checkpoint = dao.contextCheckpointRow(conversationId)
             val journal = decodeCheckpoint(dao, conversationId, "journal", checkpoint?.journalJson)
             val history = if (checkpoint != null && checkpoint.historyJson == checkpoint.journalJson &&
-                !checkpoint.historyJson.startsWith(ChunkedTextDao.REFERENCE_PREFIX)
+                !checkpoint.historyJson.startsWith(io.github.mangi.eta.data.db.ChunkedTextDao.REFERENCE_PREFIX)
             ) journal else decodeCheckpoint(dao, conversationId, "history", checkpoint?.historyJson)
             val state = AgentChatHomeUiState(
                 roleplay = conversation.roleplayJson.takeIf(String::isNotBlank)?.let { json.decodeFromString<RoleplayBinding>(it) },
@@ -324,7 +324,6 @@ internal object AgentConversationStore {
                 modelId = conversation.modelId,
                 messageStartIndex = page.startIndex,
                 hasEarlierMessages = page.hasEarlierMessages,
-                earlierStatsPrefix = page.earlierStatsPrefix,
             )
             RoleplayConversationReducer.decorate(state.copy(roleplayOriginalContents =
                 loadRoleplayMessageContents(dao, conversationId, RoleplayConversationReducer.requiredOriginalContentIds(state))))
@@ -527,7 +526,6 @@ internal object AgentConversationStore {
         } }),
         history = emptyList(), journal = emptyList(), roleplay = null, roleplayMessages = RoleplayMessageState(),
         appliedRuntimeRunIds = emptyList(), isConversationLoaded = false, messageStartIndex = 0, hasEarlierMessages = false,
-        earlierStatsPrefix = SessionStatsPrefixState.Empty, liveTurnUsage = null,
         conversationCharacterId = state.roleplay?.characterId ?: state.conversationCharacterId,
         conversationCharacterName = state.roleplay?.characterName ?: state.conversationCharacterName,
         conversationCharacterAvatarPath = state.roleplay?.avatarPath ?: state.conversationCharacterAvatarPath,
@@ -631,6 +629,7 @@ internal object AgentConversationStore {
                 content = content,
                 imagesJson = images.toJsonArrayString(),
                 isEdited = isEdited,
+                createdAt = createdAt,
             )
 
             is AgentMessageUi -> {
@@ -658,6 +657,7 @@ internal object AgentConversationStore {
                         decodeMs = usage?.decodeMs,
                         decodeTokens = usage?.decodeTokens,
                         sourcesJson = sources.toSourcesJsonString(),
+                        createdAt = createdAt,
                     )
                 }
             }
@@ -675,7 +675,7 @@ internal object AgentConversationStore {
                     null
                 },
                 resultSummary = detail,
-                contextTokens = contextTokens ?: tokensBefore ?: if (code == SystemNoticeCode.ContextCompaction) null else usage?.contextTokens,
+                contextTokens = contextTokens ?: tokensBefore,
                 inputTokens = usage?.inputTokens,
                 outputTokens = usage?.outputTokens,
                 reasoningTokens = usage?.reasoningTokens,
@@ -701,33 +701,21 @@ internal object AgentConversationStore {
                 elapsedSeconds = elapsedSeconds,
             )
 
-            is ToolActivityMessageUi -> {
-                val subUsage = if (toolName == AgentSubagentToolCatalog.TOOL_NAME && !command.isNullOrBlank()) {
-                    SubagentActivitySnapshot.decode(command)?.usage?.takeIf {
-                        it.inputTokens > 0 || it.outputTokens > 0 || it.cachedTokens > 0
-                    }
-                } else {
-                    null
-                }
-                ConversationMessageEntity(
-                    id = id,
-                    conversationId = conversationId,
-                    sortIndex = sortIndex,
-                    type = TYPE_TOOL,
-                    content = command.orEmpty(),
-                    inputTokens = subUsage?.inputTokens,
-                    outputTokens = subUsage?.outputTokens,
-                    reasoningTokens = subUsage?.reasoningTokens,
-                    cachedTokens = subUsage?.cachedTokens,
-                    cacheWriteTokens = subUsage?.cacheWriteTokens,
-                    llmMs = subUsage?.llmMs,
-                    toolName = toolName,
-                    toolStatus = status.name,
-                    argumentsSummary = argumentsSummary,
-                    resultSummary = resultSummary,
-                    imageCount = imageCount,
-                )
-            }
+            is ToolActivityMessageUi -> ConversationMessageEntity(
+                id = id,
+                conversationId = conversationId,
+                sortIndex = sortIndex,
+                type = TYPE_TOOL,
+                content = command.orEmpty(),
+                toolName = toolName,
+                toolStatus = status.name,
+                argumentsSummary = argumentsSummary,
+                resultSummary = resultSummary,
+                imageCount = imageCount,
+                // 工具行复用空闲的 tools_json 列存脱敏详情、tool_ms 列存耗时，无需数据库迁移。
+                toolsJson = ToolCallDetailCodec.encode(detail) ?: "[]",
+                toolMs = detail?.durationMs,
+            )
 
             is ToolSummaryMessageUi -> ConversationMessageEntity(
                 id = id,
@@ -748,6 +736,13 @@ internal object AgentConversationStore {
                 content = content,
                 images = imagesJson.toStringList(),
                 isEdited = isEdited,
+                createdAt = createdAt,
+                // 历史插话气泡按 supplement id 识别，重启后仍显示已采纳。
+                steeringState = if (id.contains("-supplement-")) {
+                    SteeringMessageState.ADOPTED
+                } else {
+                    SteeringMessageState.NONE
+                },
             )
 
             TYPE_ASSISTANT -> AgentMessageUi(
@@ -771,18 +766,18 @@ internal object AgentConversationStore {
                     decodeTokens = decodeTokens,
                 ).takeUnless { it.isEmpty },
                 sources = sourcesJson.toSourceList(),
+                createdAt = createdAt,
             )
 
             TYPE_SYSTEM_NOTICE -> SystemNoticeCode.fromWireValue(content)?.let { code ->
                 val noticeUsage = TokenUsageUi(
-                    contextTokens = if (code == SystemNoticeCode.ContextCompaction) null else contextTokens,
                     inputTokens = inputTokens,
                     outputTokens = outputTokens,
                     reasoningTokens = reasoningTokens,
                     cachedTokens = cachedTokens,
                     cacheWriteTokens = cacheWriteTokens,
                     requestKind = if (code == SystemNoticeCode.ContextCompaction) {
-                        AgentTokenUsage.REQUEST_KIND_COMPACTION
+                        io.github.mangi.eta.agent.runtime.AgentTokenUsage.REQUEST_KIND_COMPACTION
                     } else null,
                     stepCount = stepCount,
                     llmMs = llmMs,
@@ -804,11 +799,7 @@ internal object AgentConversationStore {
                     id = id,
                     code = code,
                     detail = resultSummary,
-                    contextTokens = if (storedBefore != null || (code != SystemNoticeCode.ContextCompaction && noticeUsage != null)) {
-                        null
-                    } else {
-                        contextTokens
-                    },
+                    contextTokens = if (storedBefore != null) null else contextTokens,
                     usage = noticeUsage,
                     archiveId = compactionArchiveId.orEmpty(),
                     tokensBefore = storedBefore,
@@ -826,15 +817,44 @@ internal object AgentConversationStore {
                 collapsed = true,
             )
 
-            TYPE_TOOL -> ToolActivityMessageUi(
-                id = id,
-                toolName = toolName.orEmpty(),
-                status = toolStatus.orEmpty().toToolStatus(),
-                argumentsSummary = argumentsSummary.orEmpty(),
-                command = content.takeIf(String::isNotBlank),
-                resultSummary = resultSummary,
-                imageCount = imageCount,
-            )
+            TYPE_TOOL -> {
+                // 旧版把插话跳过存成失败并带给模型的内部指令；读时归一为跳过，
+                // 详情里的内部原文一并清掉，只留一句人话。
+                val skippedBySteering =
+                    resultSummary?.contains("SKIPPED_BY_STEERING") == true
+                val decodedDetail = ToolCallDetailCodec.decode(toolsJson)
+                    ?: toolMs?.let { ToolCallDetail(durationMs = it) }
+                ToolActivityMessageUi(
+                    id = id,
+                    toolName = toolName.orEmpty(),
+                    status = if (skippedBySteering) {
+                        ToolActivityStatusUi.Skipped
+                    } else {
+                        toolStatus.orEmpty().toToolStatus()
+                    },
+                    argumentsSummary = argumentsSummary.orEmpty(),
+                    command = content.takeIf(String::isNotBlank),
+                    resultSummary = if (skippedBySteering) {
+                        AppStrings.get(R.string.trace_res_skipped_by_steering, "已因插话跳过")
+                    } else {
+                        resultSummary
+                    },
+                    imageCount = imageCount,
+                    detail = if (skippedBySteering) {
+                        decodedDetail?.copy(
+                            resultText = AppStrings.get(
+                                R.string.trace_res_skipped_by_steering,
+                                "已因插话跳过",
+                            ),
+                            resultTruncated = false,
+                            resultOriginalChars = null,
+                            errorText = null,
+                        )
+                    } else {
+                        decodedDetail
+                    },
+                )
+            }
 
             TYPE_TOOL_SUMMARY -> ToolSummaryMessageUi(
                 id = id,

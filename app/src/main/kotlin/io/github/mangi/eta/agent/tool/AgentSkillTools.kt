@@ -11,6 +11,8 @@ import io.github.mangi.eta.agent.skill.SkillInstallErrorCode
 import io.github.mangi.eta.agent.skill.SkillInstallResult
 import io.github.mangi.eta.agent.skill.SkillLoader
 import io.github.mangi.eta.agent.skill.SkillPackageInstaller
+import io.github.mangi.eta.agent.skill.GeneratedSkillRequest
+import io.github.mangi.eta.agent.skill.SkillGenerator
 import io.github.mangi.eta.agent.skill.SkillParser
 import io.github.mangi.eta.agent.skill.SkillResourceReadResult
 import io.github.mangi.eta.agent.skill.SkillResourceReader
@@ -176,6 +178,89 @@ internal class AgentSkillTools(
                 message = result.error.message,
             )
         }
+    }
+
+    /**
+     * 技能自动生成：把示范/重复任务的步骤+节点路径+截图引用提炼成 SKILL.md
+     * 落入技能目录并登记为用户技能（列表可见、可编辑、可删）；下一轮起可被索引注入。
+     * 同标题重复生成指向同一 id，replaceExisting=true 即更新编辑，不堆副本。
+     */
+    fun generate(args: JSONObject): String {
+        if (skillTreeMutationUncertain.get()) return nextTurnRequired("Skill 树")
+        val indexService = skillIndexService
+            ?: return errorResult("SKILLS_UNAVAILABLE", "技能服务未初始化")
+        fun stringList(name: String): List<String> {
+            val array = args.optJSONArray(name) ?: return emptyList()
+            return (0 until array.length()).mapNotNull {
+                array.optString(it).trim().takeIf { value -> value.isNotBlank() }
+            }
+        }
+        val generated = try {
+            SkillGenerator.generate(
+                GeneratedSkillRequest(
+                    title = args.optString("title"),
+                    description = args.optString("description"),
+                    trigger = args.optString("trigger"),
+                    steps = stringList("steps"),
+                    nodePath = stringList("node_path"),
+                    screenshotRefs = stringList("screenshot_refs"),
+                    appPackage = args.optString("app_package"),
+                    deeplinkTemplate = args.optString("deeplink_template"),
+                    verifyTexts = stringList("verify_texts"),
+                    notes = args.optString("notes"),
+                ),
+            )
+        } catch (failure: IllegalArgumentException) {
+            return errorResult("INVALID_ARGUMENT", failure.message ?: "技能生成参数无效")
+        }
+        val entry = indexService.installGeneratedSkill(
+            skillId = generated.id,
+            markdown = generated.markdown,
+            replaceExisting = args.optBoolean("replace_existing", false),
+        ) ?: return errorResult(
+            "SKILL_CONFLICT",
+            "技能 ${generated.id} 已存在（或与内置技能同名）；确认要更新编辑时带 replace_existing=true 重试，内置技能不可覆盖",
+        )
+        mutatedSkillIds += SkillParser.normalizeSkillLookup(entry.id)
+        return JSONObject()
+            .put("ok", true)
+            .put("id", entry.id)
+            .put("name", entry.name)
+            .put("description", entry.description)
+            .put("source", entry.source)
+            .put("skillFilePath", entry.skillFilePath)
+            .put("available", "next_turn")
+            .put(
+                "message",
+                "技能已生成并登记，技能列表可见、可编辑 SKILL.md、可删除；从下一轮对话开始被索引注入并可按步骤回放",
+            )
+            .toString()
+    }
+
+    /** 删除用户技能（含自动生成的）；内置技能不可删，与技能管理页同一边界。 */
+    fun delete(args: JSONObject): String {
+        if (skillTreeMutationUncertain.get()) return nextTurnRequired("Skill 树")
+        val indexService = skillIndexService
+            ?: return errorResult("SKILLS_UNAVAILABLE", "技能服务未初始化")
+        val skillId = args.optString("skillId").trim()
+        if (skillId.isBlank()) return errorResult("MISSING_PARAM", "缺少 skillId")
+        val entry = indexService.listSkillsForManagement()
+            .firstOrNull { it.installed && SkillParser.normalizeSkillLookup(it.id) ==
+                SkillParser.normalizeSkillLookup(skillId) }
+            ?: return errorResult("NOT_FOUND", "未找到 skill：$skillId")
+        if (entry.source == "builtin") {
+            return errorResult("SKILL_BUILTIN_PROTECTED", "内置技能不可删除：${entry.id}")
+        }
+        if (!indexService.deleteSkill(entry.id)) {
+            return errorResult("DELETE_FAILED", "删除技能失败：${entry.id}")
+        }
+        mutatedSkillIds += SkillParser.normalizeSkillLookup(entry.id)
+        return JSONObject()
+            .put("ok", true)
+            .put("id", entry.id)
+            .put("deleted", true)
+            .put("message", "技能已删除，下一轮索引不再包含它")
+            .toString()
     }
 
     fun listCurated(): String {

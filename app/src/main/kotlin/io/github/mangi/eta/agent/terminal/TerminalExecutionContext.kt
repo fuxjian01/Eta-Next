@@ -85,49 +85,72 @@ internal data class TerminalExecutionContext(
     fun description(rootAvailable: Boolean): String = buildString {
         val androidIdentity = identityFor(TerminalEnvironment.ANDROID, rootAvailable)
         val androidCwd = androidCwdFor(androidIdentity)
-        val profiles = linuxInstalledProfiles.ifEmpty { listOf("none") }.joinToString("/")
-        appendLine("<execution_context>")
-        append("linux: ")
-            .append(linuxEnvironment.wireName)
-            .append(" (backend=").append(linuxBackend.wireName)
-            .append(", identity=").append(linuxIdentity)
-            .append(", ready=").append(linuxReady)
-            .append(", common_tools=").append(linuxCommonToolsReady)
-            .append(", profiles=").append(profiles)
-            .append(", cwd=").append(JSONObject.quote(effectiveLinuxCwd))
-            .also { if (!projectLinuxCwd.isNullOrBlank()) it.append(" [project]") }
-            .appendLine(")")
-        append("android (default): identity=")
-            .append(androidIdentity)
-            .append(", cwd=").append(JSONObject.quote(androidCwd))
-            .also { if (!projectAndroidCwd.isNullOrBlank()) it.append(" [project]") }
-            .appendLine()
-        append("workspace_bind: Linux ")
-            .append(JSONObject.quote(linuxWorkspacePath))
-            .append(" <-> Android ")
-            .append(JSONObject.quote(linuxHostWorkspacePath))
+        append("本次运行的命令和文件工具共用默认执行上下文。")
+        append("environment=linux 使用已选择的 ")
+        append(linuxEnvironment.wireName)
+        append("，backend=")
+        append(linuxBackend.wireName)
+        append("，identity=")
+        append(linuxIdentity)
+        append("，ready=")
+        append(linuxReady)
+        append("，common_tools=")
+        append(linuxCommonToolsReady)
+        append("，profiles=")
+        append(linuxInstalledProfiles.ifEmpty { listOf("none") }.joinToString("/"))
+        append("，默认 cwd=")
+        append(JSONObject.quote(effectiveLinuxCwd))
+        if (!projectLinuxCwd.isNullOrBlank()) append("（项目目录）")
+        append("。environment=android（工具默认）identity=")
+        append(androidIdentity)
+        append("，默认 cwd=")
+        append(JSONObject.quote(androidCwd))
+        if (!projectAndroidCwd.isNullOrBlank()) append("（项目目录）")
+        append("；已授权 Root 时直接使用 Root，未确认授权时使用 App 身份，identity=user 可显式选择普通身份。\n")
+        append("工作区：Linux ")
+        append(JSONObject.quote(linuxWorkspacePath))
+        append(" 与 Android ")
+        append(JSONObject.quote(linuxHostWorkspacePath))
+        append(" 是同一物理文件夹（bind mount，双向实时同步）")
         if (linuxHostWorkspacePath != userWorkspacePath) {
-            append(" (Android Root; identity=user uses private ")
-                .append(JSONObject.quote(userWorkspacePath))
-                .append(")")
+            append("，Android 侧需 Root 身份访问；identity=user 的默认目录是 App 私有工作区 ")
+            append(JSONObject.quote(userWorkspacePath))
+            append("，与工作区不互通")
         }
-        appendLine()
+        append("。")
         if (sharedMounts.isEmpty()) {
-            appendLine("shared_mounts: none")
+            append("当前未配置共享文件夹（/workspace/mounts 仅在配置后出现）。")
         } else {
-            append("shared_mounts: ")
-            appendLine(
-                sharedMounts.joinToString(", ") { mount ->
+            append("共享文件夹（Linux 挂载点 <-> Android 源目录，同一物理文件夹，Android 侧请使用源目录）：")
+            append(
+                sharedMounts.joinToString("，") { mount ->
                     "${JSONObject.quote("${SharedFolderMounts.LINUX_MOUNTS_ROOT}/${mount.name}")} <-> ${JSONObject.quote(mount.sourcePath)}"
                 },
             )
+            append("。")
         }
         if (linuxBackend == LinuxExecutionBackend.CHROOT) {
-            appendLine("host_storage_in_linux: \"/storage/emulated/0\" (symlink \"/sdcard\") and \"/data/local/tmp\" mounted at same paths")
+            append("chroot 下宿主 \"/storage/emulated/0\"（及符号链接 \"/sdcard\"）与 \"/data/local/tmp\" 已挂载至 Linux 同路径。")
         } else {
-            appendLine("host_storage_in_linux: \"/storage/emulated/0\" mounted at same path when all-files permission is granted")
+            append("PRoot 下若已授予所有文件访问权限，宿主 \"/storage/emulated/0\" 也会挂载至 Linux 同路径。")
         }
-        append("</execution_context>")
+        append("Linux 专有路径（/tmp、/root、/home、/opt、/usr、/var、/workspace 等）只在 Linux 内存在，")
+        append("Android 宿主没有同名目录：在 Linux 终端解压或生成的文件（例如 /tmp 下）要用文件工具读取时传 environment=\"linux\"；")
+        append("文件工具省略 environment 时会按这类路径自动选 Linux，显式 environment=\"android\" 时会自动换算到 rootfs 宿主路径，")
+        append("显式 environment=\"linux\" 收到 Android 宿主路径（工作区宿主目录、共享文件夹源目录、/storage/emulated/0、/sdcard）时也会自动换算。")
+        append("终端 command 字符串内的路径不会被改写，必须自己写目标环境内的路径；只有 cwd 参数会换算。")
+        append("用户附件给出的路径是 Android 宿主路径：导入副本位于 ")
+        append(JSONObject.quote("$userWorkspacePath/imports"))
+        if (linuxBackend == LinuxExecutionBackend.CHROOT) {
+            append("，该私有目录未挂载进 chroot Linux，Linux 终端里不存在这个路径；")
+            append("要在 Linux 中解压/处理附件，先用 environment=\"android\" 把附件复制到工作区宿主目录 ")
+            append(JSONObject.quote(linuxHostWorkspacePath))
+            append(" 或共享存储，再在 Linux 中用 /workspace 或 /storage/emulated/0 下的对应路径操作。")
+        } else {
+            append("，在 Linux 中对应 \"/workspace/imports\"（同一物理文件夹），Linux 终端里请用 /workspace/imports 下的路径，不要用 Android 宿主路径。")
+        }
+        append("解压附件优先解到 /workspace 下（双侧同一文件），解到 /tmp 的文件只能在 Linux 内访问。")
+        append("中文文件名全程按 UTF-8 传递；若 zip 条目是 GBK 编码且解压后文件名乱码，改用 unzip -O GBK（或 python zipfile 指定编码）重新解压，不要拿乱码名去读文件。")
     }
 
     companion object {

@@ -25,7 +25,8 @@ internal object CustomHeaderFilter {
         "upgrade",
         "authorization",
         "x-api-key",
-        "x-goog-api-key"
+        "x-goog-api-key",
+        "anthropic-version"
     )
 
     /**

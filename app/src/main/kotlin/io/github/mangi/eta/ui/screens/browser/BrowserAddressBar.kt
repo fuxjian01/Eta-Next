@@ -3,11 +3,8 @@ package io.github.mangi.eta.ui.screens.browser
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Box
@@ -22,6 +19,14 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +36,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -42,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
 import io.github.mangi.eta.agent.browser.BrowserViewportMode
+import io.github.mangi.eta.ui.animation.MotionTokens
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import top.yukonga.miuix.kmp.basic.DropdownItem
@@ -53,17 +60,7 @@ import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Back
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
-import top.yukonga.miuix.kmp.icon.symbol.Lock
-import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.icon.symbol.NextForward
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -78,8 +75,8 @@ internal fun BrowserAddressBar(
     onBack: () -> Unit,
     onForward: () -> Unit,
     onRefreshOrStop: () -> Unit,
-    onToggleViewportMode: () -> Unit,
     onOpenExternal: () -> Unit,
+    onToggleViewportMode: () -> Unit,
     onClosePage: () -> Unit,
     onClearData: () -> Unit,
 ) {
@@ -91,18 +88,18 @@ internal fun BrowserAddressBar(
     ) {
         AnimatedVisibility(
             visible = !focused,
-            enter = fadeIn() + expandHorizontally(),
-            exit = fadeOut() + shrinkHorizontally(),
+            enter = MotionTokens.ExpandHorizontalFastEnter,
+            exit = MotionTokens.CollapseHorizontalFastExit,
         ) {
             Row {
                 BrowserControlButton(
-                    icon = MiuixIcons.Symbol.Back,
+                    icon = Icons.AutoMirrored.Rounded.ArrowBack,
                     description = stringResource(if (snapshot.canGoBack) R.string.browser_back else R.string.action_back),
                     enabled = !snapshot.canGoBack || !actionPending,
                     onClick = if (snapshot.canGoBack) onBack else onExit,
                 )
                 BrowserControlButton(
-                    icon = MiuixIcons.Symbol.NextForward,
+                    icon = Icons.AutoMirrored.Rounded.ArrowForward,
                     description = stringResource(R.string.browser_forward),
                     enabled = snapshot.canGoForward && !actionPending,
                     onClick = onForward,
@@ -119,9 +116,7 @@ internal fun BrowserAddressBar(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = rememberSymbolPainter(
-                    if (snapshot.url.startsWith("https://")) MiuixIcons.Symbol.Lock else MiuixIcons.Symbol.GlobalVpn,
-                ),
+                imageVector = if (snapshot.url.startsWith("https://")) Icons.Rounded.Lock else Icons.Rounded.Language,
                 contentDescription = null,
                 modifier = Modifier.size(15.dp),
                 tint = colors.onSurfaceVariantSummary,
@@ -158,8 +153,8 @@ internal fun BrowserAddressBar(
         }
         AnimatedVisibility(
             visible = !focused,
-            enter = fadeIn() + expandHorizontally(),
-            exit = fadeOut() + shrinkHorizontally(),
+            enter = MotionTokens.ExpandHorizontalFastEnter,
+            exit = MotionTokens.CollapseHorizontalFastExit,
         ) {
             BrowserRefreshButton(
                 loading = snapshot.isLoading,
@@ -171,11 +166,7 @@ internal fun BrowserAddressBar(
             items = listOf(
                 DropdownItem(
                     text = stringResource(
-                        if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) {
-                            R.string.browser_stage_mobile_mode
-                        } else {
-                            R.string.browser_stage_desktop_mode
-                        },
+                        if (snapshot.viewportMode == BrowserViewportMode.DESKTOP) R.string.browser_stage_mobile_mode else R.string.browser_stage_desktop_mode,
                     ),
                     enabled = !actionPending,
                     onClick = onToggleViewportMode,
@@ -209,7 +200,7 @@ private fun BrowserRefreshButton(
     val description = stringResource(if (loading) R.string.browser_stop_loading else R.string.browser_refresh)
     val tint by animateColorAsState(
         targetValue = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant,
-        animationSpec = tween(180),
+        animationSpec = MotionTokens.fast(),
         label = "browser_refresh_tint",
     )
     IconButton(
@@ -220,14 +211,12 @@ private fun BrowserRefreshButton(
         // 只交叉淡化图标，点击区域和地址框宽度不参与加载状态切换。
         Crossfade(
             targetState = loading,
-            animationSpec = tween(180),
+            animationSpec = MotionTokens.fast(),
             modifier = Modifier.size(20.dp),
             label = "browser_refresh_icon",
         ) { isLoading ->
             Icon(
-                painter = rememberSymbolPainter(
-                    if (isLoading) MiuixIcons.Symbol.Close1 else MiuixIcons.Symbol.Refresh,
-                ),
+                imageVector = if (isLoading) Icons.Rounded.Close else Icons.Rounded.Refresh,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = tint,
@@ -246,11 +235,11 @@ private fun BrowserSubmitAction(
     Box(modifier = Modifier.size(36.dp), contentAlignment = Alignment.Center) {
         AnimatedVisibility(
             visible = focused,
-            enter = fadeIn() + slideInHorizontally { it / 2 },
-            exit = fadeOut() + slideOutHorizontally { it / 2 },
+            enter = fadeIn(MotionTokens.fast()) + slideInHorizontally(MotionTokens.fast()) { it / 2 },
+            exit = fadeOut(MotionTokens.exit()) + slideOutHorizontally(MotionTokens.exit()) { it / 2 },
         ) {
             BrowserControlButton(
-                icon = MiuixIcons.Symbol.NextForward,
+                icon = Icons.AutoMirrored.Rounded.ArrowForward,
                 description = stringResource(R.string.browser_search_or_address),
                 enabled = focused && canSubmit,
                 onClick = onGo,
@@ -267,7 +256,7 @@ private fun BrowserOverflowMenu(items: List<DropdownItem>) {
     val overlayBackdrop = currentGlassOverlayBackdrop()
     Box {
         BrowserControlButton(
-            icon = MiuixIcons.Symbol.More,
+            icon = Icons.Rounded.MoreVert,
             description = stringResource(R.string.action_more),
             onClick = { expanded = true },
             modifier = Modifier.glassPopupAnchor(
@@ -284,7 +273,7 @@ private fun BrowserOverflowMenu(items: List<DropdownItem>) {
                 backdrop = overlayBackdrop,
                 anchorContent = {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                        imageVector = Icons.Rounded.MoreVert,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
                         tint = MiuixTheme.colorScheme.onSurface,
@@ -308,7 +297,7 @@ private fun BrowserOverflowMenu(items: List<DropdownItem>) {
 
 @Composable
 private fun BrowserControlButton(
-    icon: VariableSymbol,
+    icon: ImageVector,
     description: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -318,7 +307,7 @@ private fun BrowserControlButton(
 ) {
     IconButton(onClick = onClick, enabled = enabled, minWidth = size, minHeight = size, modifier = modifier) {
         Icon(
-            painter = rememberSymbolPainter(icon),
+            imageVector = icon,
             contentDescription = description,
             modifier = iconModifier.size(20.dp),
             tint = if (enabled) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant,

@@ -92,7 +92,10 @@ class SkillRuntimeTest {
 
         assertFalse(retiredDir.exists())
         assertTrue(entries.none { it.id == "self-improving-agent" })
-        assertEquals(setOf("skill-creator", "skill-installer"), entries.map { it.id }.toSet())
+        assertEquals(
+            setOf("skill-creator", "skill-installer", "plugin-builder", "next-doctor", "ui-design"),
+            entries.map { it.id }.toSet(),
+        )
     }
 
     @Test
@@ -112,6 +115,48 @@ class SkillRuntimeTest {
         val parsed = SkillParser.parseSkillFile(File(assetsRoot, installer.getString("assetPath") + "/SKILL.md"))
         assertEquals("skill-installer", parsed?.frontmatter?.get("name"))
         assertTrue(parsed?.frontmatter?.get("description").orEmpty().isNotBlank())
+    }
+
+    @Test
+    fun builtinUiDesignSkillIsPackagedDiscoverableAndSeededWithChecklist() {
+        val workingDirectory = File(requireNotNull(System.getProperty("user.dir")))
+        val assetsRoot = listOf(
+            File(workingDirectory, "app/src/main/assets"),
+            File(workingDirectory, "src/main/assets"),
+        ).first { it.isDirectory }
+        val manifest = JSONObject(File(assetsRoot, "builtin_skills/manifest.json").readText())
+        val skills = manifest.getJSONArray("skills")
+        val uiDesign = (0 until skills.length())
+            .map { skills.getJSONObject(it) }
+            .single { it.getString("id") == "ui-design" }
+
+        // 索引描述会被截断到 180 字，触发语必须完整落在截断内。
+        val description = uiDesign.getString("description")
+        assertTrue(description.length <= 180)
+        assertTrue(description.contains("先加载本技能再动手"))
+        assertTrue(uiDesign.getBoolean("hasReferences"))
+
+        val skillFile = File(assetsRoot, uiDesign.getString("assetPath") + "/SKILL.md")
+        val parsed = SkillParser.parseSkillFile(skillFile)
+        assertEquals("ui-design", parsed?.frontmatter?.get("name"))
+        assertEquals(description, parsed?.frontmatter?.get("description")?.trim('"'))
+        val body = skillFile.readText()
+        listOf("素材先行", "丑法黑名单", "黄色下划线", "黑黄", "复述", "两个具体选项", "不瞎改未点名")
+            .forEach { assertTrue("SKILL.md 缺少：$it", body.contains(it)) }
+
+        val checklist = File(assetsRoot, uiDesign.getString("assetPath") + "/references/design-checklist.md")
+        assertTrue(checklist.isFile)
+        assertTrue(checklist.readText().contains("逐屏逐状态"))
+
+        // seed 后技能目录可被发现，且 references 随目录一并同步。
+        val skillsRoot = temporaryFolder.newFolder("ui-design-skills")
+        val service = SkillIndexService(
+            context = RuntimeEnvironment.getApplication(),
+            skillsRoot = skillsRoot,
+        )
+        service.seedBuiltinSkillsIfNeeded()
+        assertTrue(service.listSkillsForManagement(forceRefresh = true).any { it.id == "ui-design" })
+        assertTrue(File(skillsRoot, "ui-design/references/design-checklist.md").isFile)
     }
 
     @Test
@@ -210,5 +255,31 @@ class SkillRuntimeTest {
         assertFalse(Files.exists(targetLink.toPath(), LinkOption.NOFOLLOW_LINKS))
         assertTrue(externalMarker.isFile)
         assertEquals("external content must survive", externalMarker.readText())
+    }
+
+    @Test
+    fun seedBuiltinSkillsSyncsDoctorReferencesRecursively() {
+        val skillsRoot = temporaryFolder.newFolder("doctor-sync-skills")
+        val service = SkillIndexService(
+            context = RuntimeEnvironment.getApplication(),
+            skillsRoot = skillsRoot,
+        )
+        service.seedBuiltinSkillsIfNeeded()
+
+        val matrixFile = File(skillsRoot, "next-doctor/references/troubleshooting-matrix.md")
+        assertTrue(matrixFile.isFile)
+        val originalText = matrixFile.readText()
+        assertTrue(originalText.contains("Flat Purge"))
+
+        // 模拟旧版本参考资料与 user 自定义备注文件共存的场景
+        matrixFile.writeText("stale reference content")
+        val userNote = File(skillsRoot, "next-doctor/references/custom-note.md").apply {
+            writeText("keep user note")
+        }
+
+        service.listSkillsForManagement(forceRefresh = true)
+
+        assertTrue(matrixFile.readText().contains("Flat Purge"))
+        assertEquals("keep user note", userNote.readText())
     }
 }

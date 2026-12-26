@@ -1,14 +1,5 @@
 package io.github.mangi.eta.agent.model
 
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.AgentProviderClient
-import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.AssistantStopReason
-import io.github.mangi.eta.agent.model.provider.ProviderEvent
-import io.github.mangi.eta.agent.model.provider.ProviderRequest
-import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
-import io.github.mangi.eta.agent.model.provider.ProviderResponse
-import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ReasoningEffort
@@ -16,10 +7,19 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AgentProviderClient
+import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
+import io.github.mangi.eta.agent.model.provider.ProviderEvent
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
+import io.github.mangi.eta.agent.model.provider.ProviderResponse
+import io.github.mangi.eta.agent.model.provider.openai.OpenAiChatCompletionsProvider
 
 class ConversationTitleGeneratorTest {
     private val requests = mutableListOf<ProviderRequest>()
@@ -55,11 +55,10 @@ class ConversationTitleGeneratorTest {
     )
 
     private fun textReply(text: String, finish: String = "stop") = ProviderResponse(
-        AgentMessage.assistant(
-            content = text,
-            stopReason = AssistantStopReason.fromWireValue(finish),
-            rawStopReason = finish,
-        ),
+        JSONObject()
+            .put("role", "assistant")
+            .put("content", text)
+            .put("finish_reason", finish),
     )
 
     @Test
@@ -84,12 +83,12 @@ class ConversationTitleGeneratorTest {
         assertEquals("崩溃日志原因分析", title)
         val request = requests.single()
         assertEquals(ProviderRequestPurpose.TITLE_GENERATION, request.purpose)
-        assertEquals(0, request.effectiveTools.size)
+        assertEquals(0, request.effectiveTools.length())
         assertEquals(
             ConversationTitleGenerator.SYSTEM_PROMPT,
-            (request.messages[0] as AgentMessage.System).content,
+            request.messages.getJSONObject(0).getString("content"),
         )
-        val userPayload = (request.messages[1] as AgentMessage.User).plainText()
+        val userPayload = request.messages.getJSONObject(1).getString("content")
         assertTrue(userPayload.contains("帮我分析这个崩溃日志的原因"))
         assertTrue(!userPayload.contains("/sdcard/Download/crash.txt"))
     }
@@ -124,7 +123,7 @@ class ConversationTitleGeneratorTest {
         val title = generator { _, _ -> textReply("植物品种识别") }
             .generate(userPrompt = "", assistantReply = "这张照片里的植物是龟背竹。")
         assertEquals("植物品种识别", title)
-        val userPayload = (requests.single().messages[1] as AgentMessage.User).plainText()
+        val userPayload = requests.single().messages.getJSONObject(1).getString("content")
         assertTrue(userPayload.contains("[Sent image attachment]"))
         assertTrue(userPayload.contains("龟背竹"))
     }

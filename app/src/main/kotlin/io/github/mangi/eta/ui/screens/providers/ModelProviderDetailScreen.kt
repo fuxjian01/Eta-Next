@@ -61,16 +61,19 @@ import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
-import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.navigation.NewProviderType
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
+import io.github.mangi.eta.ui.components.coui.CouiIconTile
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
@@ -79,7 +82,8 @@ import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
+import io.github.mangi.eta.ui.components.coui.couiNestedScroll
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
@@ -90,8 +94,8 @@ import androidx.compose.runtime.setValue
 @Composable
 internal fun ModelProviderDetailScreen(
     providerId: String? = null,
+    highlightModelId: String? = null,
     newType: NewProviderType? = null,
-    onNavigate: (AppRoute) -> Unit = {},
     onBack: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -103,23 +107,22 @@ internal fun ModelProviderDetailScreen(
     }
     val draft = remember(newType) {
         when (newType) {
-            NewProviderType.Custom,
-            NewProviderType.Anthropic -> AnthropicProviderSetting(
-                id = "",
-                name = "",
-                baseUrl = "",
-            )
             NewProviderType.OpenAiCompatible -> CustomProviderSetting(
                 id = "",
                 name = "",
                 baseUrl = "",
                 endpointMode = OpenAiEndpointMode.CHAT_COMPLETIONS,
             )
+            NewProviderType.Anthropic -> AnthropicProviderSetting(
+                id = "",
+                name = "",
+                baseUrl = "https://api.anthropic.com",
+            )
             NewProviderType.Gemini -> GeminiProviderSetting(
                 id = "",
                 name = "",
                 endpointMode = GeminiEndpointMode.AI_STUDIO,
-                baseUrl = "",
+                baseUrl = GeminiProviderSetting.DEFAULT_BASE_URL,
             )
             null -> null
         }
@@ -152,7 +155,7 @@ internal fun ModelProviderDetailScreen(
     val initial = provider ?: draft!!
     val isNew = provider == null
     val providerDisplayName = BuiltinProviders.defaultNameRes(initial.id, initial.name)?.let { stringResource(it) } ?: initial.name
-    var currentTab by remember { mutableIntStateOf(0) }
+    var currentTab by remember { mutableIntStateOf(if (highlightModelId.isNullOrBlank()) 0 else 1) }
     var configDraft by rememberSaveable(
         initial.id,
         stateSaver = ProviderConfigDraftSaver,
@@ -193,6 +196,7 @@ internal fun ModelProviderDetailScreen(
         onBack = onBack,
         scrollBehavior = scrollBehavior,
         isContentScrolled = isContentScrolled,
+        showBigTitle = true,
         topBarBottomContent = { backdrop ->
             val fallbackBackdrop = rememberLayerBackdrop()
             if (!isNew) {
@@ -262,7 +266,7 @@ internal fun ModelProviderDetailScreen(
                             contentSidePadding = sidePadding,
                             contentTopPadding = topPadding,
                             listState = modelsListState,
-                            onNavigate = onNavigate,
+                            highlightModelId = highlightModelId,
                         )
                     }
                 }
@@ -404,7 +408,7 @@ private fun ProviderConfigTab(
             .imePadding()
             .scrollEndHaptic()
             .overScrollVertical(onOffsetChanged = onOverscrollChanged)
-            .then(if (nestedScrollConnection != null) Modifier.nestedScroll(nestedScrollConnection) else Modifier),
+            .then(if (nestedScrollConnection != null) Modifier.couiNestedScroll(nestedScrollConnection) else Modifier),
         contentPadding = PaddingValues(
             start = contentSidePadding,
             top = contentTopPadding,
@@ -412,11 +416,26 @@ private fun ProviderConfigTab(
         ),
         overscrollEffect = null,
     ) {
+        if (provider.id == BuiltinProviders.MUSE_ID ||
+            provider.baseUrl.contains("api.meta.ai", ignoreCase = true)
+        ) {
+            item(key = "muse_hint") {
+                Text(
+                    text = "在 dev.meta.ai 申请 Key 填入",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .padding(bottom = 8.dp),
+                )
+            }
+        }
+
         item(key = "connection") {
             ProviderSection(title = stringResource(R.string.ui_connection_configuration_7d057b)) {
                 ProviderConnectionFields(
                     provider = provider,
-                    isNew = isNew,
                     draft = draft,
                     onDraftChange = onDraftChange,
                     loginState = loginState,
@@ -436,6 +455,7 @@ private fun ProviderConfigTab(
                     onCancel = loginStore::cancel,
                 )
                 BasicComponent(
+                    startAction = { CouiIconTile(icon = Icons.Rounded.Link) },
                     title = stringResource(R.string.ui_test_connection_10b7d8),
                     summary = testStatus,
                     enabled = !isWorking && !loginState.isBusy,
@@ -456,12 +476,15 @@ private fun ProviderConfigTab(
             expanded = customBodyExpanded,
             onExpandedChange = { customBodyExpanded = it },
             onCustomBodyJsonChange = { onDraftChange(draft.copy(customBodyJson = it)) },
+            enabled = !isWorking && !loginState.isBusy,
         )
 
         item(key = "preferences_and_prompt") {
             ProviderSection(title = stringResource(R.string.ui_preferences_and_strategies_2abd3c)) {
                 SwitchPreference(
+                    startAction = { CouiIconTile(icon = Icons.Rounded.PowerSettingsNew) },
                     title = stringResource(R.string.ui_enable_this_provider_683a76),
+                    summary = "启用这个供应商",
                     checked = draft.isEnabled,
                     onCheckedChange = { onDraftChange(draft.copy(isEnabled = it)) },
                 )
@@ -474,9 +497,15 @@ private fun ProviderConfigTab(
                 useLabelAsPlaceholder = true,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(bottom = 12.dp),
             )
+        }
+
+        if (!isNew) {
+            item(key = "balance_endpoint") {
+                ProviderBalanceEndpointSection(providerId = provider.id)
+            }
         }
 
         item(key = "actions") {
@@ -499,7 +528,7 @@ private fun ProviderConfigTab(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(top = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
@@ -570,12 +599,6 @@ private fun ProviderConfigTab(
             isWorking = true
             try {
                 ProviderRepository.resetBuiltIn(provider.id)
-                ProviderRepository.providerById(provider.id)?.let { reset ->
-                    val resetName = BuiltinProviders.defaultNameRes(reset.id, reset.name)
-                        ?.let(context::getString)
-                        ?: reset.name
-                    onDraftChange(ProviderConfigDraft.from(reset).copy(name = resetName))
-                }
                 RuntimeConfigRepository.syncToRemotePreferences(EtaApp.serviceInstance)
                 status = context.getString(R.string.page_reset_a0cc65)
                 showResetDialog = false

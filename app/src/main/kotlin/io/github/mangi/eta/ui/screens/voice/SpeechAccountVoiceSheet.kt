@@ -12,6 +12,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -24,6 +28,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.components.coui.CouiSearchCapsule
 import io.github.mangi.eta.data.provider.AccountVoice
 import io.github.mangi.eta.data.provider.AccountVoiceCategory
 import io.github.mangi.eta.data.provider.SpeechModelCatalog
@@ -31,17 +36,12 @@ import io.github.mangi.eta.ui.components.ChoiceChip
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Error2
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.icon.symbol.Search
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -120,7 +120,7 @@ private fun SpeechAccountVoiceSheetContent(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    ListEmptyState(title = error, icon = MiuixIcons.Symbol.Error2)
+                    ListEmptyState(title = error, icon = Icons.Rounded.ErrorOutline)
                     TextButton(
                         text = stringResource(R.string.speech_account_voices_retry),
                         colors = ButtonDefaults.textButtonColorsPrimary(),
@@ -138,7 +138,7 @@ private fun SpeechAccountVoiceSheetContent(
                 ) {
                     ListEmptyState(
                         title = stringResource(R.string.speech_account_voices_empty),
-                        icon = MiuixIcons.Symbol.Search,
+                        icon = Icons.Rounded.Search,
                     )
                     TextButton(
                         text = stringResource(R.string.speech_account_voices_refresh),
@@ -155,11 +155,10 @@ private fun SpeechAccountVoiceSheetContent(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Box(modifier = Modifier.weight(1f)) {
-                        SettingsTextField(
-                            label = stringResource(R.string.speech_account_voices_search_hint),
-                            value = query,
-                            inputTransformation = null,
-                            onChange = { query = it },
+                        CouiSearchCapsule(
+                            query = query,
+                            onQueryChange = { query = it },
+                            hint = stringResource(R.string.speech_account_voices_search_hint),
                         )
                     }
                     TextButton(
@@ -199,7 +198,7 @@ private fun SpeechAccountVoiceSheetContent(
                     ) {
                         ListEmptyState(
                             title = stringResource(R.string.speech_account_voices_no_match),
-                            icon = MiuixIcons.Symbol.Search,
+                            icon = Icons.Rounded.Search,
                         )
                     }
                 } else {
@@ -232,7 +231,7 @@ private fun SpeechAccountVoiceSheetContent(
                                 endActions = if (selected) {
                                     {
                                         Icon(
-                                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Ok),
+                                            imageVector = Icons.Rounded.Check,
                                             contentDescription = stringResource(R.string.speech_account_voice_selected),
                                             tint = MiuixTheme.colorScheme.primary,
                                         )

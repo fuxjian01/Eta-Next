@@ -3,8 +3,6 @@ package io.github.mangi.eta.agent.voice.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
@@ -33,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.animation.MotionTokens
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -44,7 +43,6 @@ private val assistantSuggestionResIds = listOf(
     R.string.voice_i18n_suggestion_extract_key_info,
 )
 
-private val suggestionEnterEasing = CubicBezierEasing(0.20f, 0f, 0f, 1f)
 
 @Composable
 internal fun EtaAssistantSuggestions(
@@ -59,8 +57,8 @@ internal fun EtaAssistantSuggestions(
         enter = EnterTransition.None,
         exit = shrinkVertically(
             shrinkTowards = Alignment.Bottom,
-            animationSpec = tween(160, easing = FastOutSlowInEasing),
-        ) + fadeOut(tween(120)),
+            animationSpec = MotionTokens.exit(),
+        ) + fadeOut(MotionTokens.exit()),
     ) {
         Row(
             modifier = Modifier
@@ -87,17 +85,17 @@ internal fun EtaAssistantSuggestions(
                             launch {
                                 progress.animateTo(
                                     targetValue = 1f,
-                                    animationSpec = tween(250, easing = suggestionEnterEasing),
+                                    animationSpec = tween(250, easing = MotionTokens.Easing),
                                 )
                             }
                             launch {
-                                opacity.animateTo(1f, tween(180, easing = FastOutSlowInEasing))
+                                opacity.animateTo(1f, MotionTokens.fast())
                             }
                         }
                     } else {
                         coroutineScope {
-                            launch { progress.animateTo(0f, tween(120)) }
-                            launch { opacity.animateTo(0f, tween(110)) }
+                            launch { progress.animateTo(0f, MotionTokens.exit()) }
+                            launch { opacity.animateTo(0f, MotionTokens.exit()) }
                         }
                     }
                 }
@@ -117,6 +115,7 @@ internal fun EtaAssistantSuggestions(
                             surfaceColor = colors.chipBackground,
                             strokeColor = colors.chipStroke,
                             dark = colors.dark,
+                            liquidGlass = colors.liquidGlass,
                             elevation = AssistantCapsuleElevation.Chip,
                             interactive = visible,
                             interactionSource = interactionSource,

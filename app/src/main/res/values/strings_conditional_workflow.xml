@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Conditional workflows (charging / time / notification triggers) -->
+    <string name="conditional_workflow_title">Conditional workflows</string>
+    <string name="conditional_workflow_add">New workflow</string>
+    <string name="conditional_workflow_empty">No workflows yet. Tap + to create one.</string>
+    <string name="conditional_workflow_section_list">My workflows</string>
+    <string name="conditional_workflow_section_edit">Edit workflow</string>
+    <string name="conditional_workflow_name_label">Name (e.g. Tidy notifications after charging)</string>
+    <string name="conditional_workflow_prompt_label">Task to run (describe it clearly)</string>
+    <string name="conditional_workflow_trigger_label">Trigger</string>
+    <string name="conditional_trigger_time">At a time</string>
+    <string name="conditional_trigger_charging_connected">Charging starts</string>
+    <string name="conditional_trigger_charging_disconnected">Charging stops</string>
+    <string name="conditional_trigger_notification">Matching notification</string>
+    <string name="conditional_workflow_time_label">Daily trigger time</string>
+    <string name="conditional_workflow_package_label">App package, e.g. com.tencent.mm (optional)</string>
+    <string name="conditional_workflow_keyword_label">Keyword in title or text (optional)</string>
+    <string name="conditional_workflow_cooldown_label">Cooldown (prevents repeat runs)</string>
+    <string name="conditional_workflow_cooldown_minutes">%1$d min</string>
+    <string name="conditional_workflow_cooldown_hours">%1$d h</string>
+    <string name="conditional_workflow_error_name">Please enter a name first</string>
+    <string name="conditional_workflow_error_prompt">Please describe the task first</string>
+    <string name="conditional_workflow_saved">Saved</string>
+    <string name="conditional_workflow_deleted">Deleted</string>
+    <string name="conditional_workflow_save_failed">Save failed, please retry</string>
+    <string name="conditional_workflow_delete_failed">Delete failed, please retry</string>
+    <string name="conditional_workflow_toggle_failed">Action failed, please retry</string>
+    <string name="conditional_workflow_listener_off">Notification access is off, so notification triggers will not fire</string>
+    <string name="conditional_workflow_listener_open">Turn on</string>
+    <string name="conditional_workflow_editor_note">Event trigger; edit its condition on the Conditional workflows page</string>
+
+    <string name="scheduled_schedule_charging_connected">When charging starts</string>
+    <string name="scheduled_schedule_charging_disconnected">When charging stops</string>
+    <string name="scheduled_schedule_notification">On matching notification</string>
+    <string name="scheduled_schedule_notification_keyword">When a notification contains “%1$s”</string>
+    <string name="scheduled_error_notification_target_required">Enter at least an app package or a keyword</string>
+    <string name="scheduled_trigger_source_event">Condition</string>
+</resources>

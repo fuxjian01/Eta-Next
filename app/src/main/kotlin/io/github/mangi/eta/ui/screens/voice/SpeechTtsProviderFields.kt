@@ -8,8 +8,8 @@ import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.provider.ResolvedTtsModel
 import io.github.mangi.eta.ui.components.SettingsTextField
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import io.github.mangi.eta.ui.components.coui.GlassDropdownPreference
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
 
 @Composable
 internal fun GeminiConnectionSection(store: SpeechSettingsStore) {
@@ -141,6 +141,7 @@ internal fun SpeechDeliveryFields(store: SpeechSettingsStore, resolved: Resolved
         }
         SwitchPreference(
             title = stringResource(R.string.speech_filter_markdown),
+            summary = "朗读时去掉格式符号",
             checked = config.filterMarkdown,
             onCheckedChange = onToggle,
         )

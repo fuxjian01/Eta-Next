@@ -4,7 +4,7 @@ import android.content.Context
 import io.github.mangi.eta.core.AndroidAgentLogger
 import java.io.File
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.terminalEnvironment
@@ -28,8 +28,13 @@ internal sealed interface PackageProfileInstallResult {
 
     /** 依赖的 profile 尚未安装，按依赖链先装它。 */
     data class DependencyMissing(val profileId: String) : PackageProfileInstallResult
+
+    /** 当前发行版的仓库里没有这组软件包。 */
+    data object Unsupported : PackageProfileInstallResult
     data object Installed : PackageProfileInstallResult
-    data class Failed(val stage: PackageProfileInstallStage) : PackageProfileInstallResult
+
+    /** [cause] 是真实原因（HTTP 状态、退出码与输出尾部），由界面层组织成文案。 */
+    data class Failed(val stage: PackageProfileInstallStage, val cause: InstallFailure? = null) : PackageProfileInstallResult
 }
 
 internal data class LinuxPackageSpec(
@@ -45,7 +50,11 @@ internal data class LinuxPackageProfile(
     val specs: Map<LinuxDistribution, LinuxPackageSpec>,
     /** 安装前必须就绪的前置 profile。 */
     val dependsOn: LinuxPackageProfile? = null,
+    /** 包管理器与设置脚本各自的超时；体积大的工具组（编译器、FFmpeg）放宽。 */
+    val timeoutSeconds: Long = 600L,
 ) {
+    fun supports(distribution: LinuxDistribution): Boolean = distribution in specs
+
     fun spec(distribution: LinuxDistribution): LinuxPackageSpec = requireNotNull(specs[distribution])
 }
 
@@ -99,15 +108,87 @@ internal object LinuxPackageProfiles {
             ),
         ),
     )
-    val ALL = listOf(PYTHON, NODE, SSH)
+    val ALL: List<LinuxPackageProfile> get() = listOf(PYTHON, NODE, SSH) + TOOL_GROUPS
+
+    /*
+     * 工具组只从发行版仓库安装（Alpine 3.24 main/community、Debian 13 main），不另下载预编译文件。
+     * 包名已对照两个发行版的仓库索引核实；仓库里没有的组（Alpine 的 Android 构建工具）不提供该发行版的规格。
+     * 设置脚本在写完成标记前逐个确认命令可用，缺任何一个都以退出码 78 失败并写出缺的是哪个命令。
+     */
+    val DEVELOPMENT = LinuxPackageProfile(
+        id = "development",
+        markerName = AlpineEnvironmentPaths.DEVELOPMENT_TOOLS_MARKER,
+        revision = AlpineEnvironmentPaths.DEVELOPMENT_TOOLS_REVISION,
+        specs = mapOf(
+            LinuxDistribution.ALPINE to LinuxPackageSpec(
+                packages = listOf("build-base", "make", "cmake", "pkgconf"),
+                setupScript = verifyCommands("cc", "c++", "make", "cmake", "pkg-config"),
+            ),
+            LinuxDistribution.DEBIAN to LinuxPackageSpec(
+                packages = listOf("build-essential", "make", "cmake", "pkg-config"),
+                setupScript = verifyCommands("cc", "c++", "make", "cmake", "pkg-config"),
+            ),
+        ),
+        timeoutSeconds = HEAVY_TIMEOUT_SECONDS,
+    )
+    val GIT = LinuxPackageProfile(
+        id = "git",
+        markerName = AlpineEnvironmentPaths.GIT_TOOLS_MARKER,
+        revision = AlpineEnvironmentPaths.GIT_TOOLS_REVISION,
+        specs = LinuxDistribution.entries.associateWith {
+            LinuxPackageSpec(
+                packages = listOf("git", "git-lfs"),
+                setupScript = verifyCommands("git", "git-lfs") + "\ngit lfs install --system --skip-repo",
+            )
+        },
+    )
+    val NATIVE_TOOLS = LinuxPackageProfile(
+        id = "native-tools",
+        markerName = AlpineEnvironmentPaths.NATIVE_TOOLS_MARKER,
+        revision = AlpineEnvironmentPaths.NATIVE_TOOLS_REVISION,
+        specs = LinuxDistribution.entries.associateWith {
+            // Alpine 的 clang、lld 由当前默认版本（clang22、lld22）提供同名虚拟包，llvm 是默认版本的元包。
+            LinuxPackageSpec(
+                packages = listOf("binutils", "file", "patchelf", "radare2"),
+                setupScript = verifyCommands("readelf", "objdump", "nm", "file", "patchelf", "r2"),
+            )
+        },
+        timeoutSeconds = HEAVY_TIMEOUT_SECONDS,
+    )
+    val ANDROID_BUILD = LinuxPackageProfile(
+        id = "android-build",
+        markerName = AlpineEnvironmentPaths.ANDROID_BUILD_TOOLS_MARKER,
+        revision = AlpineEnvironmentPaths.ANDROID_BUILD_TOOLS_REVISION,
+        // Debian 的 aapt 包同时提供原生 aapt 与 aapt2，smali/baksmali 在 libsmali-java 里。
+        // Alpine 的 main/community 没有这组 Android 软件包。
+        specs = mapOf(
+            LinuxDistribution.DEBIAN to LinuxPackageSpec(
+                packages = listOf("aapt", "apksigner", "zipalign", "apktool", "dexdump"),
+                setupScript = verifyCommands("aapt2", "apksigner", "zipalign", "apktool", "dexdump"),
+            ),
+        ),
+        timeoutSeconds = HEAVY_TIMEOUT_SECONDS,
+    )
+    val TOOL_GROUPS: List<LinuxPackageProfile> get() = listOf(DEVELOPMENT, GIT, NATIVE_TOOLS, ANDROID_BUILD)
+
+    const val MISSING_COMMAND_EXIT = 78
+    private const val HEAVY_TIMEOUT_SECONDS = 1_800L
+
+    private fun verifyCommands(vararg commands: String): String =
+        "for next_command in ${commands.joinToString(" ")}; do " +
+            "command -v \"${'$'}next_command\" >/dev/null 2>&1 || " +
+            "{ echo \"missing command: ${'$'}next_command\" >&2; exit $MISSING_COMMAND_EXIT; }; done"
 }
 
 internal fun linuxPackageProfileReady(rootfs: File, profile: LinuxPackageProfile): Boolean {
     val marker = File(rootfs, profile.markerName)
     if (!marker.isFile) return false
-    return marker.useLines { lines ->
-        lines.any { line -> line.trim() == "profile=${profile.revision}" }
-    }
+    // 标记不可读（权限变化/文件损坏）按未就绪处理，不能让状态查询直接抛异常（Next 既有）。
+    return runCatching {
+        marker.useLines { lines ->
+            lines.any { line -> line.trim() == "profile=${profile.revision}" }
+        }
+    }.getOrDefault(false)
 }
 
 /** 为当前选中的发行版按需安装单个工具 profile；成功后只写对应完成标记。 */
@@ -122,20 +203,20 @@ internal class LinuxPackageProfileInstaller(
     fun isReady(): Boolean = linuxPackageProfileReady(rootfs, profile)
 
     suspend fun install(
+        log: InstallLogSink = InstallLogSink.None,
         onProgress: suspend (PackageProfileInstallProgress) -> Unit = {},
     ): PackageProfileInstallResult {
-        installMutex.lock()
-        return try {
-            installLocked(onProgress)
-        } finally {
-            installMutex.unlock()
+        return LinuxInstallMutex.mutex.withLock {
+            installLocked(log, onProgress)
         }
     }
 
     private suspend fun installLocked(
+        log: InstallLogSink,
         onProgress: suspend (PackageProfileInstallProgress) -> Unit,
     ): PackageProfileInstallResult = withContext(Dispatchers.IO) {
         if (isReady()) return@withContext PackageProfileInstallResult.AlreadyReady
+        if (!profile.supports(distribution)) return@withContext PackageProfileInstallResult.Unsupported
         onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.CHECKING))
         if (!LinuxEnvironmentPaths.rootfsReady(rootfs.absolutePath) ||
             !File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).isFile
@@ -150,10 +231,11 @@ internal class LinuxPackageProfileInstaller(
 
         val spec = profile.spec(distribution)
         spec.managedTool?.let { tool ->
-            val installed = managedToolInstaller.install(
+            val failure = managedToolInstaller.install(
                 tool = tool,
                 distribution = distribution,
                 rootfs = rootfs,
+                log = log,
             ) { downloadedBytes, totalBytes ->
                 onProgress(
                     PackageProfileInstallProgress(
@@ -163,9 +245,10 @@ internal class LinuxPackageProfileInstaller(
                     ),
                 )
             }
-            if (!installed) {
+            if (failure != null) {
                 return@withContext PackageProfileInstallResult.Failed(
                     PackageProfileInstallStage.DOWNLOADING,
+                    failure,
                 )
             }
         }
@@ -176,21 +259,25 @@ internal class LinuxPackageProfileInstaller(
         }
         onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.INSTALLING))
         if (spec.packages.isNotEmpty()) {
+            // Debian 先刷新 eta-apt 包装器：老环境升级后镜像脚本无需重装基础工具即可生效（Next 既有）。
+            val packageCommand = buildString {
+                if (distribution == LinuxDistribution.DEBIAN) {
+                    append(DebianEnvironmentInstaller.aptWrapperRefreshCommand()).append(" && ")
+                }
+                append("$packageHelper install ${spec.packages.joinToString(" ")}")
+            }
             val installResult = InstallerShellRunner.run(
-                command = "$packageHelper install ${spec.packages.joinToString(" ")}",
-                timeoutSeconds = INSTALL_TIMEOUT_SECONDS,
+                command = packageCommand,
+                timeoutSeconds = profile.timeoutSeconds,
                 environment = distribution.terminalEnvironment,
                 linuxRootfsPath = rootfs.absolutePath,
+                log = log,
+                logLabel = "$packageHelper install ${spec.packages.joinToString(" ")}".removePrefix("/usr/local/bin/"),
             )
             if (installResult.exitCode != 0) {
-                val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(installResult.exitCode, installResult.output)
-                AndroidAgentLogger.info(
-                    "Package profile action=install_packages distribution=${distribution.wireName} profile=${profile.id} " +
-                        "outcome=failed exitCode=${installResult.exitCode} outputChars=${installResult.output.length}" +
-                        (launchFailure?.let { " failure=$it" }.orEmpty()),
-                )
                 return@withContext PackageProfileInstallResult.Failed(
                     PackageProfileInstallStage.INSTALLING,
+                    installResult.failure(profile.timeoutSeconds),
                 )
             }
         }
@@ -205,27 +292,28 @@ internal class LinuxPackageProfileInstaller(
         }
         val result = InstallerShellRunner.run(
             command = activateCommand,
-            timeoutSeconds = INSTALL_TIMEOUT_SECONDS,
+            timeoutSeconds = profile.timeoutSeconds,
             environment = distribution.terminalEnvironment,
             linuxRootfsPath = rootfs.absolutePath,
+            log = log,
+            logLabel = spec.setupScript?.lineSequence()?.firstOrNull { it.isNotBlank() }?.trim()
+                ?: "write /${profile.markerName}",
         )
-        val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)
         AndroidAgentLogger.info(
             "Package profile action=activate distribution=${distribution.wireName} profile=${profile.id} " +
                 "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
                 "exitCode=${result.exitCode} outputChars=${result.output.length}" +
-                (launchFailure?.let { " failure=$it" }.orEmpty()),
+                (LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)?.let { " failure=$it" }.orEmpty()),
         )
         if (result.exitCode != 0) {
-            return@withContext PackageProfileInstallResult.Failed(PackageProfileInstallStage.INSTALLING)
+            return@withContext PackageProfileInstallResult.Failed(
+                PackageProfileInstallStage.INSTALLING,
+                result.failure(profile.timeoutSeconds),
+            )
         }
 
         onProgress(PackageProfileInstallProgress(PackageProfileInstallStage.COMPLETE))
         PackageProfileInstallResult.Installed
     }
 
-    companion object {
-        private const val INSTALL_TIMEOUT_SECONDS = 600L
-        private val installMutex = Mutex()
-    }
 }

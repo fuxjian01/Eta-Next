@@ -167,18 +167,15 @@ internal class AgentRuntimeClient(
         }
     }
 
-    fun cancelSubagent(runId: String, toolCallId: String, subagentId: String) {
-        if (toolCallId.isBlank() && subagentId.isBlank()) return
-        withRuntimeMessenger(Unit) { serviceMessenger ->
-            val msg = Message.obtain(null, AgentRuntimeWire.MSG_CANCEL_SUBAGENT)
-            msg.data = AgentRuntimeWire.cancelSubagentBundle(runId, toolCallId, subagentId)
-            serviceMessenger.send(msg)
-        }
-    }
-
-    fun steerRun(runId: String, text: String): SteerOutcome {
+    fun steerRun(
+        runId: String,
+        text: String,
+        images: List<io.github.mangi.eta.agent.model.provider.AgentModelClient.ModelImage> = emptyList(),
+        clientMessageId: String = "",
+        imagePreviews: List<String> = emptyList(),
+    ): SteerOutcome {
         val trimmed = text.trim()
-        if (runId.isBlank() || trimmed.isBlank()) return SteerOutcome.Rejected
+        if (runId.isBlank() || (trimmed.isBlank() && images.isEmpty())) return SteerOutcome.Rejected
         val responseLatch = CountDownLatch(1)
         val acceptedRef = AtomicReference<Boolean?>(null)
         val indexRef = AtomicReference(0)
@@ -194,13 +191,21 @@ internal class AgentRuntimeClient(
         val deathRecipient = IBinder.DeathRecipient {
             responseLatch.countDown()
         }
+        var prepared: AgentRuntimeImageTransfer.PreparedImages? = null
         return try {
             lease.binder.linkToDeath(deathRecipient, 0)
+            prepared = AgentRuntimeImageTransfer.prepare(context, images)
             val msg = Message.obtain(null, AgentRuntimeWire.MSG_STEER)
             msg.replyTo = clientMessenger
-            msg.data = AgentRuntimeWire.steerBundle(runId, trimmed, context.cacheDir)
+            msg.data = AgentRuntimeWire.steerBundle(
+                runId, trimmed, context.cacheDir,
+                images = prepared.images,
+                clientMessageId = clientMessageId,
+                imagePreviews = imagePreviews,
+            )
             AgentWireText.send(lease.messenger, msg)
-            if (!responseLatch.await(RESPONSE_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            val timeout = if (images.isEmpty()) RESPONSE_TIMEOUT_SECONDS else 60L
+            if (!responseLatch.await(timeout, TimeUnit.SECONDS)) {
                 SteerOutcome.Unavailable
             } else {
                 when (acceptedRef.get()) {
@@ -216,6 +221,7 @@ internal class AgentRuntimeClient(
             logger.warn("Agent runtime steer failed: type=${throwable.safeLogType()}")
             SteerOutcome.Unavailable
         } finally {
+            prepared?.close()
             runCatching { lease.binder.unlinkToDeath(deathRecipient, 0) }
             lease.close()
         }

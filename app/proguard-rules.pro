@@ -38,7 +38,7 @@
 # 配置 key 是字符串常量并通过静态调用访问，不需要保留类名或成员名。
 
 # ── Release 日志策略 ────────────────────────────────────────────────────────
-# 仅删除 Eta 自有代码中的 Android VERBOSE/DEBUG 调用；INFO/WARN/ERROR 必须保留，
+# 仅删除 Next 自有代码中的 Android VERBOSE/DEBUG 调用；INFO/WARN/ERROR 必须保留，
 # 第三方依赖的日志策略由依赖自身决定。
 -maximumremovedandroidloglevel 3 class io.github.mangi.eta.** { *; }
 
@@ -70,3 +70,21 @@
 -keep class io.github.mangi.eta.agent.virtualdisplay.VirtualDisplayCommandMain {
     public static void main(java.lang.String[]);
 }
+
+# QuickJS JNI 桥接类与回调接口必须保留，避免 Release/Coexist 开启 R8 混淆后找不到方法签名。
+-keep class io.github.mangi.eta.agent.plugin.js.QuickJsNativeBridge {
+    *;
+}
+-keep interface io.github.mangi.eta.agent.plugin.js.QuickJsNativeBridge$HostBridge {
+    *;
+}
+-keep class * implements io.github.mangi.eta.agent.plugin.js.QuickJsNativeBridge$HostBridge {
+    public java.lang.String call(java.lang.String, java.lang.String);
+}
+
+# All-in 内嵌网关：WebView JS 桥/反射/序列化靠类名与方法名，整包保留（MIT，上游 1.3.12-test）
+-keep class com.gaeul.allin.** { *; }
+-keep class fi.iki.elonen.** { *; }
+-dontwarn com.gaeul.allin.**
+-dontwarn fi.iki.elonen.**
+

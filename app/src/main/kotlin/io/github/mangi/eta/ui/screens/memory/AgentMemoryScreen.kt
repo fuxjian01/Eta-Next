@@ -2,10 +2,6 @@ package io.github.mangi.eta.ui.screens.memory
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,6 +15,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -29,6 +26,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Notes
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,10 +47,21 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.components.coui.CouiSearchCapsule
+import io.github.mangi.eta.agent.memory.MemoryEntries
+import io.github.mangi.eta.agent.memory.MemoryMapGraph
+import io.github.mangi.eta.ui.animation.MotionTokens
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.components.TopBarActionButton
+import io.github.mangi.eta.ui.components.chat.shell.ChatShellMode
+import io.github.mangi.eta.ui.components.chat.shell.FlatCircleIconButton
+import io.github.mangi.eta.ui.components.chat.shell.LocalChatShellMode
+import io.github.mangi.eta.ui.components.chat.shell.rememberFlatChatPalette
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
@@ -58,9 +70,8 @@ import io.github.mangi.eta.ui.markdown.MarkdownTone
 import io.github.mangi.eta.ui.model.AgentMemoryAction
 import io.github.mangi.eta.ui.model.AgentMemoryUiState
 import java.text.NumberFormat
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.mangi.eta.ui.components.coui.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
 import top.yukonga.miuix.kmp.basic.Text
@@ -71,10 +82,12 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Notes
-import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.glass.Delete
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.SliderPreference
+import io.github.mangi.eta.ui.components.coui.SmallTitle
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
+import io.github.mangi.eta.ui.components.coui.couiNestedScroll
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private enum class MemoryViewMode { Preview, Edit }
@@ -84,6 +97,10 @@ private enum class MemoryViewMode { Preview, Edit }
 internal fun AgentMemoryScreen(
     state: AgentMemoryUiState,
     onAction: (AgentMemoryAction) -> Unit,
+    conversations: List<MemoryMapGraph.ConversationTopic> = emptyList(),
+    onOpenConversation: (String) -> Unit = {},
+    /** 设置页「记忆地图」独立入口：直接打开地图，返回退回设置（逐级返回）。 */
+    startInMap: Boolean = false,
 ) {
     var showClearDialog by remember { mutableStateOf(false) }
     var retainedNotice by remember { mutableStateOf(state.notice) }
@@ -101,19 +118,66 @@ internal fun AgentMemoryScreen(
         }
     }
     val currentMode = mode
+    var showMap by rememberSaveable { mutableStateOf(startInMap) }
+    val memoryMapGraph = remember(state.savedContent, conversations) {
+        MemoryMapGraph.build(conversations, MemoryEntries.parse(state.savedContent))
+    }
     val imeVisible = WindowInsets.isImeVisible
     val canClear = !state.isLoading && !state.isSaving && state.draft.isNotEmpty()
 
+    // 地图是页内子页：系统返回/顶栏返回先关地图回记忆页，再返回才退页（逐级返回）。
+    val mapBackState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = mapBackState,
+        // 独立入口时系统返回直接退回设置，不先关地图露出记忆页。
+        isBackEnabled = showMap && !startInMap,
+        onBackCompleted = { showMap = false },
+    )
     PageScaffold(
-        title = stringResource(R.string.ui_memory_b55ff5),
-        onBack = { onAction(AgentMemoryAction.NavigateBack) },
+        title = stringResource(
+            if (showMap) R.string.memory_map_title else R.string.ui_memory_b55ff5,
+        ),
+        onBack = {
+            if (showMap && !startInMap) showMap = false
+            else onAction(AgentMemoryAction.NavigateBack)
+        },
+        showBigTitle = !showMap,
         actions = {
-            TopBarActionButton(
-                icon = MiuixIcons.Symbol.Delete,
-                contentDescription = stringResource(R.string.ui_clear_all_memory_a43bd3),
-                enabled = canClear,
-                onClick = { showClearDialog = true },
-            )
+            // 删除键与返回键同直径同容器：扁平 COUI 顶栏返回键是 38dp 圆形钮
+            // （CouiTopBar），删除键同用 38dp FlatCircleIconButton；玻璃顶栏
+            // 返回键 44dp，删除键同用 44dp TopBarActionButton。左右圆圈等大。
+            if (LocalChatShellMode.current == ChatShellMode.FlatMinimal) {
+                val palette = rememberFlatChatPalette()
+                FlatCircleIconButton(
+                    onClick = { showClearDialog = true },
+                    size = 38.dp,
+                    enabled = canClear,
+                    contentDescription = stringResource(
+                        R.string.ui_clear_all_memory_a43bd3,
+                    ),
+                    palette = palette,
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Glass.Delete,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                        tint = if (canClear) {
+                            palette.textPrimary
+                        } else {
+                            MiuixTheme.colorScheme.disabledOnSecondaryVariant
+                        },
+                    )
+                }
+            } else {
+                TopBarActionButton(
+                    icon = MiuixIcons.Glass.Delete,
+                    contentDescription = stringResource(
+                        R.string.ui_clear_all_memory_a43bd3,
+                    ),
+                    enabled = canClear,
+                    onClick = { showClearDialog = true },
+                )
+            }
         },
         overlay = {
             val overlayBackdrop = currentGlassOverlayBackdrop()
@@ -164,17 +228,33 @@ internal fun AgentMemoryScreen(
                 .horizontalCutoutPadding()
                 .padding(top = paddingValues.calculateTopPadding())
                 .padding(horizontal = sidePadding)
-                .nestedScroll(scrollBehavior.nestedScrollConnection)
+                .couiNestedScroll(scrollBehavior.nestedScrollConnection)
                 .imePadding()
                 .navigationBarsPadding(),
         ) {
+            if (showMap) {
+                MemoryMapCanvas(
+                    graph = memoryMapGraph,
+                    onOpenConversation = onOpenConversation,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                return@Column
+            }
             AnimatedVisibility(
                 visible = !imeVisible,
-                enter = fadeIn() + expandVertically(),
-                exit = fadeOut() + shrinkVertically(),
+                enter = MotionTokens.ExpandEnter,
+                exit = MotionTokens.CollapseExit,
             ) {
-                MemorySettingsGroup(state = state, onAction = onAction)
+                MemorySettingsGroup(
+                    state = state,
+                    onAction = onAction,
+                    onOpenMap = { showMap = true },
+                )
             }
+            MemoryEntriesCard(state = state, onAction = onAction)
             MemoryDocumentCard(
                 state = state,
                 mode = currentMode,
@@ -182,7 +262,7 @@ internal fun AgentMemoryScreen(
                 onDraftChange = { onAction(AgentMemoryAction.DraftChanged(it)) },
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 12.dp),
+                    .padding(horizontal = 16.dp),
             )
             MemorySaveBar(
                 state = state,
@@ -198,12 +278,15 @@ internal fun AgentMemoryScreen(
 private fun MemorySettingsGroup(
     state: AgentMemoryUiState,
     onAction: (AgentMemoryAction) -> Unit,
+    onOpenMap: () -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .padding(horizontal = 12.dp)
-            .padding(top = 8.dp, bottom = 12.dp),
-    ) {
+    Column {
+        SmallTitle("记忆设置")
+        Card(
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 12.dp),
+        ) {
         SwitchPreference(
             title = stringResource(R.string.ui_enable_memory_4b69b7),
             summary = stringResource(R.string.ui_after_closing_no_memory_will_be_injected_and_the_mod_db3d23),
@@ -211,10 +294,183 @@ private fun MemorySettingsGroup(
             enabled = !state.isLoading,
             onCheckedChange = { onAction(AgentMemoryAction.ToggleEnabled(it)) },
         )
-        BasicComponent(
+        SliderPreference(
             title = stringResource(R.string.ui_core_memory_injection_budget_48b5d5),
-            summary = stringResource(R.string.memory_budget_summary, formatNumber(state.coreBudgetChars)),
+            summary = stringResource(R.string.memory_budget_summary, formatNumber(state.injectBudgetChars)),
+            value = state.injectBudgetChars.toFloat(),
+            valueRange = 300f..2_400f,
+            steps = 20,
+            valueText = stringResource(R.string.memory_budget_value, formatNumber(state.injectBudgetChars)),
+            onValueChange = { onAction(AgentMemoryAction.SetInjectBudget(it.toInt())) },
         )
+        ArrowPreference(
+            title = stringResource(R.string.memory_map_title),
+            summary = stringResource(R.string.memory_map_summary),
+            onClick = onOpenMap,
+        )
+        }
+    }
+}
+
+
+@Composable
+private fun MemoryEntriesCard(
+    state: AgentMemoryUiState,
+    onAction: (AgentMemoryAction) -> Unit,
+) {
+    var query by rememberSaveable { mutableStateOf("") }
+    // 1.5.8：记忆要点可收起，点标题行展开/收起搜索与列表。
+    var expanded by rememberSaveable { mutableStateOf(false) } // 1.7.5 默认收起
+    val entries = remember(state.savedContent) { MemoryEntries.parse(state.savedContent) }
+    val visible = if (query.isBlank()) entries else entries.filter {
+        it.text.contains(query, ignoreCase = true) ||
+            it.category.contains(query, ignoreCase = true) ||
+            it.key.contains(query, ignoreCase = true)
+    }
+    val colors = MiuixTheme.colorScheme
+    Card(
+        modifier = Modifier
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 12.dp),
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+            ) {
+                Text(
+                    text = "记忆要点",
+                    style = MiuixTheme.textStyles.body1,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .background(colors.surfaceContainerHigh, CircleShape)
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = "${entries.size} 条",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceVariantSummary,
+                    )
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                    contentDescription = if (expanded) "收起记忆要点" else "展开记忆要点",
+                    modifier = Modifier.size(20.dp),
+                    tint = colors.onSurfaceVariantSummary,
+                )
+            }
+            AnimatedVisibility(visible = expanded) {
+            Column {
+            Spacer(Modifier.height(10.dp))
+            CouiSearchCapsule(
+                query = query,
+                onQueryChange = { query = it },
+                hint = stringResource(R.string.memory_search_hint),
+            )
+            if (visible.isEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = stringResource(R.string.memory_no_matching_entries),
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.onSurfaceVariantSummary,
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 252.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    visible.forEachIndexed { index, entry ->
+                        if (index > 0) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(0.5.dp)
+                                    .background(colors.dividerLine),
+                            )
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.Top,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Box(
+                                        modifier = Modifier
+                                            .background(colors.primary.copy(alpha = 0.10f), CircleShape)
+                                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                                    ) {
+                                        Text(
+                                            text = entry.category,
+                                            style = MiuixTheme.textStyles.footnote2,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.primary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                    if (entry.key.isNotBlank()) {
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = entry.key,
+                                            style = MiuixTheme.textStyles.footnote1,
+                                            color = colors.onSurfaceVariantSummary,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(5.dp))
+                                Text(
+                                    text = entry.text,
+                                    style = MiuixTheme.textStyles.body2,
+                                    color = colors.onSurface,
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clickable(
+                                        enabled = !state.isSaving && !state.hasUnsavedChanges,
+                                    ) {
+                                        onAction(
+                                            AgentMemoryAction.DeleteEntry(
+                                                entry.category, entry.key, entry.text,
+                                            ),
+                                        )
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = MiuixIcons.Glass.Delete,
+                                    contentDescription = stringResource(R.string.memory_delete_entry),
+                                    modifier = Modifier.size(19.dp),
+                                    tint = if (!state.isSaving && !state.hasUnsavedChanges) {
+                                        colors.onSurfaceVariantSummary
+                                    } else {
+                                        colors.disabledOnSecondaryVariant
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            }
+            }
+        }
     }
 }
 
@@ -234,14 +490,14 @@ private fun MemoryDocumentCard(
                 .fillMaxWidth()
                 .padding(
                     start = 16.dp,
-                    end = 10.dp,
+                    end = 12.dp,
                     top = 12.dp,
                     bottom = 12.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Notes),
+                imageVector = Icons.AutoMirrored.Rounded.Notes,
                 contentDescription = null,
                 modifier = Modifier.size(18.dp),
                 tint = colors.primary,
@@ -273,7 +529,7 @@ private fun MemoryDocumentCard(
                 state.isLoading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     InfiniteProgressIndicator(size = 24.dp)
                 }
-                else -> Crossfade(targetState = mode, label = "memory_mode") { current ->
+                else -> Crossfade(targetState = mode, animationSpec = MotionTokens.standard(), label = "memory_mode") { current ->
                     when (current) {
                         MemoryViewMode.Preview -> MemoryPreview(
                             content = state.draft,
@@ -383,10 +639,10 @@ private fun MemoryModeSwitch(
             }
         },
         backdrop = backdrop,
-        modifier = Modifier.width(156.dp),
+        modifier = Modifier.width(144.dp),
         surfaceAlpha = 0f,
         shadow = null,
-        height = 34.dp,
+        height = 32.dp,
         trackColor = colors.surfaceContainerHigh,
         indicatorColor = colors.surface,
         selectedContentColor = colors.onSurface,
@@ -403,13 +659,13 @@ private fun MemorySaveBar(
     val overLimit = state.draftBytes > state.maxBytes
     AnimatedVisibility(
         visible = !state.isLoading && (state.hasUnsavedChanges || state.isSaving),
-        enter = fadeIn() + expandVertically(expandFrom = Alignment.Top),
-        exit = fadeOut() + shrinkVertically(shrinkTowards = Alignment.Top),
+        enter = MotionTokens.ExpandEnter,
+        exit = MotionTokens.CollapseExit,
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp)
+                .padding(horizontal = 16.dp)
                 .padding(top = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),

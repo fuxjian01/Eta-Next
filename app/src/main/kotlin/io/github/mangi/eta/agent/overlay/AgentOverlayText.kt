@@ -73,6 +73,7 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "get_clipboard" -> R.string.tool_get_clipboard
     "paste_text" -> R.string.tool_paste_text
     "press_key" -> R.string.tool_press_key
+    "gui_batch" -> R.string.tool_gui_batch
     "wait" -> R.string.tool_wait
     "wait_for_text" -> R.string.tool_wait_for_text
     "wait_for_package" -> R.string.tool_wait_for_package
@@ -84,8 +85,16 @@ internal fun toolDisplayNameResource(name: String): Int? = when (name) {
     "app_functions" -> R.string.tool_app_functions
     "browser_use" -> R.string.tool_browser_use
     "web_search" -> R.string.tool_web_search
+    "image_search" -> R.string.tool_image_search
     "fetch_url" -> R.string.tool_fetch_url
     "generate_image" -> R.string.tool_generate_image
+    "generate_video" -> R.string.tool_generate_video
+    "create_deliverable" -> R.string.tool_create_deliverable
+    "quark_drive" -> R.string.tool_quark_drive
+    "cloud_link" -> R.string.tool_cloud_link
+    "update_task_list" -> R.string.tool_update_task_list
+    "ask_user_question" -> R.string.tool_ask_user_question
+    "show_widget" -> R.string.maple_widget_tool_name
     "terminal" -> R.string.tool_terminal
     "terminal_job" -> R.string.tool_terminal_job
     "terminal_daemon" -> R.string.tool_terminal_daemon

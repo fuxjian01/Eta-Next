@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -19,20 +25,15 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.components.coui.CouiIconTile
+import io.github.mangi.eta.ui.animation.MotionTokens
 import io.github.mangi.eta.ui.components.SecureTextField
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.ExpandList
-import top.yukonga.miuix.kmp.icon.symbol.Hide
-import top.yukonga.miuix.kmp.icon.symbol.Show
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -61,7 +62,7 @@ internal fun ProviderHeadersSection(
     onExpandedChange: (Boolean) -> Unit,
 ) {
     ProviderSection(title = stringResource(R.string.provider_i18n_custom_headers)) {
-        val chevronRotation by animateFloatAsState(if (expanded) 180f else 0f)
+        val chevronRotation by animateFloatAsState(if (expanded) 180f else 0f, animationSpec = MotionTokens.fast(), label = "chevron_rotation")
         val headersCountTitle = if (headers.isEmpty()) {
             stringResource(R.string.provider_i18n_headers_unset)
         } else {
@@ -75,7 +76,7 @@ internal fun ProviderHeadersSection(
             summary = headersSummary,
             endActions = {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ExpandList),
+                    imageVector = Icons.Rounded.ExpandMore,
                     contentDescription = toggleDescription,
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
                     modifier = Modifier.rotate(chevronRotation),
@@ -104,15 +105,9 @@ internal fun ProviderHeadersSection(
             }
             BasicComponent(
                 title = addHeaderTitle,
+                summary = "添加自定义请求头",
                 titleColor = BasicComponentDefaults.titleColor(color = MiuixTheme.colorScheme.primary),
-                startAction = {
-                    Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Add),
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.padding(end = 8.dp),
-                    )
-                },
+                startAction = { CouiIconTile(icon = Icons.Rounded.Add) },
                 onClick = { onHeadersChange(headers + ProviderHeaderDraft()) },
             )
         }
@@ -152,9 +147,7 @@ private fun ProviderHeaderRow(
                 trailingIcon = {
                     IconButton(onClick = { visible = !visible }) {
                         Icon(
-                            painter = rememberSymbolPainter(
-                                if (visible) MiuixIcons.Symbol.Show else MiuixIcons.Symbol.Hide,
-                            ),
+                            imageVector = if (visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
                             contentDescription = if (visible) {
                                 stringResource(R.string.page_hide_bb0e7e)
                             } else {
@@ -168,7 +161,7 @@ private fun ProviderHeaderRow(
         }
         IconButton(onClick = onRemove) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.Delete),
+                imageVector = Icons.Rounded.Delete,
                 contentDescription = stringResource(R.string.ui_delete_3755f5),
                 tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
             )

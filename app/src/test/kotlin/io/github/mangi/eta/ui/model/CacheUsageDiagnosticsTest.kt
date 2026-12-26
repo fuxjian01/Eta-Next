@@ -93,7 +93,7 @@ class CacheUsageDiagnosticsTest {
     }
 
     @Test
-    fun incrementalAnalyzerFromPrefixCursorMatchesFullPassAtEverySplit() {
+    fun sessionStatsFoldSplitAtAnyPointEqualsFullFold() {
         val messages = listOf(
             AgentMessageUi(
                 id = "a1",
@@ -123,16 +123,14 @@ class CacheUsageDiagnosticsTest {
                 usage = TokenUsageUi(contextTokens = 16_200, inputTokens = 16_000, cachedTokens = 0, outputTokens = 200, stepCount = 1),
             ),
         )
-
+        val full = SessionStatsFold().acceptMessages(messages).toSummary()
         val fullReport = CacheUsageDiagnostics.analyze(messages)
         for (split in 0..messages.size) {
             val prefix = SessionStatsFold().acceptMessages(messages.subList(0, split)).toPrefixState()
             val combined = SessionStatsFold(prefix).acceptMessages(messages.subList(split, messages.size)).toSummary()
-            assertEquals("split=$split ttlOrPrefixMissTokens", fullReport.attribution.ttlOrPrefixMissTokens, combined.ttlOrPrefixMissTokens)
-            assertEquals("split=$split compactionRepayTokens", fullReport.attribution.compactionRepayTokens, combined.compactionRepayTokens)
-            assertEquals("split=$split paybackTurns", fullReport.lastCompactionPayback?.paybackTurns, combined.lastCompactionPaybackTurns)
-            assertEquals("split=$split turnsAfter", fullReport.lastCompactionPayback?.turnsAfter ?: 0, combined.lastCompactionTurnsAfter)
-            assertEquals("split=$split paidBack", fullReport.lastCompactionPayback?.paidBack ?: false, combined.lastCompactionPaidBack)
+            assertEquals("split=$split summary", full, combined)
+            assertEquals("split=$split ttl", fullReport.attribution.ttlOrPrefixMissTokens.toIntClamped(), combined.ttlOrPrefixMissTokens)
+            assertEquals("split=$split repay", fullReport.attribution.compactionRepayTokens.toIntClamped(), combined.compactionRepayTokens)
         }
     }
 

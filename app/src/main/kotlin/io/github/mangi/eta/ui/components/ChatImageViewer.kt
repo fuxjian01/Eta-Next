@@ -64,6 +64,7 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.animation.MotionTokens
 import kotlin.math.abs
 import kotlinx.coroutines.launch
 import android.widget.Toast
@@ -71,6 +72,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoFixHigh
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
@@ -80,13 +85,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.AiWriting
-import top.yukonga.miuix.kmp.icon.symbol.Download
-import top.yukonga.miuix.kmp.icon.symbol.Share
-import top.yukonga.miuix.kmp.symbol.VariableSymbol
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import io.github.mangi.eta.ui.components.chat.ChatNetworkImageLoader
 import io.github.mangi.eta.ui.components.chat.rememberChatImageBitmap
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -107,6 +107,8 @@ internal class ChatImagePreviewer {
         sourceBoundsProvider: ((Int) -> Rect?)? = null,
         sourceCornerRadius: Dp = 16.dp,
         onEditImage: ((String) -> Unit)? = null,
+        referers: List<String?> = emptyList(),
+        fallbacks: List<String?> = emptyList(),
     ) {
         if (images.isEmpty()) return
         val safeIndex = initialIndex.coerceIn(0, images.lastIndex)
@@ -120,6 +122,8 @@ internal class ChatImagePreviewer {
             sourceBoundsProvider = sourceBoundsProvider,
             sourceCornerRadius = sourceCornerRadius,
             onEditImage = onEditImage,
+            referers = referers.toList(),
+            fallbacks = fallbacks.toList(),
         )
         targetOpen = true
     }
@@ -155,6 +159,8 @@ internal class ChatImagePreviewRequest(
     val sourceBoundsProvider: ((Int) -> Rect?)?,
     val sourceCornerRadius: Dp,
     val onEditImage: ((String) -> Unit)? = null,
+    val referers: List<String?> = emptyList(),
+    val fallbacks: List<String?> = emptyList(),
 )
 
 internal val LocalChatImagePreviewer = compositionLocalOf<ChatImagePreviewer?> { null }
@@ -219,7 +225,7 @@ private fun ChatImageViewerOverlay(
             progress.animateTo(
                 targetValue = 1f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    dampingRatio = MotionTokens.DampingRatio,
                     stiffness = OPEN_SPRING_STIFFNESS,
                 ),
             )
@@ -227,7 +233,7 @@ private fun ChatImageViewerOverlay(
             progress.animateTo(
                 targetValue = 0f,
                 animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    dampingRatio = MotionTokens.DampingRatio,
                     stiffness = CLOSE_SPRING_STIFFNESS,
                 ),
             )
@@ -246,7 +252,12 @@ private fun ChatImageViewerOverlay(
             },
     ) {
         if (request.images.size == 1) {
-            val bitmap = rememberChatImageBitmap(request.images[0], maxDimensionPx = 2560)
+            val bitmap = rememberChatImageBitmap(
+                source = request.images[0],
+                maxDimensionPx = 2560,
+                referer = request.referers.getOrNull(0),
+                fallbackUrl = request.fallbacks.getOrNull(0),
+            )
             val sourceRect = request.sourceBoundsProvider?.invoke(0)?.translate(
                 translateX = -hostWindowOffset.x,
                 translateY = -hostWindowOffset.y,
@@ -279,7 +290,12 @@ private fun ChatImageViewerOverlay(
                 userScrollEnabled = pagerScrollEnabled,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
-                val bitmap = rememberChatImageBitmap(request.images[page], maxDimensionPx = 2560)
+                val bitmap = rememberChatImageBitmap(
+                    source = request.images[page],
+                    maxDimensionPx = 2560,
+                    referer = request.referers.getOrNull(page),
+                    fallbackUrl = request.fallbacks.getOrNull(page),
+                )
                 val sourceRect = if (pagerState.currentPage == page) {
                     request.sourceBoundsProvider?.invoke(page)?.translate(
                         translateX = -hostWindowOffset.x,
@@ -331,7 +347,10 @@ private fun ChatImageViewerOverlay(
             }
         }
 
-        val currentSource = request.images.getOrNull(previewer.activePage)
+        val currentPage = previewer.activePage
+        val currentSource = request.images.getOrNull(currentPage)
+        val currentReferer = request.referers.getOrNull(currentPage)
+        val currentFallback = request.fallbacks.getOrNull(currentPage)
         if (!currentSource.isNullOrBlank()) {
             val viewerContext = LocalContext.current
             val viewerResources = LocalResources.current
@@ -353,7 +372,7 @@ private fun ChatImageViewerOverlay(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ViewerActionPill(
-                    icon = MiuixIcons.Symbol.Download,
+                    icon = Icons.Rounded.Download,
                     label = stringResource(if (saving) R.string.ui_misc_saving else R.string.action_save),
                     enabled = !saving,
                     onClick = {
@@ -361,7 +380,21 @@ private fun ChatImageViewerOverlay(
                         saving = true
                         viewerScope.launch {
                             val result = withContext(Dispatchers.IO) {
-                                GeneratedImageStore.saveToSystemGallery(viewerContext, currentSource)
+                                val resolvedSource = if (ChatNetworkImageLoader.isHttpUrl(currentSource)) {
+                                    ChatNetworkImageLoader.ensureCachedFile(
+                                        context = viewerContext,
+                                        url = currentSource,
+                                        referer = currentReferer,
+                                        fallbackUrl = currentFallback,
+                                    )?.absolutePath
+                                } else {
+                                    currentSource
+                                }
+                                if (resolvedSource.isNullOrBlank()) {
+                                    Result.failure(IllegalStateException("network image unavailable"))
+                                } else {
+                                    GeneratedImageStore.saveToSystemGallery(viewerContext, resolvedSource)
+                                }
                             }
                             saving = false
                             if (result.isSuccess) {
@@ -382,12 +415,26 @@ private fun ChatImageViewerOverlay(
                     },
                 )
                 ViewerActionPill(
-                    icon = MiuixIcons.Symbol.Share,
+                    icon = Icons.Rounded.Share,
                     label = stringResource(R.string.ui_misc_share),
                     onClick = {
                         viewerScope.launch {
                             val result = withContext(Dispatchers.IO) {
-                                GeneratedImageStore.shareImage(viewerContext, currentSource)
+                                val resolvedSource = if (ChatNetworkImageLoader.isHttpUrl(currentSource)) {
+                                    ChatNetworkImageLoader.ensureCachedFile(
+                                        context = viewerContext,
+                                        url = currentSource,
+                                        referer = currentReferer,
+                                        fallbackUrl = currentFallback,
+                                    )?.absolutePath
+                                } else {
+                                    currentSource
+                                }
+                                if (resolvedSource.isNullOrBlank()) {
+                                    Result.failure(IllegalStateException("network image unavailable"))
+                                } else {
+                                    GeneratedImageStore.shareImage(viewerContext, resolvedSource)
+                                }
                             }
                             if (result.isFailure) {
                                 Toast.makeText(
@@ -401,7 +448,7 @@ private fun ChatImageViewerOverlay(
                 )
                 request.onEditImage?.let { onEdit ->
                     ViewerActionPill(
-                        icon = MiuixIcons.Symbol.AiWriting,
+                        icon = Icons.Rounded.AutoFixHigh,
                         label = stringResource(R.string.ui_misc_continue_editing),
                         onClick = {
                             viewerHaptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -417,7 +464,7 @@ private fun ChatImageViewerOverlay(
 
 @Composable
 private fun ViewerActionPill(
-    icon: VariableSymbol,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     enabled: Boolean = true,
     onClick: () -> Unit,
@@ -431,7 +478,7 @@ private fun ViewerActionPill(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(
-            painter = rememberSymbolPainter(icon),
+            imageVector = icon,
             contentDescription = label,
             tint = Color.White.copy(alpha = if (enabled) 0.94f else 0.45f),
             modifier = Modifier.size(16.dp),
@@ -481,7 +528,7 @@ private fun HeroZoomableImageCanvas(
     LaunchedEffect(closing) {
         if (closing && (scale.value != 1f || offsetX.value != 0f || offsetY.value != 0f)) {
             val closeSpec = spring<Float>(
-                dampingRatio = Spring.DampingRatioNoBouncy,
+                dampingRatio = MotionTokens.DampingRatio,
                 stiffness = CLOSE_SPRING_STIFFNESS,
             )
             launch { scale.animateTo(1f, closeSpec) }

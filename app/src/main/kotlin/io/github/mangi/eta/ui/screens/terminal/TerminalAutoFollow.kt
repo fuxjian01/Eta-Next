@@ -26,6 +26,8 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
 import io.github.mangi.eta.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,11 +39,8 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
 import top.yukonga.miuix.kmp.material.GlassDefaults
 import top.yukonga.miuix.kmp.material.GlassShadows
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class TerminalBottomLayout(
@@ -314,7 +313,7 @@ internal fun TerminalScrollToBottomButton(
             },
         ) {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.ArrowDown),
+                imageVector = Icons.Rounded.ArrowDownward,
                 contentDescription = stringResource(R.string.ui_back_to_bottom_32282e),
                 modifier = Modifier.size(18.dp),
                 tint = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.85f),

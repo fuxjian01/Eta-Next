@@ -2,7 +2,6 @@ package io.github.mangi.eta.agent.mcp
 
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
-import io.github.mangi.eta.agent.auth.LoopbackAuthorizationReceiver
 import io.github.mangi.eta.agent.auth.ProviderAuthException
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.McpAuthorizationType
@@ -108,7 +107,7 @@ class McpOAuthClientTest {
         }
         server.createContext("/backend/oauth/register") { exchange ->
             val body = JSONObject(exchange.requestBody.bufferedReader().readText())
-            assertEquals("Eta", body.getString("client_name"))
+            assertEquals("Next", body.getString("client_name"))
             assertEquals("none", body.getString("token_endpoint_auth_method"))
             val redirectUri = body.getJSONArray("redirect_uris").getString(0)
             assertTrue(redirectUri.startsWith("http://127.0.0.1:"))
@@ -383,7 +382,7 @@ class McpOAuthClientTest {
 
     @Test
     fun loopbackReceiverEnforcesRequiredIssuerForRfc9207() {
-        LoopbackAuthorizationReceiver(
+        McpLoopbackReceiver(
             port = 0,
             expectedIssuer = "https://ainotes-h5.coloros.com",
             requireIssuer = true,

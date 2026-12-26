@@ -10,7 +10,7 @@ import org.json.JSONObject
 
 /** 启动请求被系统接收不代表目标窗口已经出现；确认只读取目标显示屏，不要求抢占输入焦点。 */
 internal object AppLaunchVerification {
-    private const val TIMEOUT_MILLIS = 1_500L
+    private const val TIMEOUT_MILLIS = 6_000L // 2.2.0：抖音等冷启动渲染慢，1.5 秒常误报 unconfirmed
     private const val RETRY_INTERVAL_MILLIS = 120L
 
     data class Result(

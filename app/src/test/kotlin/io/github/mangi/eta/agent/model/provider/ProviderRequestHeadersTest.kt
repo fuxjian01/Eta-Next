@@ -87,30 +87,8 @@ class ProviderRequestHeadersTest {
     @Test
     fun sessionHeaderDoesNotLeakToUnrelatedHosts() {
         listOf("https://example.com/v1", "https://opencode.ai.example.com/v1").forEach {
-            val built = headers(it, "conversation-1")
-            assertNull(built["x-opencode-session"])
-            assertNull(built["x-session-id"])
+            assertNull(headers(it, "conversation-1")["x-opencode-session"])
         }
-    }
-
-    @Test
-    fun openRouterSessionAffinityHeaderIsStableAndRespectsExplicitCustomOverride() {
-        val first = headers("https://openrouter.ai/api/v1", "conversation-1")
-        val retry = headers("https://openrouter.ai/api/v1", "conversation-1")
-        val next = headers("https://openrouter.ai/api/v1", "conversation-2")
-        assertNotEquals(null, first["x-session-id"])
-        assertEquals(first["x-session-id"], retry["x-session-id"])
-        assertNotEquals(first["x-session-id"], next["x-session-id"])
-
-        val custom = Headers.Builder().also {
-            ProviderRequestHeaders.mergeInto(
-                it,
-                "https://openrouter.ai/api/v1",
-                listOf(CustomHeader("X-Session-Id", "custom-affinity")),
-                "conversation-1",
-            )
-        }.build()
-        assertEquals(listOf("custom-affinity"), custom.values("x-session-id"))
     }
 
     @Test

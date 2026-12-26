@@ -163,6 +163,44 @@ internal object ScheduledTaskNotificationManager {
         }.getOrDefault(false)
     }
 
+    /**
+     * 主动巡检汇总通知（1.5.0）：有事才发一条，无事静默由巡检逻辑保证。
+     * 复用结果渠道与图标；点击打开应用（巡检详情页入口由设置页接线）。
+     */
+    fun notifyPatrol(context: Context, body: String): Boolean {
+        ensureChannels(context)
+        val manager = context.getSystemService(NotificationManager::class.java) ?: return false
+        if (!manager.areNotificationsEnabled()) return false
+        val cleanBody = body.trim()
+        if (cleanBody.isEmpty()) return false
+        val contentIntent = PendingIntent.getActivity(
+            context,
+            PATROL_NOTIFICATION_ID,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = Notification.Builder(context, CHANNEL_RESULTS)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setColor(BRAND_COLOR)
+            .setContentTitle("主动巡检")
+            .setContentText(cleanBody.lineSequence().firstOrNull().orEmpty())
+            .setStyle(Notification.BigTextStyle().bigText(cleanBody.take(600)))
+            .setContentIntent(contentIntent)
+            .setAutoCancel(true)
+            .build()
+        return runCatching {
+            manager.notify(PATROL_NOTIFICATION_ID, notification)
+            true
+        }.getOrElse { failure ->
+            AndroidAgentLogger.warn("Patrol notify failed: type=${failure.safeLogType()}")
+            false
+        }
+    }
+
+    private const val PATROL_NOTIFICATION_ID = 36_001
+
     private fun buildOpenRunIntent(
         context: Context,
         taskId: String,

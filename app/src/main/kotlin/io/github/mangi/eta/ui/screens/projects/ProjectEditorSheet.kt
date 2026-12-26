@@ -13,6 +13,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -36,9 +38,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassTextField
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 internal data class ProjectEditorDraft(
@@ -118,7 +117,7 @@ internal fun ProjectEditorSheet(
                     lineLimits = TextFieldLineLimits.SingleLine,
                     leadingIcon = {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Folder),
+                            imageVector = Icons.Rounded.Folder,
                             contentDescription = null,
                             modifier = Modifier
                                 .padding(start = 14.dp, end = 6.dp)

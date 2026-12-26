@@ -1,6 +1,5 @@
 package io.github.mangi.eta.agent.model.provider
 
-import io.github.mangi.eta.agent.model.ProviderReplayOrigin
 import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.ProviderConnectionProfile
@@ -108,6 +107,7 @@ internal data class GeminiGenerateContentProtocolCompat(
  * 协议级与兼容端点行为差异的声明式单点定义。
  *
  * 请求构建器、推理参数注入与历史消息投影只消费此处归一化后的能力描述符，不在协议实现中散落厂商名称分支。
+ * Next 适配：强类型消息的 ProviderReplayOrigin 未移植（见报告），其余描述符与 Eta 4.0.2 一致。
  */
 internal object ProtocolCompat {
     private const val ANTHROPIC_DEFAULT_MAX_TOKENS = 4_096
@@ -161,15 +161,6 @@ internal object ProtocolCompat {
                 baseUrl = config.baseUrl,
                 providerType = config.providerType,
             )
-
-    fun replayOrigin(
-        endpoint: EndpointKind,
-        config: AgentModelClient.ModelConfig,
-    ): ProviderReplayOrigin = ProviderReplayOrigin(
-        endpoint = endpoint,
-        sourceType = sourceType(config),
-        model = config.model.trim(),
-    )
 
     fun anthropic(config: AgentModelClient.ModelConfig): AnthropicProtocolCompat {
         val resolvedSource = sourceType(config)

@@ -20,7 +20,6 @@ internal sealed interface VirtualTouchEffect {
         val normalizedX: Float,
         val normalizedY: Float,
         val longPress: Boolean = false,
-        val durationMs: Int = 600,
     ) : VirtualTouchEffect
 
     @Immutable
@@ -32,7 +31,6 @@ internal sealed interface VirtualTouchEffect {
         val endX: Float,
         val endY: Float,
         val durationMs: Int = 420,
-        val isScrollAction: Boolean = false,
     ) : VirtualTouchEffect
 }
 
@@ -56,6 +54,10 @@ internal data class VirtualDisplaySnapshot(
     val frameSequence: Long = 0L,
     /** 最近一次在虚拟屏内发生的手势光效。 */
     val touchEffect: VirtualTouchEffect? = null,
+    /** 用户可见的失败提示原因码（如移交失败后会话保留）；成功启动/移交/释放时清除。 */
+    val noticeCode: String? = null,
+    /** 用户双击舞台静音了虚拟屏应用声音。 */
+    val muted: Boolean = false,
 ) {
     val aspectRatio: Float
         get() = if (width > 0 && height > 0) {

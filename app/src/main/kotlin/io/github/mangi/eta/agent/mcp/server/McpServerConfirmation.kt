@@ -8,6 +8,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.R
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
@@ -21,11 +22,11 @@ internal object McpServerConfirmation {
 
     private enum class Decision { ALLOW, DENY, ALLOW_TIER }
 
-    private const val CHANNEL = "eta_mcp_confirm"
+    private const val CHANNEL = "next_mcp_confirm"
     private const val TIMEOUT_SECONDS = 30L
     private const val TIER_GRANT_MS = 10 * 60 * 1000L
     private const val NOTIFICATION_ID_BASE = 21_000
-    internal const val ACTION_DECIDE = "io.github.mangi.eta.action.MCP_CONFIRM_DECIDE"
+    internal val ACTION_DECIDE: String get() = "${BuildConfig.APPLICATION_ID}.action.MCP_CONFIRM_DECIDE"
     internal const val EXTRA_REQUEST_ID = "request_id"
     internal const val EXTRA_DECISION = "decision"
 
@@ -126,7 +127,7 @@ internal class McpServerActionReceiver : BroadcastReceiver() {
                 intent.getIntExtra(McpServerConfirmation.EXTRA_REQUEST_ID, -1),
                 intent.getStringExtra(McpServerConfirmation.EXTRA_DECISION),
             )
-            EtaMcpServerHost.ACTION_STOP -> EtaMcpServerHost.disable(context)
+            NextMcpServerHost.ACTION_STOP -> NextMcpServerHost.disable(context)
         }
     }
 }

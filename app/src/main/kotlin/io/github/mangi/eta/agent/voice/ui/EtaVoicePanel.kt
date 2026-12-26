@@ -2,9 +2,7 @@ package io.github.mangi.eta.agent.voice.ui
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -77,6 +75,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.animation.MotionTokens
 import io.github.mangi.eta.ui.components.chat.AgentConversationMessages
 import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import kotlin.math.abs
@@ -102,8 +101,6 @@ internal data class EtaVoiceUiState(
     val phase: EtaVoicePhase = EtaVoicePhase.READY,
 )
 
-private val AssistantEnterEasing = CubicBezierEasing(0.20f, 0f, 0f, 1f)
-private val AssistantExitEasing = CubicBezierEasing(0.30f, 0f, 1f, 1f)
 
 @Composable
 internal fun EtaVoicePanel(
@@ -145,23 +142,23 @@ internal fun EtaVoicePanel(
 
     val exitProgress by animateFloatAsState(
         targetValue = if (exitRequested) 1f else 0f,
-        animationSpec = tween(210, easing = AssistantExitEasing),
+        animationSpec = MotionTokens.exit(),
         label = "assistant_exit",
     )
     val hasMessages = state.messages.isNotEmpty()
     val sheetScrimMix by animateFloatAsState(
         targetValue = if (hasMessages) 1f else 0f,
-        animationSpec = tween(240, easing = LinearOutSlowInEasing),
+        animationSpec = MotionTokens.standard(),
         label = "assistant_sheet_scrim_mix",
     )
     val voiceCushionAlpha by animateFloatAsState(
         targetValue = if (contentVisible && speech.active && !hasMessages) 1f else 0f,
-        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.exit(),
         label = "assistant_voice_cushion",
     )
     val textCushionAlpha by animateFloatAsState(
         targetValue = if (contentVisible && !speech.active && !hasMessages) 1f else 0f,
-        animationSpec = tween(200, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_text_cushion",
     )
     val imeInsets = WindowInsets.ime
@@ -169,7 +166,7 @@ internal fun EtaVoicePanel(
 
     LaunchedEffect(Unit) {
         delay(50)
-        scrimProgress.animateTo(1f, tween(240, easing = LinearOutSlowInEasing))
+        scrimProgress.animateTo(1f, MotionTokens.standard())
     }
 
     LaunchedEffect(contentVisible) {
@@ -189,7 +186,7 @@ internal fun EtaVoicePanel(
                     1f,
                     tween(
                         durationMillis = if (recognitionEnabled == false) 250 else 210,
-                        easing = AssistantEnterEasing,
+                        easing = MotionTokens.Easing,
                     ),
                 )
             }
@@ -398,15 +395,15 @@ private fun BoxScope.AssistantPanel(
     }
     val sheetBackgroundAlpha = animateFloatAsState(
         targetValue = if (hasMessages) 1f else 0f,
-        animationSpec = tween(durationMillis = 190, easing = LinearOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_sheet_background",
     )
     val messageRevealProgress = animateFloatAsState(
         targetValue = if (hasMessages) 1f else 0f,
         animationSpec = if (hasMessages) {
-            tween(durationMillis = 210, delayMillis = 45, easing = AssistantEnterEasing)
+            MotionTokens.fast(delayMillis = 45)
         } else {
-            tween(durationMillis = 110, easing = FastOutSlowInEasing)
+            MotionTokens.exit()
         },
         label = "assistant_message_reveal",
     )
@@ -652,11 +649,23 @@ private fun BoxScope.AssistantPanel(
                             alpha = colors.content.alpha * sheetAlpha,
                         ),
                     )
+                    if (colors.liquidGlass && sheetAlpha > 0.01f && size.height > 8f) {
+                        val sheenEndY = minOf(96.dp.toPx(), size.height * 0.35f).coerceAtLeast(1f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                0f to Color.White.copy(alpha = (if (colors.dark) 0.08f else 0.24f) * sheetAlpha),
+                                1f to Color.Transparent,
+                                startY = 0f,
+                                endY = sheenEndY,
+                            ),
+                        )
+                    }
                 }
                 drawContent()
                 if (sheetAlpha > 0.01f && size.height > 8f) {
                     val rimFadePx = minOf(84.dp.toPx(), size.height * 0.55f)
                     val path = buildAssistantSheetPath(size, sheetCornerRadius.toPx(), 2.6f)
+                    val rimWidth = if (colors.liquidGlass) 1.25.dp.toPx() else 1.15.dp.toPx()
                     drawPath(
                         path = path,
                         brush = Brush.verticalGradient(
@@ -665,7 +674,7 @@ private fun BoxScope.AssistantPanel(
                             startY = 0f,
                             endY = rimFadePx.coerceAtLeast(1f),
                         ),
-                        style = Stroke(width = 1.15.dp.toPx()),
+                        style = Stroke(width = rimWidth),
                     )
                 }
             }
@@ -879,12 +888,12 @@ private fun DragHandle(
     )
     val handleColor by animateColorAsState(
         targetValue = if (handoffReady) colors.accent else colors.tertiary,
-        animationSpec = tween(160),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_handle_color",
     )
     val hintAlpha by animateFloatAsState(
         targetValue = if (handoffProgress > 0.18f) 1f else 0f,
-        animationSpec = tween(140),
+        animationSpec = MotionTokens.fast(),
         label = "assistant_handoff_hint_alpha",
     )
     Box(

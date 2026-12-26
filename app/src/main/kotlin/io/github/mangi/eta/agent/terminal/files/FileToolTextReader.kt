@@ -20,13 +20,13 @@ internal class FileToolTextReader(
             .onUnmappableCharacter(CodingErrorAction.REPORT)
     },
 ) {
-    fun read(stat: FileToolStat, offset: Long, maxBytes: Int, maxChars: Int = 16_000): FileToolTextChunk {
-        val bytes = backend.readBytes(stat.path, offset, maxBytes.coerceIn(1, 16_000))
+    fun read(stat: FileToolStat, offset: Long, maxBytes: Int, maxChars: Int = MAX_CHUNK_BYTES): FileToolTextChunk {
+        val bytes = backend.readBytes(stat.path, offset, maxBytes.coerceIn(1, MAX_CHUNK_BYTES))
         if (bytes.any { it == 0.toByte() }) throw FileToolException("BINARY_FILE", "文件包含二进制内容，请使用文件导出或终端工具处理")
         if (bytes.isEmpty() && offset < stat.sizeBytes) throw FileToolException("FILE_CHANGED", "文件在读取期间已变化")
         val eof = offset + bytes.size >= stat.sizeBytes
         val input = ByteBuffer.wrap(bytes)
-        val output = CharBuffer.allocate(maxChars.coerceIn(2, 16_000))
+        val output = CharBuffer.allocate(maxChars.coerceIn(2, MAX_CHUNK_BYTES))
         val decoder = decoderFactory()
         var result = decoder.decode(input, output, eof)
         if (eof && result.isUnderflow) {
@@ -40,5 +40,10 @@ internal class FileToolTextReader(
             throw FileToolException("READ_LIMIT_TOO_SMALL", "字节上限不足以读取一个完整字符，请使用至少 4 字节")
         }
         return FileToolTextChunk(text, consumedBytes, eof && consumedBytes == bytes.size)
+    }
+
+    companion object {
+        /** 单块上限与 read_file 硬上限对齐（FileReadBudget.HARD_MAX_BYTES 取整到 128 KiB）。 */
+        const val MAX_CHUNK_BYTES = 131_072
     }
 }

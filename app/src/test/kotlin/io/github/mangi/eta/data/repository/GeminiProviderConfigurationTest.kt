@@ -19,11 +19,10 @@ import io.github.mangi.eta.data.model.ProviderSourceTypes
 import io.github.mangi.eta.data.model.ProviderTypes
 import io.github.mangi.eta.data.model.ReasoningEffort
 import io.github.mangi.eta.data.provider.BuiltinProviders
-import io.github.mangi.eta.data.model.ApiProtocol
 import io.github.mangi.eta.ui.screens.providers.ProviderConfigDraft
 import io.github.mangi.eta.ui.screens.providers.providerAccountAuthMode
 import io.github.mangi.eta.ui.screens.providers.toProvider
-import io.github.mangi.eta.ui.screens.providers.withProtocol
+import io.github.mangi.eta.ui.screens.providers.withGeminiEndpointMode
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.runBlocking
@@ -168,10 +167,11 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val providers = ProviderRepository.allProviders()
         assertEquals(source, providers.first())
-        val gemini = providers.first { it.id == BuiltinProviders.GEMINI_ID }
-        assertTrue(gemini is GeminiProviderSetting)
+        assertTrue(providers.last() is GeminiProviderSetting)
+        assertEquals(BuiltinProviders.GEMINI_ID, providers.last().id)
         assertEquals(source.id, SettingsDataStore.settings().selectedProviderId)
         assertEquals(source.models.single().id, SettingsDataStore.settings().selectedModelId)
+        val gemini = providers.last()
         assertEquals(5, gemini.models.size)
         assertTrue(gemini.models.any { it.modelId == "gemini-helium" })
         assertTrue(gemini.models.any { it.modelId == "gemini-4-neon" })
@@ -192,15 +192,15 @@ class GeminiProviderConfigurationTest {
         val updated = draft.toProvider(source)
         assertTrue(updated is GeminiProviderSetting)
         assertEquals(draft, ProviderConfigDraft.from(updated))
-        assertEquals(ApiProtocol.GEMINI_INTERACTIONS, draft.protocol)
+        assertEquals(GeminiEndpointMode.AI_STUDIO, draft.endpointMode)
         assertNull(providerAccountAuthMode(updated))
 
-        val switchedVertex = ProviderConfigDraft.from(source).withProtocol(ApiProtocol.GEMINI_VERTEX_AI)
-        assertEquals(ApiProtocol.GEMINI_VERTEX_AI, switchedVertex.protocol)
+        val switchedVertex = ProviderConfigDraft.from(source).withGeminiEndpointMode(GeminiEndpointMode.VERTEX_AI)
+        assertEquals(GeminiEndpointMode.VERTEX_AI, switchedVertex.endpointMode)
         assertEquals(GeminiProviderSetting.DEFAULT_VERTEX_BASE_URL, switchedVertex.baseUrl)
         assertEquals(GeminiProviderSetting.DEFAULT_VERTEX_LOCATION, switchedVertex.vertexLocation)
 
-        val customProxySwitched = draft.withProtocol(ApiProtocol.GEMINI_VERTEX_AI)
+        val customProxySwitched = draft.withGeminiEndpointMode(GeminiEndpointMode.VERTEX_AI)
         assertEquals("https://proxy.example/v1beta", customProxySwitched.baseUrl)
     }
 

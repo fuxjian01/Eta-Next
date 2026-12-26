@@ -119,7 +119,7 @@ internal object ImageGenClient {
                 "IMAGE_GEN_MISSING_API_KEY",
                 AppStrings.get(
                     R.string.imagegen_error_missing_api_key,
-                    "未配置 AI 生图 API Key，请前往「设置 → AI 生图」填写或关联已有服务商",
+                    "未配置 AI 生图 API Key，请前往「设置 → 多模态 → AI 生图」填写或关联已有服务商",
                 ),
             )
         }
@@ -128,7 +128,7 @@ internal object ImageGenClient {
                 "IMAGE_GEN_MISSING_MODEL",
                 AppStrings.get(
                     R.string.imagegen_error_missing_model,
-                    "未配置生图模型 ID，请前往「设置 → AI 生图」检查模型设置",
+                    "未配置生图模型 ID，请前往「设置 → 多模态 → AI 生图」检查模型设置",
                 ),
             )
         }
@@ -714,22 +714,44 @@ internal object ImageGenClient {
     ): List<ImageGenOutputImage> {
         val results = mutableListOf<ImageGenOutputImage>()
         var totalBytes = 0L
+        // 1.6.3：默认 Seedream 5.5 未开通（ModelNotOpen）时自动换其它官方 Seedream
+        // 模型重试（5.0 Flash/Pro、4.0），账号开通了哪个就用哪个；全未开通才报错指路。
+        var activeConfig = config
+        val fallbackModels = listOf(
+            "doubao-seedream-5-0-flash-260915",
+            "doubao-seedream-5-0-pro-260628",
+            "doubao-seedream-4-0-260415",
+        ).filter { it != config.model }
+        var fallbackIndex = 0
         repeat(request.count) {
             runController?.throwIfCancelled()
-            val body = buildDoubaoBody(config, request)
-            val httpReq = Request.Builder()
-                .url(ProviderUrls.openAiImagesGenerationsUrl(config.baseUrl))
-                .applyCustomHeaders(config)
-                .header("Authorization", "Bearer ${config.apiKey}")
-                .header("Content-Type", "application/json")
-                .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
-                .build()
-            val responseText = executeForJsonBody(
-                httpReq,
-                AppStrings.get(R.string.imagegen_client_label_doubao, "豆包 Seedream"),
-                runController,
-                httpClient,
-            )
+            var responseText: String? = null
+            while (responseText == null) {
+                val body = buildDoubaoBody(activeConfig, request)
+                val httpReq = Request.Builder()
+                    .url(ProviderUrls.openAiImagesGenerationsUrl(activeConfig.baseUrl))
+                    .applyCustomHeaders(activeConfig)
+                    .header("Authorization", "Bearer ${activeConfig.apiKey}")
+                    .header("Content-Type", "application/json")
+                    .post(body.toString().toRequestBody(JSON_MEDIA_TYPE))
+                    .build()
+                responseText = try {
+                    executeForJsonBody(
+                        httpReq,
+                        AppStrings.get(R.string.imagegen_client_label_doubao, "豆包 Seedream"),
+                        runController,
+                        httpClient,
+                    )
+                } catch (error: ImageGenException) {
+                    if (!error.code.contains("ModelNotOpen") ||
+                        fallbackIndex >= fallbackModels.size
+                    ) {
+                        throw error
+                    }
+                    activeConfig = config.copy(model = fallbackModels[fallbackIndex++])
+                    null
+                }
+            }
             val batch = parseOpenAiImageResponse(responseText, runController, imageDownloadClient)
             totalBytes = accumulateBatchBudget(totalBytes, batch)
             results += batch
@@ -1147,7 +1169,13 @@ internal object ImageGenClient {
             safeCode != null -> "HTTP_${httpCode}_$safeCode"
             else -> "HTTP_$httpCode"
         }
-        val hint = when (httpCode) {
+        val hint = when {
+            // 火山方舟 ModelNotOpen：模型 ID 正确但账号未开通该模型（或刚开通未生效），
+            // 人话指路去开通管理开通同一模型，或换已开通模型，不只报 404。
+            safeCode?.contains("ModelNotOpen") == true ->
+                "该模型尚未在火山方舟开通：请到火山方舟控制台「开通管理」开通同一 Seedream 模型" +
+                    "（刚开通需等几分钟生效），或在生图设置换已开通的 Seedream 模型"
+            else -> when (httpCode) {
             400, 422 -> AppStrings.get(R.string.imagegen_http_error_bad_request, "请求参数、模型规格或提示词内容不受支持")
             401 -> AppStrings.get(R.string.imagegen_http_error_unauthorized, "API Key 无效或未授权")
             403 -> AppStrings.get(R.string.imagegen_http_error_forbidden, "无权访问该生图模型或账号权限不足")
@@ -1155,6 +1183,7 @@ internal object ImageGenClient {
             429 -> AppStrings.get(R.string.imagegen_http_error_rate_limit, "请求过于频繁或额度已用尽，请稍后重试")
             in 500..599 -> AppStrings.get(R.string.imagegen_http_error_server, "上游生图服务暂时异常，请稍后重试")
             else -> AppStrings.get(R.string.imagegen_http_error_generic, "服务返回错误")
+            }
         }
         val summary = if (safeCode != null) {
             AppStrings.get(

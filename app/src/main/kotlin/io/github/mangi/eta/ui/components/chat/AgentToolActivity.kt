@@ -5,7 +5,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,10 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -33,19 +32,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.luminance
 import io.github.mangi.eta.R
+import io.github.mangi.eta.core.readableErrorMessage
 import io.github.mangi.eta.agent.browser.BrowserSessionSnapshot
-import io.github.mangi.eta.ui.components.browser.BrowserReceiptStrip
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
+import io.github.mangi.eta.agent.replay.TaskReplayRecorder
+import io.github.mangi.eta.agent.tasklist.TaskListSnapshot
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.ui.model.ToolActivityMessageUi
 import io.github.mangi.eta.ui.model.ToolActivityStatusUi
@@ -54,22 +55,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
-import top.yukonga.miuix.kmp.icon.symbol.Ok
-import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.LocalAgentBrowserSession
-import io.github.mangi.eta.ui.components.StatusError
+import io.github.mangi.eta.ui.components.browser.BrowserReceiptStrip
 import io.github.mangi.eta.ui.components.StatusRunning
-import io.github.mangi.eta.ui.components.StatusSuccess
+import io.github.mangi.eta.ui.components.taskLineStatusColors
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.iconForTool
 import androidx.compose.runtime.getValue
@@ -93,7 +87,7 @@ internal fun ToolActivityInline(
     Box(modifier = modifier.padding(horizontal = 20.dp, vertical = 2.dp)) {
         WorkTimelineNode(
             icon = iconForTool(message.toolName),
-            tone = message.status.nodeTone(),
+            tone = message.nodeTone(),
             isLast = true,
             connectTop = false,
         ) {
@@ -103,8 +97,8 @@ internal fun ToolActivityInline(
 }
 
 /**
- * 工具的折叠形态是两行：做了什么，以及一行结论。命令、完整结果和浏览器预览只在展开后
- * 组合，长会话中成百上千个工具行保持轻量。
+ * 工具行是两行：做了什么，以及一行结论。点击打开详情抽屉看完整输入/输出/错误/耗时，
+ * 详情只在抽屉打开时组合，长会话中成百上千个工具行保持轻量。
  */
 @Composable
 internal fun ToolActivityRow(
@@ -116,6 +110,19 @@ internal fun ToolActivityRow(
 ) {
     val running = message.status == ToolActivityStatusUi.Running
     val elapsedSeconds = rememberRunningSeconds(message.id, running)
+    if (message.toolName == AgentTaskListToolCatalog.TOOL_NAME) {
+        val snapshot = remember(message.command) {
+            TaskListSnapshot.decode(message.command)
+        }
+        if (snapshot != null) {
+            ArchivedTaskListWorkRow(
+                snapshot = snapshot,
+                running = running,
+                modifier = modifier,
+            )
+            return
+        }
+    }
     if (message.toolName == AgentSubagentToolCatalog.TOOL_NAME) {
         val snapshot = remember(message.command, message.argumentsSummary, message.resultSummary, message.status) {
             SubagentActivitySnapshot.decode(message.command) ?: SubagentActivitySnapshot(
@@ -124,7 +131,8 @@ internal fun ToolActivityRow(
                 status = when (message.status) {
                     ToolActivityStatusUi.Running -> SubagentActivitySnapshot.STATUS_RUNNING
                     ToolActivityStatusUi.Failed -> SubagentActivitySnapshot.STATUS_FAILED
-                    ToolActivityStatusUi.Unknown -> SubagentActivitySnapshot.STATUS_CANCELLED
+                    ToolActivityStatusUi.Unknown, ToolActivityStatusUi.Skipped ->
+                        SubagentActivitySnapshot.STATUS_CANCELLED
                     ToolActivityStatusUi.Success -> SubagentActivitySnapshot.STATUS_COMPLETED
                 },
                 output = message.resultSummary.orEmpty(),
@@ -138,9 +146,10 @@ internal fun ToolActivityRow(
         )
         return
     }
-    var expanded by rememberSaveable(message.id) { mutableStateOf(false) }
+    var showDetailSheet by rememberSaveable(message.id) { mutableStateOf(false) }
+    var webCardExpanded by rememberSaveable(message.id) { mutableStateOf(false) }
+    val webPages = remember(message.toolName, message.detail) { webPagePreviews(message) }
     var showFileSheet by rememberSaveable(message.id) { mutableStateOf(false) }
-    val onExpandItem = LocalOnChatItemExpand.current
     // 只有「当前浏览器」条目订阅实时会话快照，避免每个工具行都跟随快照重组。
     val browser = LocalAgentBrowserSession.current
     val browserSnapshot = if (showBrowserShortcut && browser != null) {
@@ -159,7 +168,6 @@ internal fun ToolActivityRow(
         }
     }
     val filePayload = remember(message.command) { FileActivityPayload.decode(message.command) }
-    val isEncodedFilePayload = remember(message.command) { FileActivityPayload.isEncoded(message.command) }
     val filePresentation = filePayload?.let { payload ->
         rememberFileActivityRowPresentation(
             payload = payload,
@@ -201,16 +209,9 @@ internal fun ToolActivityRow(
         )
         else -> null
     }
-    // 结果只有一行且已作为结论显示时，展开不会带来新信息，不提供展开入口。
-    val resultDetail = message.resultSummary?.trim()?.takeIf { it.isNotEmpty() && it != outcome }
-    val hasDetail = when {
-        filePayload != null -> filePayload.hasExpandableBody ||
-            (failed && (!outcome.isNullOrBlank() || resultDetail != null)) ||
-            showBrowserShortcut
-        else -> (!message.command.isNullOrBlank() && !isEncodedFilePayload) ||
-            resultDetail != null ||
-            showBrowserShortcut
-    }
+    val resultDetail = message.resultSummary?.trim()
+        ?.let { if (failed) readableErrorMessage(it, "失败 · 执行异常，请重试") else it }
+        ?.takeIf { it.isNotEmpty() && it != outcome }
 
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
@@ -218,29 +219,27 @@ internal fun ToolActivityRow(
                 .fillMaxWidth()
                 .heightIn(min = WorkRowHeight)
                 .clip(RoundedCornerShape(10.dp))
-                .then(
-                    if (hasDetail) {
-                        Modifier.clickable {
-                            val nextExpanded = !expanded
-                            if (nextExpanded) onExpandItem()
-                            expanded = nextExpanded
-                        }
-                    } else {
-                        Modifier
-                    },
-                )
+                // 读取网页行点开真实网页卡片（原地展开不打乱时间线）；
+                // 其余工具行点击打开完整详情抽屉。
+                .clickable {
+                    if (webPages.isNotEmpty()) webCardExpanded = !webCardExpanded
+                    else showDetailSheet = true
+                }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            val subtleSummaryColor = summaryColor.copy(alpha = summaryColor.alpha * 0.85f)
             Column(modifier = Modifier.weight(1f)) {
                 if (showTitle) {
+                    val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
                     ShimmerText(
                         text = title,
                         active = running,
                         style = MiuixTheme.textStyles.body2.copy(fontSize = 13.5.sp),
-                        color = if (running) MiuixTheme.colorScheme.onSurface else summaryColor,
+                        color = if (running) {
+                            MiuixTheme.colorScheme.onSurface
+                        } else {
+                            MiuixTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.56f else 0.52f)
+                        },
                     )
                 }
                 if (subtitle != null) {
@@ -251,7 +250,18 @@ internal fun ToolActivityRow(
                         } else {
                             MiuixTheme.textStyles.footnote2
                         },
-                        color = if (failed) StatusError else subtleSummaryColor,
+                        // 副标题是状态/结果行：成功原样墨色、失败红、跳过灰，与节点图标和连线同色；
+                        // 标题是内容，保持次级墨色不整行染色。
+                        color = when (message.status) {
+                            ToolActivityStatusUi.Failed ->
+                                taskLineStatusColors(
+                                    MiuixTheme.colorScheme.surface.luminance() < 0.5f,
+                                ).failure
+                            // 成功只图标绿，文字不绿（1.7.6 用户更正）。
+                            ToolActivityStatusUi.Success ->
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                            else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = if (showTitle) 1.dp else 0.dp),
@@ -264,44 +274,83 @@ internal fun ToolActivityRow(
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
+            // 逐步骤实时统计：运行中每秒计时，完成后常显本步耗时。
+            val finishedDurationMs = message.detail?.durationMs
+            if (!running && finishedDurationMs != null && finishedDurationMs >= 1_000) {
+                Text(
+                    text = formatToolDetailDuration(finishedDurationMs),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
+                    modifier = Modifier.padding(start = 8.dp),
+                )
+            }
             if (elapsedSeconds != null && elapsedSeconds >= RUNNING_TIMER_THRESHOLD_SECONDS) {
                 Text(
                     text = stringResource(R.string.tool_elapsed_seconds, elapsedSeconds),
                     style = MiuixTheme.textStyles.footnote2,
-                    color = subtleSummaryColor,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f),
                     modifier = Modifier.padding(start = 8.dp),
                 )
             }
-            if (hasDetail) {
-                ExpandChevron(
-                    expanded = expanded,
-                    contentDescription = stringResource(
-                        if (expanded) R.string.tool_details_collapse else R.string.tool_details_expand,
-                    ),
-                    modifier = Modifier.padding(start = 6.dp, end = 4.dp),
-                )
-            }
+            ExpandChevron(
+                expanded = webPages.isNotEmpty() && webCardExpanded,
+                contentDescription = stringResource(R.string.tool_details_expand),
+                modifier = Modifier.padding(start = 6.dp, end = 4.dp),
+            )
         }
-
         AnimatedVisibility(
-            visible = expanded,
+            visible = webPages.isNotEmpty() && webCardExpanded,
             enter = ExpandDownEnter,
             exit = CollapseUpExit,
         ) {
-            if (filePayload != null) {
-                FileActivityInlineCard(
-                    payload = filePayload,
-                    failed = failed,
-                    failureSummary = resultDetail ?: outcome,
-                    onOpenFull = { showFileSheet = true },
-                    modifier = Modifier.padding(top = 2.dp, bottom = 8.dp, end = 4.dp),
+            WebPageToolCard(pages = webPages, onOpenBrowser = onOpenBrowser)
+        }
+    }
+
+    ToolCallDetailSheet(
+        show = showDetailSheet,
+        message = message,
+        runningElapsedSeconds = elapsedSeconds,
+        onDismiss = { showDetailSheet = false },
+        showExtraContent = filePayload != null || showBrowserShortcut ||
+            TaskReplayRecorder.isReplayTool(message.toolName),
+    ) {
+        // 任务回放（1.3.1）：虚拟屏/浏览器任务详情可按帧回放关键步骤时间线。
+        if (TaskReplayRecorder.isReplayTool(message.toolName)) {
+            TaskReplaySection(
+                toolMessageId = message.id,
+                visible = showDetailSheet,
+            )
+        }
+        if (filePayload != null) {
+            FileActivityInlineCard(
+                payload = filePayload,
+                failed = failed,
+                failureSummary = resultDetail ?: outcome,
+                onOpenFull = { showFileSheet = true },
+            )
+        }
+        if (showBrowserShortcut) {
+            // Browser 2.0 操作轨迹回执：有回执时优先胶片带，否则实时预览。
+            val browserSession = LocalAgentBrowserSession.current
+            val receipts = browserSession?.receipts?.collectAsStateWithLifecycle()?.value.orEmpty()
+            if (receipts.isNotEmpty()) {
+                BrowserReceiptStrip(
+                    receipts = receipts,
+                    onOpenBrowser = onOpenBrowser,
                 )
             } else {
-                ToolActivityDetail(
-                    message = message,
-                    browserSnapshot = browserSnapshot,
-                    showBrowserShortcut = showBrowserShortcut,
-                    onOpenBrowser = onOpenBrowser,
+                browserSnapshot?.takeIf { it.available }?.let { snapshot ->
+                    BrowserPagePreview(snapshot = snapshot)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(
+                    text = stringResource(R.string.ui_open_current_browser_58358e),
+                    onClick = onOpenBrowser,
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    minHeight = 36.dp,
+                    textStyle = MiuixTheme.textStyles.body2,
                 )
             }
         }
@@ -318,7 +367,7 @@ internal fun ToolActivityRow(
 }
 
 /**
- * 连续调用同一工具的分组：标题汇总次数，展开后每次调用只占一行，失败的调用仍可单独展开。
+ * 连续调用同一工具的分组：标题汇总次数，展开后每次调用只占一行，点击任一调用打开其详情抽屉。
  */
 @Composable
 internal fun ToolGroupRow(
@@ -326,22 +375,12 @@ internal fun ToolGroupRow(
     onOpenBrowser: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val isSubagentGroup = group.toolName == AgentSubagentToolCatalog.TOOL_NAME
-    var manualExpanded by rememberSaveable(group.key) { mutableStateOf<Boolean?>(null) }
+    var expanded by rememberSaveable(group.key) { mutableStateOf(false) }
     val onExpandItem = LocalOnChatItemExpand.current
     val running = group.running
-    val expanded = manualExpanded ?: (isSubagentGroup && running)
     val latest = group.calls.last()
-    val title = if (isSubagentGroup) {
-        if (running) {
-            stringResource(R.string.subagent_group_running, group.calls.size)
-        } else {
-            stringResource(R.string.subagent_group_completed, group.calls.size)
-        }
-    } else {
-        toolDisplayName(group.toolName) + " · " +
-            pluralStringResource(R.plurals.tool_group_calls, group.calls.size, group.calls.size)
-    }
+    val title = toolDisplayName(group.toolName) + " · " +
+        pluralStringResource(R.plurals.tool_group_calls, group.calls.size, group.calls.size)
     val groupFileNames = remember(group.calls) {
         group.calls.mapNotNull { call ->
             FileActivityPayload.decode(call.command)?.let { p ->
@@ -350,10 +389,6 @@ internal fun ToolGroupRow(
         }.distinct()
     }
     val subtitle = when {
-        isSubagentGroup && running -> stringResource(
-            R.string.subagent_group_active_count,
-            group.calls.count { it.status == ToolActivityStatusUi.Running },
-        )
         running -> FileActivityPayload.decode(latest.command)?.oneLineSummary()?.takeIf(String::isNotBlank)
             ?: (if (latest.isTerminalTool()) extractTerminalFirstCommand(latest.command) else null)
             ?: latest.argumentsSummary.takeIf(String::isNotBlank)
@@ -362,6 +397,8 @@ internal fun ToolGroupRow(
             group.failedCount,
             group.failedCount,
         )
+        group.skippedCount == group.calls.size ->
+            stringResource(R.string.trace_res_skipped_by_steering)
         groupFileNames.isNotEmpty() -> {
             val sep = stringResource(R.string.trace_list_separator)
             val head = groupFileNames.take(3).joinToString(sep)
@@ -379,25 +416,40 @@ internal fun ToolGroupRow(
                 .clickable {
                     val nextExpanded = !expanded
                     if (nextExpanded) onExpandItem()
-                    manualExpanded = nextExpanded
+                    expanded = nextExpanded
                 }
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val summaryColor = MiuixTheme.colorScheme.onSurfaceVariantSummary
-            val subtleSummaryColor = summaryColor.copy(alpha = summaryColor.alpha * 0.85f)
             Column(modifier = Modifier.weight(1f)) {
+                val dark = MiuixTheme.colorScheme.surface.luminance() < 0.5f
                 ShimmerText(
                     text = title,
                     active = running,
                     style = MiuixTheme.textStyles.body2.copy(fontSize = 13.5.sp),
-                    color = if (running) MiuixTheme.colorScheme.onSurface else summaryColor,
+                    color = if (running) {
+                        MiuixTheme.colorScheme.onSurface
+                    } else {
+                        MiuixTheme.colorScheme.onSurface.copy(alpha = if (dark) 0.56f else 0.52f)
+                    },
                 )
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
                         style = MiuixTheme.textStyles.footnote2,
-                        color = if (!running && group.failedCount > 0) StatusError else subtleSummaryColor,
+                        color = when {
+                            running || group.calls.all {
+                                it.status == ToolActivityStatusUi.Unknown ||
+                                    it.status == ToolActivityStatusUi.Skipped
+                            } ->
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                            group.failedCount > 0 ->
+                                taskLineStatusColors(
+                                    MiuixTheme.colorScheme.surface.luminance() < 0.5f,
+                                ).failure
+                            else ->
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 1.dp),
@@ -440,71 +492,6 @@ internal fun ToolGroupRow(
     }
 }
 
-@Composable
-private fun ToolActivityDetail(
-    message: ToolActivityMessageUi,
-    browserSnapshot: BrowserSessionSnapshot?,
-    showBrowserShortcut: Boolean,
-    onOpenBrowser: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 2.dp, bottom = 8.dp, end = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (!message.command.isNullOrBlank() && !FileActivityPayload.isEncoded(message.command)) {
-            ToolCommandBlock(command = message.command, context = message.argumentsSummary)
-        }
-        val result = message.resultSummary?.takeIf(String::isNotBlank)
-        if (result != null) {
-            SelectionContainer {
-                Text(
-                    text = result,
-                    style = if (message.isTerminalTool()) {
-                        MiuixTheme.textStyles.footnote2.copy(fontFamily = EtaMonospace)
-                    } else {
-                        MiuixTheme.textStyles.footnote2
-                    },
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                    maxLines = MAX_RESULT_LINES,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .squircleSurface(
-                            color = MiuixTheme.colorScheme.surfaceContainer,
-                            cornerRadius = 10.dp,
-                        )
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            }
-        }
-        if (showBrowserShortcut) {
-            val session = LocalAgentBrowserSession.current
-            val receipts = session?.receipts?.collectAsStateWithLifecycle()?.value.orEmpty()
-            if (receipts.isNotEmpty()) {
-                BrowserReceiptStrip(
-                    receipts = receipts,
-                    onOpenBrowser = onOpenBrowser,
-                )
-            } else {
-                browserSnapshot?.takeIf { it.available }?.let { snapshot ->
-                    BrowserPagePreview(snapshot = snapshot)
-                }
-            }
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                TextButton(
-                    text = stringResource(R.string.ui_open_current_browser_58358e),
-                    onClick = onOpenBrowser,
-                    colors = ButtonDefaults.textButtonColorsPrimary(),
-                    minHeight = 36.dp,
-                    textStyle = MiuixTheme.textStyles.body2,
-                )
-            }
-        }
-    }
-}
-
 /**
  * 运行计时只在工具执行中组合，每秒仅使这一小段文字重组。起点按条目身份保存，
  * 滚出视口再回来时继续计时；它是界面侧的近似值，不写入归档。
@@ -529,13 +516,15 @@ internal fun ToolActivityMessageUi.isTerminalTool(): Boolean =
 @Composable
 private fun ToolActivityStatusUi.dotColor() = when (this) {
     ToolActivityStatusUi.Running -> StatusRunning
-    ToolActivityStatusUi.Success -> MiuixTheme.colorScheme.onSurfaceVariantActions
-    ToolActivityStatusUi.Failed -> StatusError
-    ToolActivityStatusUi.Unknown -> MiuixTheme.colorScheme.onSurfaceVariantActions
+    ToolActivityStatusUi.Success ->
+        taskLineStatusColors(MiuixTheme.colorScheme.surface.luminance() < 0.5f).success
+    ToolActivityStatusUi.Failed ->
+        taskLineStatusColors(MiuixTheme.colorScheme.surface.luminance() < 0.5f).failure
+    ToolActivityStatusUi.Unknown, ToolActivityStatusUi.Skipped ->
+        MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.45f)
 }
 
 private const val RUNNING_TIMER_THRESHOLD_SECONDS = 3
-private const val MAX_RESULT_LINES = 12
 
 /**
  * 浏览器工具的实时页面预览：迷你地址条 + 当前视口截图。
@@ -549,10 +538,21 @@ private fun BrowserPagePreview(
     modifier: Modifier = Modifier,
 ) {
     val browser = LocalAgentBrowserSession.current ?: return
+    // Browser 2.0：优先内存实时帧，帧未就绪时回退既有截图轮询。
     val liveFrame by browser.liveFrames.collectAsStateWithLifecycle()
+    var preview by remember(snapshot.url) { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(browser, snapshot.url, snapshot.isLoading) {
         if (liveFrame == null) {
             withContext(Dispatchers.IO) { browser.refreshLiveFrame() }
+        }
+        while (true) {
+            if (browser.liveFrames.value == null) {
+                val image = withContext(Dispatchers.IO) {
+                    browser.capturePreview()?.let { decodeDataUrlBitmap(it.dataUrl) }
+                }
+                if (image != null) preview = image
+            }
+            delay(if (snapshot.isLoading) 1_200L else 4_000L)
         }
     }
 
@@ -572,7 +572,15 @@ private fun BrowserPagePreview(
                 modifier = Modifier
                     .size(6.dp)
                     .clip(CircleShape)
-                    .background(if (snapshot.isLoading) StatusRunning else StatusSuccess),
+                    .background(
+                            if (snapshot.isLoading) {
+                                StatusRunning
+                            } else {
+                                taskLineStatusColors(
+                                    MiuixTheme.colorScheme.surface.luminance() < 0.5f,
+                                ).success
+                            },
+                        ),
             )
             Spacer(modifier = Modifier.width(6.dp))
             Text(
@@ -583,16 +591,13 @@ private fun BrowserPagePreview(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        val image = liveFrame?.bitmap
+        val image = liveFrame?.bitmap ?: preview
         if (image != null) {
             Image(
                 bitmap = image,
                 contentDescription = stringResource(R.string.tool_browser_preview),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(148.dp),
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.TopCenter,
+                modifier = Modifier.fillMaxWidth(),
+                contentScale = ContentScale.FillWidth,
             )
         } else {
             Box(
@@ -602,7 +607,7 @@ private fun BrowserPagePreview(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.GlobalVpn),
+                    imageVector = Icons.Rounded.Language,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MiuixTheme.colorScheme.outline,
@@ -623,7 +628,7 @@ private fun BrowserPagePreview(
                 Text(
                     text = snapshot.displayUrl,
                     style = MiuixTheme.textStyles.footnote2,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.8f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -632,89 +637,3 @@ private fun BrowserPagePreview(
     }
 }
 
-@Composable
-private fun ToolCommandBlock(
-    command: String,
-    context: String,
-    modifier: Modifier = Modifier,
-) {
-    @Suppress("DEPRECATION")
-    val clipboardManager = LocalClipboardManager.current
-    var copied by remember(command) { mutableStateOf(false) }
-    LaunchedEffect(copied) {
-        if (copied) {
-            kotlinx.coroutines.delay(1_400)
-            copied = false
-        }
-    }
-
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .squircleSurface(
-                color = MiuixTheme.colorScheme.surfaceVariant,
-                cornerRadius = 10.dp,
-            )
-            .squircleBorder(
-                width = 0.5.dp,
-                color = MiuixTheme.colorScheme.outline.copy(alpha = 0.5f),
-                cornerRadius = 10.dp,
-            ),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 12.dp, end = 2.dp, top = 2.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = context.ifBlank { stringResource(R.string.shell_command) },
-                style = MiuixTheme.textStyles.footnote2,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = {
-                    @Suppress("DEPRECATION")
-                    clipboardManager.setText(AnnotatedString(command))
-                    copied = true
-                },
-                minWidth = 32.dp,
-                minHeight = 32.dp,
-            ) {
-                Icon(
-                    painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
-                    contentDescription = stringResource(
-                        if (copied) R.string.copy_copied else R.string.copy_command,
-                    ),
-                    modifier = Modifier.size(14.dp),
-                    tint = if (copied) {
-                        MiuixTheme.colorScheme.primary
-                    } else {
-                        MiuixTheme.colorScheme.onSurfaceVariantActions
-                    },
-                )
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp)
-                .height(0.5.dp)
-                .background(MiuixTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        )
-        SelectionContainer {
-            Text(
-                text = command,
-                style = MiuixTheme.textStyles.footnote2.copy(fontFamily = EtaMonospace),
-                color = MiuixTheme.colorScheme.onSurface,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-        }
-    }
-}

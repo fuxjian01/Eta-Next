@@ -1,14 +1,8 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.AgentAssistantBlock
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.ProviderReplayOrigin
-import io.github.mangi.eta.agent.model.ProviderReplayState
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.AssistantStopReason
-import io.github.mangi.eta.agent.model.provider.EndpointKind
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.readProviderSse
 import io.github.mangi.eta.agent.runtime.AgentRunController
@@ -27,9 +21,8 @@ internal object OpenAiChatCompletionsStream {
         stream: InputStream?,
         runController: AgentRunController,
         existingToolCallIds: Set<String>,
-        origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.CHAT_COMPLETIONS),
         onEvent: (ProviderEvent) -> Unit,
-    ): AgentMessage.Assistant {
+    ): JSONObject {
         if (stream == null) error(AppStrings.get(R.string.provider_err_no_response_stream, "模型接口未返回响应流"))
         val content = StringBuilder()
         val reasoningContent = StringBuilder()
@@ -37,6 +30,7 @@ internal object OpenAiChatCompletionsStream {
         var sawContentThinkingChunks = false
         val streamedReasoningDetails = mutableListOf<StreamingReasoningDetail>()
         val toolCalls = linkedMapOf<Int, StreamingToolCall>()
+        var usage: AgentTokenUsage? = null
         var sawStreamData = false
         var sawDone = false
         var finishReason: String? = null
@@ -84,6 +78,7 @@ internal object OpenAiChatCompletionsStream {
             val chunk = JSONObject(payload)
             throwStreamingErrorIfPresent(chunk)
             parseUsage(chunk)?.let { parsedUsage ->
+                usage = parsedUsage
                 onEvent(ProviderEvent.Usage(parsedUsage))
             }
             val choices = chunk.optJSONArray("choices")
@@ -191,41 +186,36 @@ internal object OpenAiChatCompletionsStream {
 
         val rawReason = finishReason.orEmpty()
         val orderedCalls = toolCalls.values.sortedBy { it.index }
-        val blocks = buildList {
-            if (reasoningContent.isNotBlank()) {
-                add(AgentAssistantBlock.Thinking(thinking = reasoningContent.toString()))
+        return JSONObject()
+            .put("role", "assistant")
+            .put("content", content.toString())
+            .put("finish_reason", rawReason)
+            .also { message ->
+                // 空白思考块不下发：避免把纯空白的 reasoning 当成有效思考回放或展示。
+                if (reasoningContent.isNotBlank()) {
+                    message.put("reasoning_content", reasoningContent.toString())
+                }
+                usage?.let { message.put("usage", it.toJson()) }
+                if (orderedCalls.isNotEmpty()) {
+                    message.put(
+                        "tool_calls",
+                        JSONArray().also { array ->
+                            orderedCalls.forEach { call -> array.put(call.toJson()) }
+                        },
+                    )
+                }
+                // 同轮回放状态只活在当前 run 的消息副本上，请求投影时消费并清除（见 OpenAiRequestMessages）。
+                OpenAiChatEphemeralState.attach(
+                    message = message,
+                    reasoningField = streamedReasoningField,
+                    reasoningDetailsJson = streamedReasoningDetails
+                        .takeIf { it.isNotEmpty() }
+                        ?.let(::encodeReasoningDetails),
+                    contentThinkingChunks = sawContentThinkingChunks &&
+                        streamedReasoningDetails.isEmpty() &&
+                        streamedReasoningField == null,
+                )
             }
-            if (content.isNotEmpty()) {
-                add(AgentAssistantBlock.Text(text = content.toString()))
-            }
-            orderedCalls.forEach { call ->
-                add(call.toBlock())
-            }
-        }
-        val replayState = if (
-            streamedReasoningDetails.isNotEmpty() ||
-            streamedReasoningField != null ||
-            sawContentThinkingChunks
-        ) {
-            ProviderReplayState.OpenAiChatReasoning(
-                field = streamedReasoningField,
-                detailsJson = streamedReasoningDetails.takeIf { it.isNotEmpty() }?.let(::encodeReasoningDetails),
-                contentThinkingChunks = sawContentThinkingChunks &&
-                    streamedReasoningDetails.isEmpty() &&
-                    streamedReasoningField == null,
-                origin = origin,
-            )
-        } else {
-            null
-        }
-        return AgentMessage.Assistant(
-            blocks = blocks,
-            stopReason = AssistantStopReason.fromWireValue(
-                rawReason.ifBlank { if (orderedCalls.isNotEmpty()) "tool_calls" else "stop" },
-            ),
-            rawStopReason = rawReason,
-            replayState = replayState,
-        )
     }
 
     private fun resolveToolCallIds(calls: Collection<StreamingToolCall>, existingIds: Set<String>) {
@@ -257,11 +247,15 @@ internal object OpenAiChatCompletionsStream {
         val name: StringBuilder = StringBuilder(),
         val arguments: StringBuilder = StringBuilder(),
     ) {
-        fun toBlock(): AgentAssistantBlock.ToolCall = AgentAssistantBlock.ToolCall(
-            id = requireNotNull(id),
-            name = name.toString().trim(),
-            argumentsJson = arguments.toString().ifBlank { "{}" },
-        )
+        fun toJson(): JSONObject = JSONObject()
+            .put("id", requireNotNull(id))
+            .put("type", type.ifBlank { "function" })
+            .put(
+                "function",
+                JSONObject()
+                    .put("name", name.toString().trim())
+                    .put("arguments", arguments.toString().ifBlank { "{}" }),
+            )
     }
 
     private data class StreamingVisibleBlock(
@@ -501,4 +495,34 @@ internal object OpenAiChatCompletionsStream {
         replace('\n', ' ')
             .replace('\r', ' ')
             .let { if (it.length > MAX_ERROR_CHARS) it.take(MAX_ERROR_CHARS) + "..." else it }
+    private fun AgentTokenUsage.toJson(): JSONObject =
+        JSONObject().also { json ->
+            contextTokens?.let { json.put("total_tokens", it) }
+            inputTokens?.let { json.put("input_tokens", it) }
+            outputTokens?.let { json.put("output_tokens", it) }
+            reasoningTokens?.let { json.put("reasoning_tokens", it) }
+            cachedTokens?.let { json.put("cached_tokens", it) }
+            cacheWriteTokens?.let { json.put("cache_write_tokens", it) }
+        }
+}
+
+/**
+ * Chat Completions 同轮思考回放状态（Eta ProviderReplayState.OpenAiChatReasoning 的 Next 适配）。
+ * 只记录同源流式观测到的线协议格式，请求投影时按原字段回放并清除这些内部键。
+ */
+internal object OpenAiChatEphemeralState {
+    const val REASONING_FIELD_KEY = "_eta_chat_reasoning_field"
+    const val REASONING_DETAILS_KEY = "_eta_chat_reasoning_details"
+    const val CONTENT_THINKING_CHUNKS_KEY = "_eta_chat_content_thinking_chunks"
+
+    fun attach(
+        message: JSONObject,
+        reasoningField: String?,
+        reasoningDetailsJson: String?,
+        contentThinkingChunks: Boolean,
+    ) {
+        reasoningField?.let { message.put(REASONING_FIELD_KEY, it) }
+        reasoningDetailsJson?.let { message.put(REASONING_DETAILS_KEY, it) }
+        if (contentThinkingChunks) message.put(CONTENT_THINKING_CHUNKS_KEY, true)
+    }
 }

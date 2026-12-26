@@ -1,5 +1,6 @@
 package io.github.mangi.eta.agent.tool
 
+import io.github.mangi.eta.agent.device.GuiCoordinatePolicy
 import io.github.mangi.eta.agent.device.RootShellDeviceController.ElementObservation
 import io.github.mangi.eta.agent.device.RootShellDeviceController.Observation
 import io.github.mangi.eta.agent.device.RootShellDeviceController.UiNode
@@ -35,7 +36,8 @@ internal object AgentAfterActionSummary {
         } else if (changed) {
             "以上为动作后的新界面，可直接用该 observation_id 继续操作；需要更多节点或截图时再调用 observe_screen"
         } else {
-            "界面没有可见变化，动作可能未生效；请换目标或方式，不要原样重复"
+            "界面没有可见变化，动作可能未生效；不要原坐标原样重复：优先改用 tap_element 的 index 或 text 重新定位，" +
+                "目标不在节点里时带截图（小字小图标用 zoom_region 放大）再用视觉坐标"
         }
         return JSONObject()
             .put("observation_id", after?.id ?: JSONObject.NULL)
@@ -52,7 +54,14 @@ internal object AgentAfterActionSummary {
             )
             .put("ui_tree_status", status)
             .put("ui_tree_truncated", after?.truncated ?: false)
-            .put("ui_nodes", JSONArray().also { array -> nodes.forEach { array.put(it.compactJson()) } })
+            .put(
+                "ui_nodes",
+                JSONArray().also { array ->
+                    nodes.forEach {
+                        array.put(it.compactJson(after?.screenWidth ?: 0, after?.screenHeight ?: 0))
+                    }
+                },
+            )
             .put("note", note)
             .apply {
                 metadata.optJSONObject("focus")?.let { put("focus", it) }
@@ -64,14 +73,22 @@ internal object AgentAfterActionSummary {
         nodes.map { "${it.className}|${it.viewId}|${it.text}|${it.desc}|${it.bounds.toShortString()}" }
 
     /** 精简字段：省略默认值为 false 的布尔与包名，降低每步附带观察的 token 开销。 */
-    private fun UiNode.compactJson(): JSONObject = JSONObject()
+    private fun UiNode.compactJson(screenWidth: Int, screenHeight: Int): JSONObject = JSONObject()
         .put("index", index)
         .apply {
             if (text.isNotBlank()) put("text", text)
             if (desc.isNotBlank()) put("desc", desc)
+            if (label.isNotBlank() && label != text && label != desc) put("label", label)
             put("class", className.substringAfterLast('.'))
             if (viewId.isNotBlank()) put("view_id", viewId.substringAfterLast('/'))
-            put("center", JSONObject().put("x", centerX).put("y", centerY))
+            val center = visibleCenter(screenWidth, screenHeight)
+            put("center", JSONObject().put("x", center.x).put("y", center.y))
+            if (screenWidth > 1 && screenHeight > 1) {
+                val normalized = GuiCoordinatePolicy.screenToNormalized(
+                    center.x, center.y, screenWidth, screenHeight,
+                )
+                put("center_normalized", JSONObject().put("x", normalized.x).put("y", normalized.y))
+            }
             if (clickable) put("clickable", true)
             if (longClickable) put("long_clickable", true)
             if (scrollable) put("scrollable", true)

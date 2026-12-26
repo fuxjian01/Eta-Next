@@ -5,6 +5,9 @@ internal enum class ScreenshotQuality(val wireName: String) {
     COMPLETE("complete"),
     PARTIAL("partial"),
     FAILED("failed"),
+
+    /** 节点树足够丰富而主动不附图（提速），不是截图失败。 */
+    SUPPRESSED("suppressed"),
 }
 
 internal object ScreenshotOutcomePolicy {
@@ -12,7 +15,9 @@ internal object ScreenshotOutcomePolicy {
         requested: Boolean,
         hasImage: Boolean,
         complete: Boolean,
+        suppressed: Boolean = false,
     ): ScreenshotQuality = when {
+        suppressed -> ScreenshotQuality.SUPPRESSED
         !requested -> ScreenshotQuality.NOT_REQUESTED
         hasImage && complete -> ScreenshotQuality.COMPLETE
         hasImage -> ScreenshotQuality.PARTIAL

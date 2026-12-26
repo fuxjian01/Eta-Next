@@ -31,7 +31,7 @@ internal fun CharacterPersonaScreen(store: CharacterLibraryStore, onBack: () -> 
                 text = saveLabel,
                 onClick = { store.savePersona(onBack) },
                 enabled = !store.busy,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
                 colors = ButtonDefaults.textButtonColorsPrimary(),
             )
         }
@@ -52,7 +52,7 @@ internal fun CharacterMemoryScreen(id: String, store: CharacterLibraryStore, onB
         }
         item(key = "actions") {
             Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 TextButton(

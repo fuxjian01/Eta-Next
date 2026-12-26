@@ -21,6 +21,9 @@ import java.io.File
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,6 +48,7 @@ internal class AgentAttachmentController(
     }
 
     fun attachImage(uri: String) {
+        val capturedVersion = ownerVersion
         scope.launch(Dispatchers.IO) {
             try {
                 val staged = AgentImageCodec.stageAttachment(
@@ -65,26 +69,15 @@ internal class AgentAttachmentController(
                         return@launch
                     }
                     AgentImageCodec.StageResult.InvalidImage -> {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                appContext,
-                                appContext.getString(R.string.state_ui_unable_to_read_this_image_please_try_again_or_us_d94978),
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
+                        notifyImageReadFailure(uri)
                         return@launch
                     }
                 }
                 val preview = AgentImageCodec.previewFromReference(appContext, image)
                 if (preview == null) {
+                    AndroidAgentLogger.warn("attachImage failed: stage=preview_failed mime=${image.mimeType} bytes=${image.bytes}")
                     deleteStagedAttachmentIfLocal(image.reference)
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            appContext,
-                            appContext.getString(R.string.state_ui_unable_to_read_this_image_please_try_again_or_us_d94978),
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    }
+                    notifyImageReadFailure(uri)
                     return@launch
                 }
                 val pending = PendingImageUi(
@@ -96,9 +89,27 @@ internal class AgentAttachmentController(
                     mimeType = image.mimeType,
                 )
                 withContext(Dispatchers.Main) {
+                    if (capturedVersion != ownerVersion) {
+                        // 暂存期间已切换会话：丢弃结果并清理暂存文件，避免图片串到新会话。
+                        deleteStagedAttachmentIfLocal(image.reference)
+                        Toast.makeText(
+                            appContext,
+                            appContext.getString(R.string.state_ui_conversation_switched_selected_path_not_added_5bf91e),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        return@withContext
+                    }
                     val home = currentHomeState()
                     updateCurrentConversation(home.copy(pendingImages = home.pendingImages + pending), true)
                 }
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                // 暂存/预览的未预期异常不能让协程直接崩溃且无提示。
+                AndroidAgentLogger.warn(
+                    "attachImage failed: stage=unexpected errorType=${failure.javaClass.simpleName}",
+                )
+                notifyImageReadFailure(uri)
             } finally {
                 val selectedUri = Uri.parse(uri)
                 if (selectedUri.scheme == ContentResolver.SCHEME_CONTENT) {
@@ -120,7 +131,7 @@ internal class AgentAttachmentController(
 
     fun attachFiles(uris: List<String>) {
         if (uris.isEmpty()) return
-        resolveAndAttachFileReferences {
+        resolveAndAttachFileReferences(releaseUris = uris) {
             val gateway = AgentFileReferenceGateway(appContext, AndroidAgentLogger)
             uris.map { uri ->
                 gateway.resolveDocumentUri(
@@ -132,7 +143,7 @@ internal class AgentAttachmentController(
     }
 
     fun attachFolder(uri: String) {
-        resolveAndAttachFileReferences {
+        resolveAndAttachFileReferences(releaseUris = listOf(uri)) {
             val gateway = AgentFileReferenceGateway(appContext, AndroidAgentLogger)
             listOf(
                 gateway.resolveDocumentUri(
@@ -199,6 +210,7 @@ internal class AgentAttachmentController(
             val resolvedFileReferences = mutableListOf<AgentFileReference>()
             val failures = mutableListOf<AgentFileReferenceGateway.Error>()
             request.uris.forEach { rawUri ->
+              try {
                 val uri = Uri.parse(rawUri)
                 if (isSharedImageCandidate(uri, request.mimeType, isSingleUri = request.uris.size == 1)) {
                     when (
@@ -232,9 +244,20 @@ internal class AgentAttachmentController(
                     is AgentFileReferenceGateway.Resolution.Success -> resolvedFileReferences += resolution.reference
                     is AgentFileReferenceGateway.Resolution.Failure -> failures += resolution.error
                 }
+              } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+              } catch (failure: Exception) {
+                // 单个分享项异常只记该项失败，不拖垮整批已解析结果。
+                AndroidAgentLogger.warn(
+                    "acceptSharedContent item failed: errorType=${failure.javaClass.simpleName}",
+                )
+                failures += AgentFileReferenceGateway.Error.ImportFailed
+              }
             }
             withContext(Dispatchers.Main) {
                 if (capturedVersion != ownerVersion) {
+                    deleteImportedReferences(resolvedFileReferences)
+                    resolvedImages.forEach { deleteStagedAttachmentIfLocal(it.uri) }
                     Toast.makeText(
                         appContext,
                         appContext.getString(R.string.state_ui_conversation_switched_selected_path_not_added_5bf91e),
@@ -283,9 +306,36 @@ internal class AgentAttachmentController(
         }
     }
 
+    private suspend fun notifyImageReadFailure(rawUri: String) {
+        if (isSystemPhotoPickerUri(rawUri) && mutablePhotoPickerFallbackEvents.subscriptionCount.value > 0) {
+            AndroidAgentLogger.warn("attachImage detected broken system photo picker uri, offering document fallback")
+            if (mutablePhotoPickerFallbackEvents.tryEmit(Unit)) {
+                return
+            }
+        }
+        withContext(Dispatchers.Main) {
+            Toast.makeText(
+                appContext,
+                appContext.getString(R.string.state_ui_unable_to_read_this_image_please_try_again_or_us_d94978),
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
+    }
+
     private fun deleteStagedAttachmentIfLocal(reference: String) {
         if (reference.startsWith("/")) {
             runCatching { File(reference).delete() }
+        }
+    }
+
+    /** 只清理本次导入到私有 imports 目录的副本，绝不删除用户原文件路径引用。 */
+    private fun deleteImportedReferences(references: List<AgentFileReference>) {
+        references.forEach { reference ->
+            val file = File(reference.absolutePath)
+            val parent = file.parentFile
+            if (parent?.parentFile?.name == "imports") {
+                runCatching { parent.deleteRecursively() }
+            }
         }
     }
 
@@ -323,11 +373,45 @@ internal class AgentAttachmentController(
     }
 
     private fun resolveAndAttachFileReferences(
+        releaseUris: List<String> = emptyList(),
         resolver: () -> List<AgentFileReferenceGateway.Resolution>,
     ) {
         val capturedVersion = ownerVersion
         scope.launch(Dispatchers.IO) {
-            val resolutions = resolver()
+            val resolutions = try {
+                resolver()
+            } catch (cancellation: kotlinx.coroutines.CancellationException) {
+                throw cancellation
+            } catch (failure: Exception) {
+                AndroidAgentLogger.warn(
+                    "attachFileReferences failed: stage=unexpected errorType=${failure.javaClass.simpleName}",
+                )
+                listOf(
+                    AgentFileReferenceGateway.Resolution.Failure(
+                        AgentFileReferenceGateway.Error.ImportFailed,
+                    ),
+                )
+            } finally {
+                // 解析完成后引用已落到真实路径/私有导入副本，持久化 URI 授权不再需要；
+                // 不释放会累积占用系统每应用 128 个持久授权配额，超限后新选择静默失去持久授权。
+                releaseUris.forEach { rawUri ->
+                    val parsed = runCatching { Uri.parse(rawUri) }.getOrNull() ?: return@forEach
+                    if (parsed.scheme == ContentResolver.SCHEME_CONTENT) {
+                        runCatching {
+                            appContext.contentResolver.releasePersistableUriPermission(
+                                parsed,
+                                Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                            )
+                        }
+                        runCatching {
+                            appContext.contentResolver.releasePersistableUriPermission(
+                                parsed,
+                                Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                            )
+                        }
+                    }
+                }
+            }
             val references = resolutions.mapNotNull { resolution ->
                 (resolution as? AgentFileReferenceGateway.Resolution.Success)?.reference
             }
@@ -336,6 +420,7 @@ internal class AgentAttachmentController(
             }
             withContext(Dispatchers.Main) {
                 if (capturedVersion != ownerVersion) {
+                    deleteImportedReferences(references)
                     Toast.makeText(
                         appContext,
                         appContext.getString(R.string.state_ui_conversation_switched_selected_path_not_added_5bf91e),
@@ -405,7 +490,20 @@ internal class AgentAttachmentController(
                 appContext.getString(R.string.state_ui_path_verification_timed_out_please_try_again_703687)
         }
 
-    private companion object {
+    internal companion object {
+        private val mutablePhotoPickerFallbackEvents = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val photoPickerFallbackEvents: SharedFlow<Unit> = mutablePhotoPickerFallbackEvents.asSharedFlow()
+
+        internal fun isSystemPhotoPickerUri(rawUri: String): Boolean {
+            val normalized = rawUri.trim().lowercase()
+            if (!normalized.startsWith("content://")) return false
+            val afterScheme = normalized.removePrefix("content://")
+            val authority = afterScheme.substringBefore('/')
+            val path = "/" + afterScheme.substringAfter('/', "")
+            return (authority == "media" || authority.endsWith(".media")) &&
+                (path.startsWith("/picker/") || path.startsWith("/picker_get_content/"))
+        }
+
         val SHARED_IMAGE_EXTENSIONS = setOf(
             "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif",
         )

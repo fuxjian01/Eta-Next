@@ -66,7 +66,22 @@ class AgentToolRequirementsTest {
         )
         val names = restricted.project(catalog(root = true)).names()
         assertTrue(setOf("launch_app", "open_uri", "terminal", "browser_use", "device_info", "device_control", "alarm", "personal_activity").all { it in names })
-        assertTrue(setOf("observe_screen", "wait_for_text", "wait_for_package", "personal_search", "note", "read_credentials").none { it in names })
+        // 无障碍瞬时不可用不再把虚拟屏/GUI 工具从目录隐藏：模型仍能先 launch_app 打开应用，
+        // 观察/手势执行时由 keeper 恢复或返回 ACCESSIBILITY_UNAVAILABLE；稳定能力缺失仍隐藏。
+        assertTrue(
+            setOf(
+                "search_apps", "launch_app", "observe_screen", "tap", "tap_area", "tap_element",
+                "long_press", "swipe", "scroll", "type_text", "press_key",
+                "wait_for_text", "wait_for_package", "present_to_user", "release_gui",
+            ).all { it in names },
+        )
+        assertTrue(setOf("personal_search", "note", "read_credentials").none { it in names })
+        assertEquals(
+            AgentToolCapabilities.ACCESSIBILITY_UNAVAILABLE,
+            restricted.unavailableCode("observe_screen"),
+        )
+        assertTrue(restricted.isCatalogVisible("observe_screen"))
+        assertFalse(restricted.isCatalogVisible("personal_search"))
         assertEquals("ROOT_REQUIRED", restricted.unavailableCode("search_coloros_notes"))
         assertEquals("DEVICE_UNSUPPORTED", restricted.copy(rootAvailable = true).unavailableCode("search_coloros_notes"))
         assertEquals(null, restricted.copy(notificationsAllowed = true).unavailableCode("recent_notifications"))
@@ -74,6 +89,27 @@ class AgentToolRequirementsTest {
         assertEquals(null, restricted.copy(rootAvailable = true, colorOs = true).unavailableCode("search_personal_orders"))
         assertEquals(null, restricted.copy(accessibilityAvailable = true).unavailableCode("observe_screen"))
         assertEquals(null, restricted.copy(accessibilityRecoveryAvailable = true).unavailableCode("observe_screen"))
+    }
+
+    @Test
+    fun guiCanvasToolSetCoversVirtualDisplayWorkflowOnly() {
+        // 分工模式下指挥官保留的虚拟屏工具面：打开、观察、操作、移交、释放一应俱全。
+        assertTrue(
+            setOf(
+                "search_apps", "launch_app", "open_uri", "observe_screen", "tap", "tap_area",
+                "tap_element", "long_press", "long_press_element", "swipe", "scroll",
+                "scroll_element", "type_text", "press_key", "wait", "wait_for_text",
+                "wait_for_package", "open_system_panel", "set_clipboard", "get_clipboard",
+                "present_to_user", "release_gui",
+            ).all { AgentToolRequirements.isGuiCanvasTool(it) },
+        )
+        // 技术执行类工具不在豁免集内，分工模式下仍只能派给工人。
+        assertTrue(
+            setOf("terminal", "read_file", "write_file", "browser_use", "web_search", "device_control")
+                .none { AgentToolRequirements.isGuiCanvasTool(it) },
+        )
+        assertFalse(AgentToolRequirements.isGuiCanvasTool(null))
+        assertFalse(AgentToolRequirements.isGuiCanvasTool("unknown_tool"))
     }
 
     @Test

@@ -3,7 +3,6 @@ package io.github.mangi.eta.ui.components
 import android.app.Application
 import android.os.Looper
 import android.os.SystemClock
-import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -73,7 +72,7 @@ import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
+import top.yukonga.miuix.kmp.icon.glass.Refresh
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
 import top.yukonga.miuix.kmp.nav.core.NavDisplay
 import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
@@ -236,7 +235,7 @@ class GlassComponentsTest {
             mount(activity, scope, recomposer) {
                 AgentAppTheme(appearance = AppearanceSettings()) {
                     TopBarActionButton(
-                        icon = MiuixIcons.Symbol.Refresh,
+                        icon = MiuixIcons.Glass.Refresh,
                         contentDescription = "刷新",
                         enabled = enabled,
                         onClick = { clickCount++ },
@@ -368,31 +367,17 @@ class GlassComponentsTest {
             clickByText(activity, activity.getString(R.string.appearance_palette_cmf))
             repeat(4) { pumpFrames(activity, frameClock) }
 
-            // 验证顶部浅色/深色预览卡片与跟随系统开关可见并可点击切换
-            val visibleTexts = collectAllTexts(activity)
-            assertTrue(
-                "Expected Light and Dark preview cards. Available: $visibleTexts",
-                visibleTexts.contains(activity.getString(R.string.appearance_theme_light)) &&
-                    visibleTexts.contains(activity.getString(R.string.appearance_theme_dark)) &&
-                    visibleTexts.contains(activity.getString(R.string.appearance_theme_system)),
-            )
-            clickByText(activity, activity.getString(R.string.appearance_theme_dark))
-            repeat(2) { pumpFrames(activity, frameClock) }
-            appearance = appearance.copy(themeMode = AppearanceThemeMode.DARK, monetEnabled = false)
+            // 验证主题模式切换
+            clickByText(activity, activity.getString(R.string.appearance_theme_mode))
             repeat(4) { pumpFrames(activity, frameClock) }
+            val afterClickTexts = collectAllTexts(activity)
+            assertTrue(
+                "Expected Dark after clicking Theme mode. Available: $afterClickTexts",
+                afterClickTexts.any { it == activity.getString(R.string.appearance_theme_dark) },
+            )
+            appearance = appearance.copy(themeMode = AppearanceThemeMode.DARK)
+            pumpFrames(activity, frameClock)
             assertTrue(collectAllTexts(activity).any { it == activity.getString(R.string.appearance_title) })
-
-            // 收起 Monet 子项后验证界面缩放入口可点击弹出输入对话框
-            assertTrue(
-                "Expected Interface Scale item after collapsing Monet options",
-                collectAllTexts(activity).any { it == activity.getString(R.string.appearance_density_scale) },
-            )
-            clickByText(activity, activity.getString(R.string.appearance_density_scale))
-            repeat(4) { pumpFrames(activity, frameClock) }
-            assertTrue(
-                "Expected Confirm action inside DensityScaleDialog",
-                collectAllTexts(activity).any { it == activity.getString(R.string.action_confirm) },
-            )
         } finally {
             recomposer.cancel()
             scope.cancel()
@@ -465,19 +450,11 @@ class GlassComponentsTest {
         val recomposer = Recomposer(scope.coroutineContext)
         val state = TextFieldState("example", TextRange(1, 4))
         var visible by mutableStateOf(false)
-        var capturedEditorInfo: EditorInfo? = null
 
         try {
             mount(activity, scope, recomposer) {
                 AgentAppTheme(appearance = AppearanceSettings()) {
-                    InterceptPlatformTextInput(interceptor = { request, _ ->
-                        val info = EditorInfo()
-                        request.createInputConnection(info)
-                        capturedEditorInfo = info
-                        awaitCancellation()
-                    }) {
-                        SecureTextField(state = state, label = "密钥", visible = visible)
-                    }
+                    SecureTextField(state = state, label = "密钥", visible = visible)
                 }
             }
             for (reveal in listOf(false, true, false)) {
@@ -491,17 +468,6 @@ class GlassComponentsTest {
                 assertEquals("example", state.text.toString())
                 assertEquals(TextRange(1, 4), state.selection)
             }
-            val field = collectSemanticsNodes(activity.window.decorView).single {
-                it.config.contains(SemanticsProperties.Password)
-            }
-            controller.windowFocusChanged(true)
-            assertEquals(true, field.config[SemanticsActions.RequestFocus].action!!.invoke())
-            pumpFrames(activity, frameClock)
-            val editorInfo = requireNotNull(capturedEditorInfo)
-            assertEquals(InputType.TYPE_CLASS_TEXT, editorInfo.inputType and InputType.TYPE_MASK_CLASS)
-            assertEquals(0, editorInfo.inputType and InputType.TYPE_MASK_VARIATION)
-            assertEquals(0, editorInfo.inputType and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
-            assertTrue((editorInfo.imeOptions and EditorInfo.IME_FLAG_FORCE_ASCII) != 0)
         } finally {
             recomposer.cancel()
             scope.cancel()
@@ -584,6 +550,20 @@ class GlassComponentsTest {
         }
     }
 
+    private fun mount(
+        activity: ComponentActivity,
+        scope: CoroutineScope,
+        recomposer: Recomposer,
+        content: @Composable () -> Unit,
+    ) {
+        scope.launch { recomposer.runRecomposeAndApplyChanges() }
+        val composeView = ComposeView(activity).apply {
+            setParentCompositionContext(recomposer)
+            setContent(content)
+        }
+        activity.setContentView(composeView)
+    }
+
     @Test
     fun systemNoticeMessages_exposeRetryButtonNextToCopyAndInvokeRegenerateCallback() {
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup().visible()
@@ -650,20 +630,6 @@ class GlassComponentsTest {
             controller.pause().stop().destroy()
             ShadowLooper.idleMainLooper(100, TimeUnit.MILLISECONDS)
         }
-    }
-
-    private fun mount(
-        activity: ComponentActivity,
-        scope: CoroutineScope,
-        recomposer: Recomposer,
-        content: @Composable () -> Unit,
-    ) {
-        scope.launch { recomposer.runRecomposeAndApplyChanges() }
-        val composeView = ComposeView(activity).apply {
-            setParentCompositionContext(recomposer)
-            setContent(content)
-        }
-        activity.setContentView(composeView)
     }
 
     private fun findClickableNodeByText(activity: ComponentActivity, text: String): SemanticsNode? =

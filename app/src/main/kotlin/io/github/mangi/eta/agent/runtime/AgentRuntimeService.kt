@@ -2,9 +2,10 @@ package io.github.mangi.eta.agent.runtime
 
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
-import android.annotation.SuppressLint
 import android.app.Service
 import android.app.ActivityOptions
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
 import io.github.mangi.eta.ui.MainActivity
 import io.github.mangi.eta.ui.conversationHandoffStartMode
@@ -20,6 +21,7 @@ import android.os.Message
 import android.os.Messenger
 import android.os.PowerManager
 import android.os.Process
+import androidx.core.app.NotificationCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
@@ -35,6 +37,9 @@ import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
 import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
 import io.github.mangi.eta.agent.overlay.AgentOverlayVisibilityPolicy
+import io.github.mangi.eta.agent.overlay.CapsuleCompletionPolicy
+import io.github.mangi.eta.agent.overlay.CapsuleTimingPolicy
+import io.github.mangi.eta.agent.overlay.OverlaySettingsStore
 import io.github.mangi.eta.agent.overlay.applyEvent
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunContext
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunner
@@ -52,6 +57,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.runBlocking
 import io.github.mangi.eta.agent.runtime.archive.AgentExternalArchivePayload
 import io.github.mangi.eta.agent.runtime.archive.AgentRunArchiveStore
@@ -81,13 +89,15 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     private val serviceMessenger = Messenger(IncomingHandler())
 
     private val runs = RuntimeRunRegistry()
-    private val guiControl = GuiControlCoordinator.shared
+    private val guiControl = GuiControlCoordinator()
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     @Volatile private var destroyed = false
     @Volatile private var lastGuiOwnerRunId: String? = null
     private var displayedRun: RuntimeRunRegistry.Run? = null
     private var screenWakeLock: PowerManager.WakeLock? = null
     private var localPrefsListener: SharedPreferences.OnSharedPreferenceChangeListener? = null
+    private var overlaySettingsListenerCleanup: (() -> Unit)? = null
+    private var lastKnownUseLiveUpdate: Boolean? = null
 
     internal val overlayHost by lazy {
         AgentRuntimeOverlayHost(
@@ -103,9 +113,18 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             onSupplement = ::requestSupplement,
             onDismissResult = ::dismissResult,
             onOpenEtaFromResult = ::openEtaFromResult,
+            onReturnToConversation = ::returnToConversationFromCapsule,
         )
     }
     private val hideToken = Any()
+    /** 终态停留/淡出期间的收尾动作；用户点按时立即执行，不等停留结束。 */
+    private var pendingFinalTransition: (() -> Unit)? = null
+
+    /** 当前停留是否为完成小球（10 秒消失、点按回对话），与失败停留区分。 */
+    private var completionBallPending = false
+
+    /** 会话结束后按停留时长保留虚拟屏舞台可见；到期/手动停止/新任务时清除。 */
+    private var retainedStageVisible = false
 
     override fun onCreate() {
         super.onCreate()
@@ -115,21 +134,60 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
         overlayHost.attach()
+        overlayHost.onCapsuleInteraction = {
+            pendingFinalTransition?.let { transition ->
+                pendingFinalTransition = null
+                mainHandler.removeCallbacksAndMessages(hideToken)
+                transition()
+            }
+        }
+        // 完成小球拖动/长按是操作：拖动中暂停消失计时，松手后重新计 10 秒。
+        overlayHost.onCompletionBallActivity = { dragging ->
+            if (completionBallPending && !overlayHost.isCapsuleDismissing) {
+                if (dragging) {
+                    mainHandler.removeCallbacksAndMessages(hideToken)
+                } else {
+                    scheduleCompletionBallDismissal()
+                }
+            }
+        }
         Prefs.localAgentPreferences()?.let { prefs ->
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
                 if (key == Prefs.Keys.AGENT_KEEP_SCREEN_ON_ENABLED) {
                     mainHandler.post(::updateKeepScreenOn)
                 }
+                if (key == Prefs.Keys.AGENT_VIRTUAL_DISPLAY_KEEP_MINUTES) {
+                    mainHandler.post(::applyRetentionSettingChange)
+                }
             }
             localPrefsListener = listener
             prefs.registerOnSharedPreferenceChangeListener(listener)
+        }
+        // 胶囊 ↔ 流体云设置切换立即生效：正在跑的任务当场换展示渠道，
+        // 不等下次任务。其他悬浮设置变化不触发（闲置秒数由浮窗宿主处理）。
+        lastKnownUseLiveUpdate = OverlaySettingsStore.current(this).useLiveUpdate
+        overlaySettingsListenerCleanup = OverlaySettingsStore.addListener {
+            mainHandler.post {
+                if (destroyed) return@post
+                val useLiveUpdate = OverlaySettingsStore.current(this).useLiveUpdate
+                if (useLiveUpdate != lastKnownUseLiveUpdate) {
+                    lastKnownUseLiveUpdate = useLiveUpdate
+                    syncCapsuleVisibility()
+                    publishExecutionState()
+                }
+            }
         }
         serviceScope.launch { guiControl.state.collect(::applyGuiControlState) }
         serviceScope.launch {
             VirtualDisplayController.snapshots.collect { snapshot ->
                 if (overlayHost.updateVirtualDisplay(snapshot)) {
-                    displayedRun?.let(::syncActiveRunOverlayVisibility)
-                    publishExecutionState()
+                    if (retainedStageVisible && !snapshot.active && runs.all().isEmpty()) {
+                        retainedStageVisible = false
+                        dismissAndStop()
+                    } else {
+                        syncCapsuleVisibility()
+                        publishExecutionState()
+                    }
                 }
             }
         }
@@ -156,22 +214,15 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         return false
     }
 
-    override fun onConfigurationChanged(newConfig: Configuration) {
-        super.onConfigurationChanged(newConfig)
-        if (!destroyed) {
-            mainHandler.post { overlayHost.onConfigurationChanged() }
-        }
-    }
-
     override fun onDestroy() {
-        // 须在取消本服务的运行之前判断，取消后注册表里查不到自己的运行
-        val keepVirtualDisplay = guiOwnedOutsideRuntime()
         destroyed = true
         if (activeInstance === this) activeInstance = null
         localPrefsListener?.let { listener ->
             Prefs.localAgentPreferences()?.unregisterOnSharedPreferenceChangeListener(listener)
         }
         localPrefsListener = null
+        overlaySettingsListenerCleanup?.invoke()
+        overlaySettingsListenerCleanup = null
         setKeepScreenOn(false)
         runs.all().forEach { run ->
             run.releaseIncoming()
@@ -179,15 +230,23 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 AppStrings.get(R.string.runtime_err_service_stopped, "Agent Runtime 服务已停止")
             )
         }
-        // 暂停只由本服务发起，而操作权协调器是进程级的：遗留的暂停会让 Eta MCP 服务的屏幕操作一直等待
-        guiControl.resumeForUser()
         displayedRun = null
         serviceScope.cancel()
         AgentExecutionService.updateRunStatus(this, null, activeRunCount = 0)
         resultIo.shutdownNow()
         mainHandler.removeCallbacksAndMessages(null)
         overlayHost.detachAndDestroy()
-        if (!keepVirtualDisplay) VirtualDisplayController.release(this)
+        // 会话结束保留期内的虚拟屏不随服务销毁关闭：计时在控制器单例上，
+        // 到时自动关、新会话复用时取消；其余情况（任务中途服务被拆等）照旧立即释放。
+        // 关后台不关虚拟屏：开启时服务销毁也保留虚拟屏（进程被系统强杀除外）。
+        // 2.2.0：服务进程可能未初始化本地 prefs，不初始化 isEnabled 恒回默认值
+        // false，导致「关后台不关虚拟屏」开了也关屏。读开关前先初始化真读。
+        Prefs.initLocal(applicationContext)
+        if (!VirtualDisplayController.hasPendingRetention() &&
+            !Prefs.isEnabled(Prefs.Keys.VD_KEEP_DISPLAY_ON_APP_CLEAR)
+        ) {
+            VirtualDisplayController.release(this)
+        }
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
         super.onDestroy()
     }
@@ -242,18 +301,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 AgentRuntimeWire.MSG_CANCEL -> {
                     val runId = msg.data?.let(AgentRuntimeWire::runIdFromBundle).orEmpty()
                     if (runId.isNotBlank()) cancelRun(runId)
-                }
-
-                AgentRuntimeWire.MSG_CANCEL_SUBAGENT -> {
-                    val data = msg.data ?: return
-                    val (runId, toolCallId, subagentId) = AgentRuntimeWire.cancelSubagentTargetFromBundle(data)
-                    if (toolCallId.isNotBlank() || subagentId.isNotBlank()) {
-                        io.github.mangi.eta.agent.subagent.SubagentSessionStore.cancelSubagentByUser(
-                            parentRunId = runId,
-                            toolCallId = toolCallId,
-                            subagentId = subagentId,
-                        )
-                    }
                 }
 
                 AgentRuntimeWire.MSG_STEER -> {
@@ -422,7 +469,19 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                         if (!destroyed) {
                             publishExecutionState()
                             updateKeepScreenOn()
-                            if (runs.all().isEmpty() && displayedRun == null && !guiControl.state.value.userPaused) stopSelf()
+                            if (runs.all().isEmpty() && !guiControl.state.value.userPaused) {
+                                // 会话一结束就现读停留时长计时/立即关，不等完成小球、
+                                // 结果卡或拆窗路径（此前计时被那些路径推迟甚至吞掉，
+                                // 设定看起来没生效）。有展示任务时由终态浮窗接力保留舞台。
+                                VirtualDisplayController.onSessionEnded(this@AgentRuntimeService)
+                                if (displayedRun == null &&
+                                    !VirtualDisplayController.hasPendingRetention()
+                                ) {
+                                    stopSelf()
+                                } else if (displayedRun == null) {
+                                    dismissAndStop()
+                                }
+                            }
                         }
                     }
                 },
@@ -498,8 +557,23 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                 "Agent runtime keep-alive start failed: type=${throwable.safeLogType()}"
             }
         }
+        // 新任务开始取消完成小球的消失计时，由 sync 接力展示新任务胶囊
+        // （新任务不走胶囊渠道时直接收尾完成小球，不让它悬停在新任务之上）。
+        val preemptedCompletionBall = completionBallPending
+        if (preemptedCompletionBall) {
+            pendingFinalTransition = null
+            completionBallPending = false
+            mainHandler.removeCallbacksAndMessages(hideToken)
+        }
+        // 任务一开始就按设置决定展示渠道：胶囊模式立即显示胶囊（先挂胶囊
+        // 再发通知状态，流体云全程不出现），流体云模式则只发提升通知。
+        syncCapsuleVisibility(preemptedCompletionBall)
         publishExecutionState()
         updateKeepScreenOn()
+        // 新会话接入：取消上一会话结束的虚拟屏保留计时，虚拟屏转归本会话，
+        // 本会话结束时再按保留时长设置重新计时，不在中途被旧计时关掉。
+        retainedStageVisible = false
+        VirtualDisplayController.cancelPendingRetention()
         return run
     }
 
@@ -540,7 +614,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             onAcceptedEvent = { event, _ ->
                 handleAcceptedRunEvent(run, event)
             },
-            onFinalizing = run::markFinalizing,
+            onFinalizing = { run.markFinalizing() },
             persistArtifacts = ::persistRunArtifacts,
         ).execute(run.session, run.request)
         if (!outcome.shouldUpdateHost) return
@@ -564,10 +638,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     ) {
         if (event is AgentEvent.GuiControlChanged) {
             run.guiStatus = event.status
-            if (event.status == GuiControlStatus.Acquired) {
-                run.hasUsedGuiOverlay = true
-                lastGuiOwnerRunId = run.runId
-            }
+            if (event.status == GuiControlStatus.Acquired) lastGuiOwnerRunId = run.runId
         }
         mainHandler.post {
             if (destroyed) return@post
@@ -584,10 +655,12 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             }
             runCatching {
                 run.overlayState = run.overlayState.applyEvent(event)
-                if (displayedRun === run && ownsGui && !run.session.isTerminal) {
+                // 胶囊模式下后台任务也展示胶囊：已展示的 run 无论是否持有 GUI
+                // 控制权都实时更新胶囊状态（状态文案变化不重置闲置收缩计时）。
+                if (displayedRun === run && !guiState.userPaused && !run.session.isTerminal) {
                     overlayHost.overlayState = run.overlayState
-                    syncActiveRunOverlayVisibility(run)
                 }
+                if (!run.session.isTerminal) syncCapsuleVisibility()
                 publishExecutionState()
             }.onFailure { throwable ->
                 AndroidAgentLogger.warnThrottled("runtime_overlay_event_failed") {
@@ -621,7 +694,9 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             if (destroyed) return@post
             run.completedContext = completedContext
             val guiState = guiControl.state.value
-            if (lastGuiOwnerRunId != run.runId || guiState.userPaused ||
+            // 胶囊模式下后台任务也展示胶囊，其完成同样走停留+淡出收尾；
+            // 流体云模式/语音面板等未展示胶囊的 run 不强行弹出完成态。
+            if ((lastGuiOwnerRunId != run.runId && displayedRun !== run) || guiState.userPaused ||
                 (guiState.ownerRunId != null && guiState.ownerRunId != run.runId)) return@post
             bindDisplayedRun(run)
             updateKeepScreenOn()
@@ -872,6 +947,13 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
     }
 
     private fun requestStop(runId: String?) {
+        if (retainedStageVisible && runs.all().isEmpty()) {
+            // 保留期舞台上点停止 = 用户手动关闭虚拟屏，不等停留时长到期。
+            retainedStageVisible = false
+            VirtualDisplayController.release(this)
+            dismissAndStop()
+            return
+        }
         if (runId == null || runs.get(runId) == null) {
             if (!guiControl.state.value.userPaused && displayedRun?.runId == runId &&
                 guiControl.state.value.ownerRunId == null) dismissAndStop()
@@ -901,37 +983,60 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         }
     }
 
+    private val steeringMutex = Mutex()
+
     private fun steerRun(data: Bundle?, replyTo: Messenger?) {
         if (data == null) {
             sendSteerResponse("", replyTo, accepted = false)
             return
         }
-        var runId = ""
-        val text = try {
-            runId = AgentRuntimeWire.runIdFromBundle(data)
-            AgentRuntimeWire.steerTextFromBundle(data).trim()
-        } catch (throwable: Throwable) {
-            AndroidAgentLogger.warnThrottled("runtime_invalid_steer_request") {
-                "Agent runtime rejected invalid steer request: type=${throwable.safeLogType()}"
+        val incoming = runCatching { AgentRuntimeWire.incomingSteerRequestFromBundle(data) }
+            .getOrElse {
+                AndroidAgentLogger.warnThrottled("runtime_invalid_steer_request") {
+                    "Agent runtime rejected invalid steer request: type=${it.safeLogType()}"
+                }
+                sendSteerResponse("", replyTo, accepted = false)
+                return
             }
-            ""
-        } finally {
-            AgentWireText.close(data)
+        // 多条在途串行物化+注入，保证注入顺序=提交顺序（图片物化不乱序）。
+        serviceScope.launch {
+            steeringMutex.withLock {
+                val run = incoming.runId.takeIf(String::isNotBlank)?.let(runs::get)
+                if (run == null) {
+                    incoming.close()
+                    sendSteerResponse(incoming.runId, replyTo, accepted = false)
+                    return@withLock
+                }
+                val request = runCatching {
+                    withContext(Dispatchers.IO) {
+                        AgentRuntimeImageTransfer.materializeSteer(incoming, run.request.config.providerType)
+                    }
+                }.getOrElse { throwable ->
+                    AndroidAgentLogger.warnThrottled("runtime_steer_image_transfer") {
+                        "Agent runtime could not materialize steering input: type=${throwable.safeLogType()}"
+                    }
+                    sendSteerResponse(run.runId, replyTo, accepted = false)
+                    return@withLock
+                }
+                val event = if (request.text.isNotBlank() || request.images.isNotEmpty()) {
+                    run.supplement(request)
+                } else {
+                    null
+                }
+                if (event == null) {
+                    sendSteerResponse(request.runId, replyTo, accepted = false)
+                    return@withLock
+                }
+                AndroidAgentLogger.info(
+                    "Agent runtime supplement received: index=${event.index}, chars=${event.text.length}, images=${request.images.size}"
+                )
+                run.overlayState = run.overlayState.applyEvent(event)
+                if (displayedRun === run && !guiControl.state.value.userPaused) {
+                    overlayHost.overlayState = run.overlayState
+                }
+                sendSteerResponse(request.runId, replyTo, accepted = true, supplementIndex = event.index)
+            }
         }
-        val run = runId.takeIf(String::isNotBlank)?.let(runs::get)
-        val event = if (run != null && text.isNotBlank()) run.supplement(text) else null
-        if (run == null || event == null) {
-            sendSteerResponse(runId, replyTo, accepted = false)
-            return
-        }
-        AndroidAgentLogger.info(
-            "Agent runtime supplement received: index=${event.index}, chars=${event.text.length}"
-        )
-        run.overlayState = run.overlayState.applyEvent(event)
-        if (displayedRun === run && guiControl.state.value.ownerRunId == run.runId && !guiControl.state.value.userPaused) {
-            overlayHost.overlayState = run.overlayState
-        }
-        sendSteerResponse(runId, replyTo, accepted = true, supplementIndex = event.index)
     }
 
     private fun sendSteerResponse(
@@ -998,49 +1103,83 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         startRun(continuationRequest)
     }
 
-    private fun ensureOverlayVisible() {
-        overlayHost.showAmbient()
-    }
-
-    private fun syncActiveRunOverlayVisibility(run: RuntimeRunRegistry.Run?) {
-        if (AgentOverlayVisibilityPolicy.shouldSuppressOverlayInEtaUi(
-                handoffSource = run?.request?.handoff?.source,
+    /**
+     * 胶囊展示的统一同步点（任务开始、事件、GUI 控制权变化、Eta 前后台切换、
+     * 虚拟屏开关、设置切换、结果收尾后都经这里）：
+     * - 候选优先级：GUI 所有者 > 用户暂停保留的展示 run > 最早的合格后台 run；
+     * - 是否合格由 [AgentOverlayVisibilityPolicy.shouldShowCapsuleForRun] 按
+     *   设置（胶囊默认 / 流体云 opt-in）、任务类型与前台状态决定；
+     * - 无候选时撤下胶囊；完成停留/淡出与结果卡期间不打扰，由收尾路径接力。
+     * 与 publishExecutionState 的流体云抑制配合，保证两者永不同时出现。
+     */
+    private fun syncCapsuleVisibility(preemptedCompletionBall: Boolean = false) {
+        if (destroyed || pendingFinalTransition != null) return
+        if (overlayHost.isResultCardVisible) return
+        val guiState = guiControl.state.value
+        val useLiveUpdate = OverlaySettingsStore.current(this).useLiveUpdate
+        fun eligible(run: RuntimeRunRegistry.Run, guiActive: Boolean): Boolean =
+            AgentOverlayVisibilityPolicy.shouldShowCapsuleForRun(
+                useLiveUpdate = useLiveUpdate,
+                operation = run.request.operation,
+                silentScheduledRun = isSilentScheduledRun(run.request),
+                handoffSource = run.request.handoff?.source,
+                hasUsedGuiOverlay = run.hasUsedGuiOverlay,
+                hasActiveGuiOwnerOrPaused = guiActive,
                 etaUiInForeground = MainActivity.isInForeground,
                 virtualDisplayActive = overlayHost.virtualDisplayActive,
+                resultCardVisible = false,
             )
-        ) {
-            removeAmbientWindows()
-        } else {
-            ensureOverlayVisible()
+        val owner = guiState.ownerRunId?.let(runs::get)?.takeUnless { it.session.isTerminal }
+        val candidate = when {
+            owner != null && eligible(owner, guiActive = true) -> owner
+            // 用户暂停时保留暂停胶囊（含其 run 已结束的保留态），不被后台任务抢占。
+            guiState.userPaused -> displayedRun?.takeIf { eligible(it, guiActive = true) }
+            else -> runs.all()
+                .filterNot { it.session.isTerminal }
+                .firstOrNull { eligible(it, guiActive = false) }
         }
+        if (candidate == null) {
+            // 完成小球被新任务抢占但新任务不展示胶囊：收尾拆窗并清显示任务。
+            if (preemptedCompletionBall) dismissAndStop() else removeAmbientWindows()
+            return
+        }
+        if (displayedRun !== candidate) {
+            // 完成小球接力新任务时保留窗口，小球平滑展开回胶囊不闪烁；
+            // 已进入淡出则按原路径拆窗重挂。
+            bindDisplayedRun(
+                candidate,
+                preserveOverlayWindows = CapsuleCompletionPolicy.shouldPreemptCompletionBall(
+                    completionBallPending = preemptedCompletionBall,
+                    hasEligibleNewRun = displayedRun !== candidate,
+                ) && overlayHost.isCapsuleVisible && !overlayHost.isCapsuleDismissing,
+            )
+        }
+        if (!guiState.userPaused) overlayHost.overlayState = candidate.overlayState
+        overlayHost.showAmbient()
     }
 
     private fun handleEtaUiVisibilityChanged() {
         if (destroyed) return
-        val run = displayedRun ?: return
-        val suppress = AgentOverlayVisibilityPolicy.shouldSuppressOverlayInEtaUi(
-            handoffSource = run.request.handoff?.source,
-            etaUiInForeground = MainActivity.isInForeground,
-            virtualDisplayActive = overlayHost.virtualDisplayActive,
-        )
+        val run = displayedRun
         if (overlayHost.isResultCardVisible) {
+            val suppress = run != null && AgentOverlayVisibilityPolicy.shouldSuppressOverlayInEtaUi(
+                handoffSource = run.request.handoff?.source,
+                etaUiInForeground = MainActivity.isInForeground,
+                virtualDisplayActive = overlayHost.virtualDisplayActive,
+            )
             if (suppress) dismissResult(run)
             return
         }
-        val guiState = guiControl.state.value
-        val activeGuiRun = guiState.userPaused || (guiState.ownerRunId == run.runId && !run.session.isTerminal)
-        if (!activeGuiRun) return
-        if (suppress) {
-            removeAmbientWindows()
-        } else {
-            overlayHost.overlayState = run.overlayState
-            ensureOverlayVisible()
-        }
+        // 离开 Eta 时后台任务胶囊出现，回到 Eta 时收起（流体云仍不提升）；
+        // 不再只限 GUI 任务，纯后台任务同样适用。
+        syncCapsuleVisibility()
         publishExecutionState()
     }
 
     private fun updateKeepScreenOn() {
         val enabled = !destroyed &&
+            // 锁屏继续跑：不常亮，允许锁屏，任务后台继续、完成发通知。
+            !Prefs.isEnabled(Prefs.Keys.VD_LOCKSCREEN_CONTINUE) &&
             Prefs.isEnabled(Prefs.Keys.AGENT_KEEP_SCREEN_ON_ENABLED) &&
             runs.all().any { run ->
                 !run.session.isTerminal &&
@@ -1068,7 +1207,7 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     detailText = AppStrings.get(R.string.runtime_detail_gui_paused, "手机操作已暂停"),
                 )
                 owner?.overlayState = overlayHost.overlayState
-                syncActiveRunOverlayVisibility(owner ?: displayedRun)
+                syncCapsuleVisibility()
             }
             owner != null -> {
                 if (owner.overlayState.phase == AgentOverlayPhase.PAUSED) {
@@ -1079,20 +1218,39 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     )
                 }
                 overlayHost.overlayState = owner.overlayState
-                syncActiveRunOverlayVisibility(owner)
+                syncCapsuleVisibility()
             }
-            else -> removeAmbientWindows()
+            // GUI 控制权释放后不再无条件撤胶囊：胶囊模式下任务仍在后台运行，
+            // 胶囊保留（闲置计时继续）；流体云模式才撤下并改走状态栏提升。
+            else -> syncCapsuleVisibility()
         }
         updateKeepScreenOn()
         publishExecutionState()
     }
 
-    private fun bindDisplayedRun(run: RuntimeRunRegistry.Run) {
+    private fun bindDisplayedRun(
+        run: RuntimeRunRegistry.Run,
+        preserveOverlayWindows: Boolean = false,
+    ) {
         if (displayedRun === run) return
-        removeOverlayWindows()
+        pendingFinalTransition = null
+        completionBallPending = false
+        if (preserveOverlayWindows) {
+            mainHandler.removeCallbacksAndMessages(hideToken)
+            overlayHost.exitCompletionBallForNewRun()
+        } else {
+            removeOverlayWindows()
+        }
         displayedRun?.completedContext = null
         displayedRun = run
+        // 新任务绑定：上个任务进垃圾桶关掉的舞台恢复显示。
+        overlayHost.clearTrashHidden()
+        // 多任务隔离=独立：新任务不共用上一任务的虚拟屏，先关旧屏再新建。
+        if (Prefs.vdTaskIsolated() && overlayHost.virtualDisplayActive) {
+            VirtualDisplayController.release(this)
+        }
         overlayHost.resetExpansion()
+        overlayHost.setTaskTiming(run.startedAtEpochMs, null)
     }
 
     private fun publishExecutionState() {
@@ -1124,6 +1282,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             allActiveRunsSilent = allActiveRunsSilent,
             targetRunUsedGuiOverlay = targetRun?.hasUsedGuiOverlay == true,
             targetRunFinalizing = targetRun?.isEnding == true,
+            // 默认胶囊模式下恒抑制流体云；仅用户显式 opt-in 后后台阶段才提升。
+            useLiveUpdate = OverlaySettingsStore.current(this).useLiveUpdate,
         )
         AgentExecutionService.updateRunStatus(
             this,
@@ -1132,16 +1292,17 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             conversationId = conversationId,
             archivedSource = archive?.first.orEmpty(),
             archivedKey = archive?.second.orEmpty(),
+            startedAtEpochMs = targetRun?.startedAtEpochMs ?: 0L,
             taskTitle = targetRun?.request?.let(::executionTaskTitle).orEmpty(),
             suppressLiveUpdate = suppressLiveUpdate,
         )
     }
 
-    /** 定时任务用任务名；其余运行用当前模型名（优先显示名，回退模型 ID）。 */
+    /** 定时任务用任务名；普通对话用本轮提问摘要；压缩与重写等内部操作没有用户任务可展示。 */
     private fun executionTaskTitle(request: AgentRuntimeWire.RunRequest): String {
-        val scheduledName = scheduledRunContext(request)?.taskName?.let(::executionTaskSummary).orEmpty()
-        if (scheduledName.isNotEmpty()) return scheduledName
-        return executionModelLabel(request.config.modelDisplayName, request.config.model)
+        scheduledRunContext(request)?.let { return executionTaskSummary(it.taskName) }
+        if (request.operation != AgentRuntimeWire.OP_CHAT) return ""
+        return executionTaskSummary(request.prompt)
     }
 
     private fun isSilentScheduledRun(request: AgentRuntimeWire.RunRequest): Boolean =
@@ -1155,7 +1316,6 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
             ?.let(ScheduledTaskRunContext::fromAdapterPayload)
     }
 
-    @SuppressLint("WakelockTimeout")
     private fun setKeepScreenOn(enabled: Boolean) {
         keepScreenOnState.value = enabled
         overlayHost.setKeepScreenOn(enabled)
@@ -1167,7 +1327,8 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
                     ?.apply { setReferenceCounted(false) }
             }.getOrNull()?.also { screenWakeLock = it }
             if (wakeLock != null && !wakeLock.isHeld) {
-                runCatching { wakeLock.acquire() }
+                // 有界获取：任务状态异常卡住时也不会无限常亮；正常结束由 updateKeepScreenOn 释放。
+                runCatching { wakeLock.acquire(KEEP_SCREEN_ON_MAX_MS) }
             }
         } else {
             screenWakeLock?.let { wakeLock ->
@@ -1176,7 +1337,16 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         }
     }
 
-    private fun openEtaFromResult(run: RuntimeRunRegistry.Run?) {
+    /** 任务对应的可打开对话：本机对话 id，或外部入口归档对话的来源+键。 */
+    private data class ResultConversationTarget(
+        val conversationId: String? = null,
+        val archiveSource: String? = null,
+        val archiveKey: String? = null,
+    ) {
+        val hasTarget: Boolean get() = conversationId != null || archiveKey != null
+    }
+
+    private fun resultConversationTarget(run: RuntimeRunRegistry.Run?): ResultConversationTarget {
         val handoff = run?.request?.handoff
         val conversationId = handoff
             ?.takeIf { it.source == AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
@@ -1185,23 +1355,32 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         val archive = handoff
             ?.takeIf { it.source != AgentRuntimeWire.AGENT_UI_HANDOFF_SOURCE }
             ?.let { item -> AgentExternalArchivePayload.from(item.payload)?.conversationKey?.let { item.source to it } }
-        val intent = Intent(this, MainActivity::class.java)
+        return ResultConversationTarget(conversationId, archive?.first, archive?.second)
+    }
+
+    private fun openConversationIntent(target: ResultConversationTarget): Intent =
+        Intent(this, MainActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .apply {
                 when {
-                    conversationId != null -> {
+                    target.conversationId != null -> {
                         action = MainActivity.ACTION_OPEN_CONVERSATION_ID
-                        putExtra(MainActivity.EXTRA_CONVERSATION_ID, conversationId)
+                        putExtra(MainActivity.EXTRA_CONVERSATION_ID, target.conversationId)
                     }
-                    archive != null -> {
+                    target.archiveSource != null && target.archiveKey != null -> {
                         action = MainActivity.ACTION_OPEN_ARCHIVED_CONVERSATION
-                        putExtra(MainActivity.EXTRA_HANDOFF_SOURCE, archive.first)
-                        putExtra(MainActivity.EXTRA_CONVERSATION_KEY, archive.second)
+                        putExtra(MainActivity.EXTRA_HANDOFF_SOURCE, target.archiveSource)
+                        putExtra(MainActivity.EXTRA_CONVERSATION_KEY, target.archiveKey)
                     }
                 }
             }
+
+    private fun openEtaFromResult(run: RuntimeRunRegistry.Run?) {
+        val intent = openConversationIntent(resultConversationTarget(run))
         val options = ActivityOptions.makeBasic().apply {
-            pendingIntentBackgroundActivityStartMode = conversationHandoffStartMode()
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pendingIntentBackgroundActivityStartMode = conversationHandoffStartMode()
+            }
         }
         val launched = runCatching {
             PendingIntent.getActivity(
@@ -1216,6 +1395,77 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
         dismissResult(run)
     }
 
+    /**
+     * 胶囊/舞台「回到对话」：复用结果卡的打开对话路由（本机对话 id 或外部
+     * 归档来源+键定位当前会话；无目标时打开 Next 主页），任务继续运行，
+     * 不走 dismissResult 收尾。
+     */
+    private fun returnToConversationFromCapsule(run: RuntimeRunRegistry.Run?) {
+        val intent = openConversationIntent(resultConversationTarget(run))
+        val options = ActivityOptions.makeBasic().apply {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                pendingIntentBackgroundActivityStartMode = conversationHandoffStartMode()
+            }
+        }
+        val launched = runCatching {
+            PendingIntent.getActivity(
+                this, RESULT_OPEN_REQUEST_CODE, intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            ).send(this, 0, null, null, null, null, options.toBundle())
+        }
+        if (launched.isFailure) {
+            AndroidAgentLogger.warn("Agent runtime return to conversation failed: type=${launched.exceptionOrNull()?.safeLogType()}")
+        }
+    }
+
+    /**
+     * 「完成后回到 Next」的完成通知：与打开对话同时发出，点按同样打开对应
+     * 对话。任务标题可能含隐私，锁屏只显示脱敏的公开版本；通知权限未授予
+     * 时系统静默不展示，不在此索要权限。
+     */
+    private fun postCompletionNotification(run: RuntimeRunRegistry.Run) {
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    COMPLETION_CHANNEL,
+                    getString(R.string.execution_completion_channel),
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ),
+            )
+            val target = resultConversationTarget(run)
+            val open = PendingIntent.getActivity(
+                this,
+                RESULT_OPEN_REQUEST_CODE,
+                openConversationIntent(target),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val title = executionTaskTitle(run.request)
+                .ifBlank { getString(R.string.execution_completion_title) }
+            val text = getString(R.string.execution_completion_text)
+            val publicVersion = NotificationCompat.Builder(this, COMPLETION_CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(getString(R.string.execution_completion_title))
+                .setContentText(text)
+                .build()
+            val notification = NotificationCompat.Builder(this, COMPLETION_CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+                .setPublicVersion(publicVersion)
+                .build()
+            manager.notify(
+                COMPLETION_NOTIFICATION_ID_BASE + (run.runId.hashCode() and 0x3FFF),
+                notification,
+            )
+        }.onFailure { throwable ->
+            AndroidAgentLogger.warn("Agent runtime completion notification failed: type=${throwable.safeLogType()}")
+        }
+    }
+
     private fun dismissResult(run: RuntimeRunRegistry.Run?) {
         if (run != null && displayedRun === run && lastGuiOwnerRunId == run.runId &&
             guiControl.state.value.ownerRunId == null && !guiControl.state.value.userPaused) dismissAndStop()
@@ -1223,48 +1473,199 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
 
     private fun enterFinalState(finalState: AgentOverlayState) {
         overlayHost.overlayState = finalState
-
         val run = displayedRun
-        if (AgentOverlayVisibilityPolicy.shouldShowResultCard(
-                hasExecutedForegroundTool = run?.hasExecutedForegroundTool == true,
-                handoffSource = run?.request?.handoff?.source,
-                etaUiInForeground = MainActivity.isInForeground,
+        if (run != null && Prefs.isEnabled(Prefs.Keys.VD_LOCKSCREEN_CONTINUE)) {
+            postCompletionNotification(run)
+        }
+        // 停留时长 >0/常驻且虚拟屏还在：不收完成小球、不挂结果卡拆窗，
+        // 舞台按设定停留，到期自动关（手动停止可提前关）。
+        if (runs.all().isEmpty() && !guiControl.state.value.userPaused &&
+            overlayHost.virtualDisplayActive &&
+            Prefs.virtualDisplayKeepMinutes() != 0
+        ) {
+            if (!VirtualDisplayController.hasPendingRetention()) {
+                VirtualDisplayController.onSessionEnded(this)
+            }
+            dismissAndStop()
+            return
+        }
+        overlayHost.setTaskTiming(run?.startedAtEpochMs, System.currentTimeMillis())
+
+        // 成功完成且胶囊在场（胶囊/虚拟屏舞台/贴边耳/闲置小球）：收成右上角
+        // 完成小球，绿勾徽标、停呼吸；点按回对话并消失，10 秒无操作淡出消失，
+        // 不再自动跳回对话或挂结果卡。胶囊不在场时走下方原收尾（回对话/结果卡）。
+        if (CapsuleCompletionPolicy.shouldEnterCompletionBall(
+                phase = finalState.phase,
+                capsuleVisible = overlayHost.isCapsuleVisible,
             )
         ) {
-            // 先挂出半屏结果卡片再发布执行态，确保 isResultCardVisible 紧接胶囊退场，不露出灵动岛空窗
-            overlayHost.resetExpansion()
-            removeAmbientWindows()
-            if (overlayHost.showResultCard()) {
-                publishExecutionState()
-                mainHandler.removeCallbacksAndMessages(hideToken)
+            val finishTransition = {
+                pendingFinalTransition = null
+                completionBallPending = false
+                if (!destroyed) dismissAndStop()
+            }
+            // 停留 0 秒：完成后立即消失，不进完成小球、不闪一下。
+            if (OverlaySettingsStore.current(this).completionBallDwellSeconds == 0) {
+                pendingFinalTransition = finishTransition
+                finishTransition()
+                return
+            }
+            pendingFinalTransition = finishTransition
+            completionBallPending = true
+            overlayHost.enterCompletionBall()
+            scheduleCompletionBallDismissal()
+            return
+        }
+
+        val showResultCard = AgentOverlayVisibilityPolicy.shouldShowResultCard(
+            hasExecutedForegroundTool = run?.hasExecutedForegroundTool == true,
+            handoffSource = run?.request?.handoff?.source,
+            etaUiInForeground = MainActivity.isInForeground,
+        )
+        // 「完成后回到 Next」：成功结束且不在 Next 前台时，停留/淡出后打开
+        // 对应对话并发完成通知，代替结果卡；关闭该设置或失败/停止时走原路径。
+        val returnToConversation = run != null &&
+            AgentOverlayVisibilityPolicy.shouldReturnToConversationWhenDone(
+                returnWhenDone = OverlaySettingsStore.current(this).returnWhenDone,
+                finishedSuccessfully = finalState.phase == AgentOverlayPhase.FINISHED,
+                etaUiInForeground = MainActivity.isInForeground,
+                hasConversationTarget = resultConversationTarget(run).hasTarget,
+                scheduledRun = scheduledRunContext(run.request) != null,
+            )
+        val finishTransition = {
+            pendingFinalTransition = null
+            if (destroyed) {
+                Unit
+            } else if (returnToConversation && run != null) {
+                overlayHost.resetExpansion()
+                removeAmbientWindows()
+                postCompletionNotification(run)
+                openEtaFromResult(run)
+                // 打开失败时通知仍可点按进入；无论成败都收尾，不留完成胶囊。
+                if (displayedRun === run) dismissAndStop()
+            } else if (showResultCard) {
+                overlayHost.resetExpansion()
+                removeAmbientWindows()
+                if (overlayHost.showResultCard()) {
+                    publishExecutionState()
+                } else {
+                    dismissAndStop()
+                }
             } else {
                 dismissAndStop()
             }
-        } else {
-            dismissAndStop()
         }
+
+        if (!overlayHost.isCapsuleVisible) {
+            // 胶囊本就未显示（如在 Eta 前台被抑制）时不强行弹出完成态，保持原收尾路径。
+            finishTransition()
+            return
+        }
+        // 失败态先停留约 1.8 秒（计时停表、胶囊展开收起为失败胶囊），
+        // 再 750ms 淡出+轻微缩放/上移，最后才挂结果卡或拆窗，不再瞬间消失。
+        overlayHost.resetExpansion()
+        pendingFinalTransition = finishTransition
+        mainHandler.postDelayed(
+            {
+                if (pendingFinalTransition !== finishTransition) return@postDelayed
+                overlayHost.beginCapsuleFadeOut()
+                mainHandler.postDelayed(
+                    {
+                        if (pendingFinalTransition === finishTransition) finishTransition()
+                    },
+                    hideToken,
+                    CapsuleTimingPolicy.COMPLETION_FADE_MS,
+                )
+            },
+            hideToken,
+            CapsuleTimingPolicy.COMPLETION_DWELL_MS,
+        )
+    }
+
+    /**
+     * 完成小球消失计时：停留 10 秒后 750ms 淡出再收尾；拖动/长按操作后
+     * 重新调用即从该时刻重新计 10 秒，点按/新任务则取消全部计时回调。
+     */
+    private fun scheduleCompletionBallDismissal() {
+        val transition = pendingFinalTransition ?: return
+        mainHandler.removeCallbacksAndMessages(hideToken)
+        // 运行时读设置停留秒数；0 秒立即消失（拖动重置时改成 0 同样生效）。
+        val dwellSeconds = OverlaySettingsStore.current(this).completionBallDwellSeconds
+        if (dwellSeconds == 0) {
+            transition()
+            return
+        }
+        mainHandler.postDelayed(
+            {
+                if (pendingFinalTransition !== transition) return@postDelayed
+                overlayHost.beginCapsuleFadeOut()
+                mainHandler.postDelayed(
+                    {
+                        if (pendingFinalTransition === transition) transition()
+                    },
+                    hideToken,
+                    CapsuleTimingPolicy.COMPLETION_FADE_MS,
+                )
+            },
+            hideToken,
+            CapsuleCompletionPolicy.dwellMs(AgentOverlayPhase.FINISHED, dwellSeconds),
+        )
     }
 
     private fun removeAmbientWindows() {
         overlayHost.removeAmbientWindows()
     }
 
-    private fun dismissAndStop() {
-        // stopSelf 不会销毁仍被客户端绑定的服务；窗口关闭后不再保留完整请求与结果历史。
-        displayedRun?.completedContext = null
-        displayedRun = null
-        removeOverlayWindows()
-        if (runs.all().isEmpty() && !guiControl.state.value.userPaused) {
-            if (!guiOwnedOutsideRuntime()) VirtualDisplayController.release(this)
-            stopSelf()
+    /** 保留期间改停留时长：无任务时立即按新值重排/关闭/恢复保留舞台。 */
+    private fun applyRetentionSettingChange() {
+        if (destroyed || runs.all().isNotEmpty() || guiControl.state.value.userPaused) return
+        if (!overlayHost.virtualDisplayActive) return
+        if (VirtualDisplayController.hasPendingRetention()) {
+            VirtualDisplayController.applyKeepMinutesSetting(this)
         } else {
-            publishExecutionState()
+            VirtualDisplayController.onSessionEnded(this)
+        }
+        if (VirtualDisplayController.hasPendingRetention()) {
+            if (!retainedStageVisible && displayedRun == null) dismissAndStop()
+        } else if (retainedStageVisible) {
+            retainedStageVisible = false
+            dismissAndStop()
         }
     }
 
-    /** 手机操作权在本服务之外的运行手中（Eta MCP 服务的外部会话）时，虚拟屏归它使用，不能随本服务回收。 */
-    private fun guiOwnedOutsideRuntime(): Boolean =
-        guiControl.state.value.ownerRunId?.let { runs.get(it) == null } == true
+    private fun dismissAndStop() {
+        pendingFinalTransition = null
+        completionBallPending = false
+        // stopSelf 不会销毁仍被客户端绑定的服务；窗口关闭后不再保留完整请求与结果历史。
+        displayedRun?.completedContext = null
+        displayedRun = null
+        if (runs.all().isEmpty() && !guiControl.state.value.userPaused) {
+            if (!VirtualDisplayController.hasPendingRetention() &&
+                overlayHost.virtualDisplayActive
+            ) {
+                VirtualDisplayController.onSessionEnded(this)
+            }
+            if (VirtualDisplayController.hasPendingRetention() &&
+                overlayHost.virtualDisplayActive
+            ) {
+                // 停留期内舞台保持可见（此前只保留后台虚拟屏、窗口照常拆掉，
+                // 用户看不到停留效果）；到期快照变非活跃时再拆窗停服务。
+                retainedStageVisible = true
+                overlayHost.showRetainedStage()
+                publishExecutionState()
+                return
+            }
+            retainedStageVisible = false
+            removeOverlayWindows()
+            stopSelf()
+        } else {
+            removeOverlayWindows()
+            // 完成淡出/结果卡关闭后，还有并发任务在跑则接力展示其胶囊
+            // （胶囊模式），不留空窗也不回弹流体云。
+            syncCapsuleVisibility()
+            publishExecutionState()
+        }
+    }
 
     private fun removeOverlayWindows() {
         mainHandler.removeCallbacksAndMessages(hideToken)
@@ -1307,11 +1708,14 @@ internal class AgentRuntimeService : Service(), LifecycleOwner, SavedStateRegist
 
         private const val ACTION_KEEP_ALIVE = "io.github.mangi.eta.agent.runtime.KEEP_ALIVE"
         private const val WAKE_LOCK_TAG = "Eta:AgentRun"
+        private const val KEEP_SCREEN_ON_MAX_MS = 2L * 60L * 60L * 1_000L
         private const val LEGACY_STOPPED_ERROR = "已停止"
         private const val SYNTHETIC_STOPPED_ERROR = "eta_status:stopped"
         private const val HIDE_DELAY_MS = 2_500L
         private const val RESULT_REVIEW_DELAY_MS = 120_000L
         private const val RESULT_OPEN_REQUEST_CODE = 1108
+        private const val COMPLETION_CHANNEL = "eta_task_completion"
+        private const val COMPLETION_NOTIFICATION_ID_BASE = 12000
         private const val MAX_ARCHIVED_USER_IMAGE_PREVIEWS = 4
     }
 

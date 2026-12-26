@@ -16,6 +16,8 @@ internal data class McpServerHostSettings(
     val tiers: Set<McpExposureTier> = McpExposureTier.defaults,
     val allowRoot: Boolean = false,
     val confirmSensitive: Boolean = true,
+    val fileTransferEnabled: Boolean = false,
+    val apkInstallEnabled: Boolean = false,
 ) {
     companion object {
         const val DEFAULT_PORT = 8790
@@ -24,14 +26,16 @@ internal data class McpServerHostSettings(
 
 /** 服务配置保存在 App 私有偏好；访问令牌复用 MCP 凭据的 Keystore 加密存储。 */
 internal object McpServerHostSettingsRepository {
-    private const val PREFS = "eta_mcp_server"
+    private const val PREFS = "next_mcp_server"
     private const val KEY_ENABLED = "enabled"
     private const val KEY_LAN = "lan_enabled"
     private const val KEY_PORT = "port"
     private const val KEY_TIERS = "tiers"
     private const val KEY_ALLOW_ROOT = "allow_root"
     private const val KEY_CONFIRM = "confirm_sensitive"
-    private const val TOKEN_ID = "__eta_mcp_server_host__"
+    private const val KEY_FILE_TRANSFER = "file_transfer_enabled"
+    private const val KEY_APK_INSTALL = "apk_install_enabled"
+    private const val TOKEN_ID = "__next_mcp_server_host__"
     private const val TOKEN_BYTES = 32
 
     private val state = MutableStateFlow(McpServerHostSettings())
@@ -61,6 +65,8 @@ internal object McpServerHostSettingsRepository {
                 .putStringSet(KEY_TIERS, next.tiers.mapTo(mutableSetOf()) { it.wireValue })
                 .putBoolean(KEY_ALLOW_ROOT, next.allowRoot)
                 .putBoolean(KEY_CONFIRM, next.confirmSensitive)
+                .putBoolean(KEY_FILE_TRANSFER, next.fileTransferEnabled)
+                .putBoolean(KEY_APK_INSTALL, next.apkInstallEnabled)
                 .apply()
             state.value = next
             return next
@@ -90,7 +96,7 @@ internal object McpServerHostSettingsRepository {
 
     private fun newToken(): String {
         val bytes = ByteArray(TOKEN_BYTES).also(SecureRandom()::nextBytes)
-        return "eta_" + Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+        return "next_" + Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
     private fun read(prefs: SharedPreferences): McpServerHostSettings {
@@ -105,6 +111,8 @@ internal object McpServerHostSettingsRepository {
             tiers = tiers,
             allowRoot = prefs.getBoolean(KEY_ALLOW_ROOT, defaults.allowRoot),
             confirmSensitive = prefs.getBoolean(KEY_CONFIRM, defaults.confirmSensitive),
+            fileTransferEnabled = prefs.getBoolean(KEY_FILE_TRANSFER, defaults.fileTransferEnabled),
+            apkInstallEnabled = prefs.getBoolean(KEY_APK_INSTALL, defaults.apkInstallEnabled),
         )
     }
 }

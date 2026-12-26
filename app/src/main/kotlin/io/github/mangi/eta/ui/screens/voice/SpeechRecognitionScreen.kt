@@ -23,12 +23,12 @@ import io.github.mangi.eta.ui.components.SpeechLifecycle
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberSpeechPermission
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.BasicComponentDefaults
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import io.github.mangi.eta.ui.components.coui.GlassDropdownPreference
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -62,6 +62,7 @@ internal fun SpeechRecognitionScreen(onBack: () -> Unit, onOpenOss: () -> Unit) 
             SpeechGroupCard {
                 SwitchPreference(
                     title = stringResource(R.string.speech_recognition_enabled),
+                    summary = "说话转文字输入",
                     checked = settings.recognitionEnabled,
                     onCheckedChange = { store.edit(settings.copy(recognitionEnabled = it)) },
                 )

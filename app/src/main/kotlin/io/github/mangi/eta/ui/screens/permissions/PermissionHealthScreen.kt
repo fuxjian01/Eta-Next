@@ -1,6 +1,5 @@
 package io.github.mangi.eta.ui.screens.permissions
 
-import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -10,14 +9,13 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.color
 import io.github.mangi.eta.ui.components.label
-import io.github.mangi.eta.ui.model.PermissionGroupUi
 import io.github.mangi.eta.ui.model.PermissionHealthAction
 import io.github.mangi.eta.ui.model.PermissionHealthItemUi
 import io.github.mangi.eta.ui.model.PermissionHealthUiState
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.Card
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.preference.ArrowPreference
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -31,23 +29,18 @@ fun PermissionHealthScreen(
         onBack = { onAction(PermissionHealthAction.NavigateBack) },
         modifier = modifier,
     ) {
-        PermissionGroupUi.entries.forEach { group ->
-            val groupItems = state.items.filter { it.group == group }
-            if (groupItems.isNotEmpty()) {
-                item(key = "group_${group.name}") {
-                    SmallTitle(stringResource(group.titleRes()))
-                    Card(
-                        modifier = Modifier
-                            .padding(horizontal = 12.dp)
-                            .padding(bottom = 12.dp),
-                    ) {
-                        groupItems.forEach { item ->
-                            PermissionItemRow(
-                                item = item,
-                                onActionClick = { onAction(PermissionHealthAction.OpenItemAction(item.id)) },
-                            )
-                        }
-                    }
+        item(key = "card") {
+            SmallTitle(stringResource(R.string.ui_permissions_and_status_35f368))
+            Card(
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 12.dp),
+            ) {
+                state.items.forEach { item ->
+                    PermissionItemRow(
+                        item = item,
+                        onActionClick = { onAction(PermissionHealthAction.OpenItemAction(item.id)) },
+                    )
                 }
             }
         }
@@ -63,6 +56,8 @@ private fun PermissionItemRow(
         title = item.title,
         summary = item.summary.takeIf { it.isNotBlank() },
         endActions = {
+            // 只展示权限状态，不再放设置按键（用户反馈不协调）；
+            // 跳转入口保留整行点按。
             Text(
                 text = item.status.label(),
                 fontSize = MiuixTheme.textStyles.body2.fontSize,
@@ -71,11 +66,4 @@ private fun PermissionItemRow(
         },
         onClick = onActionClick,
     )
-}
-
-@StringRes
-private fun PermissionGroupUi.titleRes(): Int = when (this) {
-    PermissionGroupUi.Core -> R.string.permissions_group_core
-    PermissionGroupUi.Data -> R.string.permissions_group_data
-    PermissionGroupUi.Advanced -> R.string.permissions_group_advanced
 }

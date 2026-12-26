@@ -12,7 +12,8 @@ data class AgentMemoryUiState(
     val savedContent: String = "",
     val draftBytes: Int = 0,
     val maxBytes: Int = AgentMemoryStore.MAX_FILE_BYTES,
-    val coreBudgetChars: Int = 8_000,
+    val coreBudgetChars: Int = 900,
+    val injectBudgetChars: Int = 900,
     val notice: String? = null,
 ) {
     val hasUnsavedChanges: Boolean get() = draft != savedContent

@@ -8,19 +8,19 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.mcp.server.EtaMcpServerHost
+import io.github.mangi.eta.agent.mcp.server.NextMcpServerHost
 import io.github.mangi.eta.ui.components.ListEmptyState
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.screens.scheduled.ScheduledTaskUiFormatting
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
+import io.github.mangi.eta.ui.components.coui.BasicComponent
+import io.github.mangi.eta.ui.components.coui.Card
 
 /** 调用记录只在内存中保留，页面只展示最近 24 小时。 */
 internal const val MCP_CALLS_WINDOW_MS = 24L * 60 * 60 * 1000
 
 @Composable
 internal fun McpServerCallsScreen(onBack: () -> Unit) {
-    val calls by EtaMcpServerHost.recentCalls.collectAsStateWithLifecycle()
+    val calls by NextMcpServerHost.recentCalls.collectAsStateWithLifecycle()
     val now = System.currentTimeMillis()
     val visible = calls.filter { it.atEpochMs >= now - MCP_CALLS_WINDOW_MS }
     val okLabel = stringResource(R.string.mcp_host_call_ok)
@@ -32,7 +32,7 @@ internal fun McpServerCallsScreen(onBack: () -> Unit) {
         item(key = "calls") {
             Card(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp)
+                    .padding(horizontal = 16.dp)
                     .padding(top = 8.dp, bottom = 12.dp),
             ) {
                 if (visible.isEmpty()) {

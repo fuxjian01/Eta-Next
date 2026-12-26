@@ -1,46 +1,33 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
-import io.github.mangi.eta.agent.model.AgentAssistantBlock
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentMessageTransforms
-import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.AgentUserContentPart
-import io.github.mangi.eta.agent.model.ProviderReplayState
+import org.json.JSONArray
+import org.json.JSONObject
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.EndpointKind
+import io.github.mangi.eta.agent.model.provider.CustomBodyFilter
 import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderReasoning
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.RequestBodyMerge
-import org.json.JSONArray
-import org.json.JSONObject
 
 internal object ResponsesRequestBuilder {
     private const val DEFAULT_PROMPT_CACHE_KEY_MAX_LENGTH = 64
 
     fun build(
         config: AgentModelClient.ModelConfig,
-        messages: List<AgentMessage>,
-        tools: List<AgentToolDefinition> = emptyList(),
+        messages: JSONArray,
+        tools: JSONArray,
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
         sessionId: String = "",
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject {
         val compat = ProtocolCompat.openAiResponses(config)
-        val targetOrigin = ProtocolCompat.replayOrigin(EndpointKind.RESPONSES, config)
-        val normalized = AgentMessageTransforms.prepareForProvider(
-            messages = messages,
-            targetOrigin = targetOrigin,
-            supportsImages = config.supportsImageInput,
-            toolResultImages = toolResultImages,
-        )
-        val input = buildInput(normalized)
-        val responseTools = buildTools(tools, config.usesHostedWebSearch)
-        val instructions = OpenAiRequestMessages.responsesInstructions(normalized)
+        val input = buildInput(messages, toolResultImages)
+        val responseTools = buildTools(tools, config.usesHostedWebSearch, config.usesHostedImageGeneration)
+        val instructions = OpenAiRequestMessages.responsesInstructions(messages)
             .ifBlank { config.systemPrompt }
         val request = JSONObject()
         mergeExtraBody(request, config.extraBodyJson)
-        RequestBodyMerge.mergeCustomBody(request, config.customBody)
+        RequestBodyMerge.mergeCustomBody(request, CustomBodyFilter.sanitize(config.customBody))
 
         // 这些字段决定协议正确性、隐私边界和 Eta 本轮行为，必须由运行时最终写入。
         if (purpose == ProviderRequestPurpose.COMPACTION) {
@@ -116,36 +103,54 @@ internal object ResponsesRequestBuilder {
         request.put("include", include)
     }
 
-    private fun buildInput(messages: List<AgentMessage>): JSONArray = JSONArray().also { input ->
-        for (message in messages) {
-            when (message) {
-                is AgentMessage.System -> Unit
-                is AgentMessage.User -> input.put(
+    private fun buildInput(
+        messages: JSONArray,
+        toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
+    ): JSONArray = JSONArray().also { input ->
+        for (index in 0 until messages.length()) {
+            val message = messages.optJSONObject(index) ?: continue
+            ResponsesEphemeralState.outputItems(message)?.let { items ->
+                for (itemIndex in 0 until items.length()) input.put(deepCopy(items.opt(itemIndex)))
+                continue
+            }
+            when (message.optString("role")) {
+                "tool" -> input.put(
+                    JSONObject()
+                        .put("type", "function_call_output")
+                        .put("call_id", message.optString("tool_call_id"))
+                        .put("output", convertToolResultOutput(message, toolResultImages)),
+                )
+                "assistant" -> appendAssistantInput(input, message)
+                "system", "developer" -> Unit
+                else -> input.put(
                     JSONObject()
                         .put("type", "message")
                         .put("role", "user")
-                        .put("content", convertUserContent(message)),
-                )
-                is AgentMessage.Assistant -> {
-                    val replay = message.replayState as? ProviderReplayState.OpenAiResponses
-                    if (replay != null) {
-                        replay.outputItemsJson.forEach { raw -> input.put(JSONObject(raw)) }
-                    } else {
-                        appendAssistantInput(input, message)
-                    }
-                }
-                is AgentMessage.ToolResult -> input.put(
-                    JSONObject()
-                        .put("type", "function_call_output")
-                        .put("call_id", message.toolCallId)
-                        .put("output", convertToolResultOutput(message)),
+                        .put("content", convertUserContent(message.opt("content"))),
                 )
             }
         }
     }
 
-    private fun appendAssistantInput(input: JSONArray, message: AgentMessage.Assistant) {
-        val content = message.textContent
+    private fun convertToolResultOutput(
+        message: JSONObject,
+        toolResultImages: Map<String, List<AgentModelClient.ModelImage>>,
+    ): Any {
+        val images = toolResultImages[message.optString("tool_call_id")].orEmpty()
+        if (images.isEmpty()) return message.optString("content")
+        return JSONArray().also { output ->
+            val text = message.optString("content").ifBlank { "(see attached image)" }
+            output.put(JSONObject().put("type", "input_text").put("text", text))
+            images.forEach { image ->
+                if (image.reference.isNotBlank()) {
+                    output.put(JSONObject().put("type", "input_image").put("image_url", image.reference))
+                }
+            }
+        }
+    }
+
+    private fun appendAssistantInput(input: JSONArray, message: JSONObject) {
+        val content = message.optString("content")
         if (content.isNotBlank() && content != "null") {
             input.put(
                 JSONObject()
@@ -154,69 +159,73 @@ internal object ResponsesRequestBuilder {
                     .put("content", content),
             )
         }
-        val calls = message.blocks.filterIsInstance<AgentAssistantBlock.ToolCall>()
-        calls.forEachIndexed { index, call ->
+        val calls = message.optJSONArray("tool_calls") ?: return
+        for (index in 0 until calls.length()) {
+            val call = calls.optJSONObject(index) ?: continue
+            val function = call.optJSONObject("function") ?: continue
             input.put(
                 JSONObject()
                     .put("type", "function_call")
-                    .put("call_id", call.id.ifBlank { "tool_call_$index" })
-                    .put("name", call.name)
-                    .put("arguments", call.argumentsJson.ifBlank { "{}" }),
+                    .put("call_id", call.optString("id").ifBlank { "tool_call_$index" })
+                    .put("name", function.optString("name"))
+                    .put("arguments", function.optString("arguments").ifBlank { "{}" }),
             )
         }
     }
 
-    private fun convertUserContent(message: AgentMessage.User): Any {
-        if (!message.usesStructuredWireContent) return message.plainText()
+    private fun convertUserContent(raw: Any?): Any {
+        if (raw is String) return raw
+        val source = raw as? JSONArray ?: return ""
         return JSONArray().also { content ->
-            for (part in message.parts) {
-                when (part) {
-                    is AgentUserContentPart.Text -> content.put(
-                        JSONObject().put("type", "input_text").put("text", part.text),
+            for (index in 0 until source.length()) {
+                val part = source.optJSONObject(index) ?: continue
+                when (part.optString("type")) {
+                    "text", "input_text" -> content.put(
+                        JSONObject().put("type", "input_text").put("text", part.optString("text")),
                     )
-                    is AgentUserContentPart.Image ->
-                        if (part.reference.isNotBlank()) {
-                            content.put(JSONObject().put("type", "input_image").put("image_url", part.reference))
+                    "image_url", "input_image" -> {
+                        val url = part.optJSONObject("image_url")?.optString("url")
+                            ?: part.optString("image_url")
+                        if (url.isNotBlank()) {
+                            content.put(JSONObject().put("type", "input_image").put("image_url", url))
                         }
+                    }
                 }
             }
         }
     }
 
-    private fun convertToolResultOutput(message: AgentMessage.ToolResult): Any {
-        if (message.images.isEmpty()) return message.content
-        return JSONArray().also { output ->
-            val text = message.content.ifBlank { "(see attached image)" }
-            output.put(JSONObject().put("type", "input_text").put("text", text))
-            message.images.forEach { image ->
-                if (image.reference.isNotBlank()) {
-                    output.put(JSONObject().put("type", "input_image").put("image_url", image.reference))
-                }
+    private fun buildTools(tools: JSONArray, hostedWebSearchEnabled: Boolean, hostedImageGenerationEnabled: Boolean = false): JSONArray =
+        JSONArray().also { result ->
+            for (index in 0 until tools.length()) {
+                val function = tools.optJSONObject(index)?.optJSONObject("function") ?: continue
+                if (hostedWebSearchEnabled && function.optString("name") == "web_search") continue
+                if (hostedImageGenerationEnabled && function.optString("name") == "generate_image") continue
+                result.put(
+                    JSONObject()
+                        .put("type", "function")
+                        .put("name", function.optString("name"))
+                        .put("description", function.optString("description"))
+                        .put("parameters", OpenAiToolSchema.normalize(function.optJSONObject("parameters") ?: JSONObject()))
+                        .put("strict", false),
+                )
+            }
+            if (hostedWebSearchEnabled) result.put(JSONObject().put("type", "web_search"))
+            if (hostedImageGenerationEnabled) {
+                result.put(JSONObject().put("type", "image_generation"))
             }
         }
-    }
-
-    private fun buildTools(
-        tools: List<AgentToolDefinition>,
-        hostedWebSearchEnabled: Boolean,
-    ): JSONArray = JSONArray().also { result ->
-        for (tool in tools) {
-            if (hostedWebSearchEnabled && tool.name == "web_search") continue
-            result.put(
-                JSONObject()
-                    .put("type", "function")
-                    .put("name", tool.name)
-                    .put("description", tool.description)
-                    .put("parameters", OpenAiToolSchema.normalize(tool.parametersObject()))
-                    .put("strict", false),
-            )
-        }
-        if (hostedWebSearchEnabled) result.put(JSONObject().put("type", "web_search"))
-    }
 
     private fun mergeExtraBody(request: JSONObject, extraBodyJson: String) {
         if (extraBodyJson.isBlank()) return
         val extra = JSONObject(extraBodyJson)
         extra.keys().forEach { key -> request.put(key, extra.get(key)) }
+    }
+
+    private fun deepCopy(value: Any?): Any = when (value) {
+        is JSONObject -> JSONObject(value.toString())
+        is JSONArray -> JSONArray(value.toString())
+        null -> JSONObject.NULL
+        else -> JSONObject.wrap(value) ?: JSONObject.NULL
     }
 }

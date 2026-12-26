@@ -35,6 +35,8 @@ internal object ConversationMarkdownExporter {
         val toolStatusSuccess: String,
         val toolStatusFailed: String,
         val toolStatusUnknown: String,
+        val toolStatusSkipped: String =
+            AppStrings.get(R.string.tool_detail_status_skipped, "已跳过"),
         val noticeStopped: String,
         val noticeEmptyResult: String,
         val noticeModelRetry: String,
@@ -47,6 +49,7 @@ internal object ConversationMarkdownExporter {
             ToolActivityStatusUi.Success -> toolStatusSuccess
             ToolActivityStatusUi.Failed -> toolStatusFailed
             ToolActivityStatusUi.Unknown -> toolStatusUnknown
+            ToolActivityStatusUi.Skipped -> toolStatusSkipped
         }
 
         fun notice(code: SystemNoticeCode): String = when (code) {
@@ -111,9 +114,13 @@ internal object ConversationMarkdownExporter {
         is ThinkingMessageUi -> content.takeIf { it.isNotBlank() }
             ?.let { "<details>\n<summary>${labels.thinking}</summary>\n\n$it\n\n</details>" }
 
-        is ToolActivityMessageUi -> buildList {
+        is ToolActivityMessageUi -> exportWidget(labels) ?: buildList {
             add(labels.toolLineFormat.format(toolName, labels.toolStatus(status)))
-            command?.takeIf { it.isNotBlank() }?.let { raw ->
+            // 交互图示的 command 是快照 JSON，失败时也不把整段代码导出刷屏。
+            command?.takeIf {
+                it.isNotBlank() &&
+                    toolName != io.github.mangi.eta.agent.widget.InlineWidget.TOOL_NAME
+            }?.let { raw ->
                 val formatted = io.github.mangi.eta.agent.terminal.files.FileActivityPayload
                     .decode(raw)?.toMarkdownBlock()
                     ?: raw
@@ -134,6 +141,24 @@ internal object ConversationMarkdownExporter {
         }.toBlockquote()
 
         else -> null
+    }
+
+    /** 交互图示导出为标题与完整 HTML 片段；围栏比片段里最长的反引号串更长，不会被提前截断。 */
+    private fun ToolActivityMessageUi.exportWidget(labels: Labels): String? {
+        if (toolName != io.github.mangi.eta.agent.widget.InlineWidget.TOOL_NAME ||
+            status != ToolActivityStatusUi.Success
+        ) {
+            return null
+        }
+        val widget = io.github.mangi.eta.agent.widget.InlineWidgetSnapshot.decode(command)
+            ?: return null
+        val longestTicks = Regex("`+").findAll(widget.code).maxOfOrNull { it.value.length } ?: 0
+        val fence = "`".repeat(maxOf(3, longestTicks + 1))
+        val header = listOf(
+            labels.toolLineFormat.format(toolName, labels.toolStatus(status)),
+            widget.title,
+        ).toBlockquote()
+        return "$header\n\n${fence}html\n${widget.code}\n$fence"
     }
 
     private fun List<String>.toBlockquote(): String =

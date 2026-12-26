@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Looper
-import io.github.mangi.eta.data.model.QwenSpeechConfig
 import io.github.mangi.eta.data.model.SpeechCredentials
 import io.github.mangi.eta.data.model.SpeechSettings
 import io.github.mangi.eta.data.model.TtsProvider
@@ -175,13 +174,7 @@ class SpeechPlaybackTest {
         provider: TtsProvider = TtsProvider.QWEN,
     ) {
         controller.speak("stream", text, SpeechSettings(tts = provider),
-            SpeechCredentials(
-                qwenTts = "test-key",
-                geminiTts = "test-key",
-                minimaxTts = "test-key",
-                mimoTts = "test-key",
-                openaiTts = "test-key",
-            ))
+            SpeechCredentials(qwenTts = "test-key", geminiTts = "test-key", minimaxTts = "test-key", mimoTts = "test-key"))
         val deadline = System.nanoTime() + 3_000_000_000
         while (!output.closed && System.nanoTime() < deadline) {
             shadowOf(Looper.getMainLooper()).idle()
@@ -262,7 +255,7 @@ class SpeechPlaybackTest {
     }
 
     @Test fun httpProvidersUseOrderedSegmentsWithoutAttemptingWebSocketSessions() {
-        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO, TtsProvider.OPENAI_COMPATIBLE)) {
+        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO)) {
             val output = FakeOutput()
             val segments = java.util.concurrent.CopyOnWriteArrayList<String>()
             val controller = SpeechPlaybackController(context, scope,
@@ -281,40 +274,6 @@ class SpeechPlaybackTest {
                 assertTrue(output.finished)
                 assertNull(controller.state.value.error)
             } finally { controller.stop() }
-        }
-    }
-
-    @Test fun customQwenNonRealtimeModelUsesSegmentedHttpWithoutWebSocketSession() {
-        val output = FakeOutput()
-        val segments = java.util.concurrent.CopyOnWriteArrayList<String>()
-        val controller = SpeechPlaybackController(
-            context,
-            scope,
-            streamSynthesize = { _, _, _, _ -> fail("Custom non-realtime Qwen model must not start a WebSocket session") },
-            synthesize = { settings, _, text, audio ->
-                assertEquals("qwen4-tts-flash", settings.qwenTts.model)
-                segments += text
-                audio(byteArrayOf(1, 2))
-            },
-            createOutput = { output },
-        )
-        try {
-            controller.speak(
-                "custom-qwen",
-                "你好世界。",
-                SpeechSettings(tts = TtsProvider.QWEN, qwenTts = QwenSpeechConfig(model = "qwen4-tts-flash")),
-                SpeechCredentials(qwenTts = "test-key"),
-            )
-            val deadline = System.nanoTime() + 3_000_000_000
-            while (!output.closed && System.nanoTime() < deadline) {
-                shadowOf(Looper.getMainLooper()).idle()
-                Thread.sleep(1)
-            }
-            assertEquals(listOf("你好世界。"), segments)
-            assertTrue(output.finished)
-            assertNull(controller.state.value.error)
-        } finally {
-            controller.stop()
         }
     }
 
@@ -384,7 +343,7 @@ class SpeechPlaybackTest {
     }
 
     @Test fun httpProviderFailureIsNotRetriedOrSentToAnotherProvider() {
-        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO, TtsProvider.OPENAI_COMPATIBLE)) {
+        for (provider in listOf(TtsProvider.GEMINI, TtsProvider.MINIMAX, TtsProvider.MIMO)) {
             val output = FakeOutput()
             var attempts = 0
             val controller = SpeechPlaybackController(context, scope,
@@ -403,6 +362,144 @@ class SpeechPlaybackTest {
                 assertFalse(output.finished)
             } finally { controller.stop() }
         }
+    }
+
+    @Test fun queueStartsAtPressedReplyAndNewMessageDetection() {
+        val answers = listOf(
+            SpeechQueueEntry("a1", "第一条"),
+            SpeechQueueEntry("a2", "第二条旧文"),
+            SpeechQueueEntry("a3", "第三条"),
+        )
+        assertEquals(
+            listOf(SpeechQueueEntry("a2", "第二条新文"), SpeechQueueEntry("a3", "第三条")),
+            speechQueueFrom(answers, "a2", "第二条新文"),
+        )
+        assertEquals(
+            listOf(SpeechQueueEntry("unknown", "只有这条")),
+            speechQueueFrom(answers, "unknown", "只有这条"),
+        )
+        val baseline = listOf("u1", "a1", "u2", "a2")
+        assertFalse(speechQueueInterrupted(baseline, baseline))
+        // 向前加载更早历史只是头部补消息，不打断。
+        assertFalse(speechQueueInterrupted(baseline, listOf("u0", "a0") + baseline))
+        // 尾部追加新消息、或整体切到别的会话，都打断。
+        assertTrue(speechQueueInterrupted(baseline, baseline + "u3"))
+        assertTrue(speechQueueInterrupted(baseline, listOf("x1", "x2")))
+    }
+
+    private fun idleUntil(condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 3_000_000_000
+        while (!condition() && System.nanoTime() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(1)
+        }
+        assertTrue(condition())
+    }
+
+    @Test fun queuePlaysInOrderSkippingCodeOnlyReply() {
+        val output = FakeOutput()
+        var outputCount = 0
+        val submitted = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val controller = SpeechPlaybackController(context, scope,
+            streamSynthesize = null,
+            synthesize = { _, _, text, audio -> submitted += text; audio(byteArrayOf(1, 2)) },
+            createOutput = { outputCount++; output },
+        )
+        try {
+            controller.speakQueue(
+                listOf(
+                    SpeechQueueEntry("a1", "第一条。"),
+                    SpeechQueueEntry("a2", "```kotlin\ncodeOnly()\n```"),
+                    SpeechQueueEntry("a3", "第二条，见[说明](https://example.invalid/help)。"),
+                ),
+                SpeechSettings(tts = TtsProvider.QWEN),
+                SpeechCredentials(qwenTts = "test-key"),
+            )
+            idleUntil { output.closed }
+            // 代码块回复清洗后为空被跳过，链接只读文字不读网址，顺序不变。
+            assertEquals(listOf("第一条。", "第二条，见说明。"), submitted)
+            assertEquals(1, outputCount)
+            assertTrue(output.finished)
+            assertNull(controller.state.value.messageId)
+            assertFalse(controller.state.value.queueActive)
+            assertNull(controller.state.value.error)
+        } finally { controller.stop() }
+    }
+
+    @Test fun queueAdvancesStateAndStopInterruptsRemaining() {
+        val output = FakeOutput()
+        val submitted = java.util.concurrent.CopyOnWriteArrayList<String>()
+        var canceledCount = 0
+        val controller = SpeechPlaybackController(context, scope,
+            streamSynthesize = null,
+            synthesize = { _, _, text, audio ->
+                submitted += text
+                audio(byteArrayOf(1, 2))
+                if (text.contains("第二条")) {
+                    try { awaitCancellation() } finally { canceledCount++ }
+                }
+            },
+            createOutput = { output },
+        )
+        try {
+            controller.speakQueue(
+                listOf(
+                    SpeechQueueEntry("a1", "第一条。"),
+                    SpeechQueueEntry("a2", "第二条。"),
+                    SpeechQueueEntry("a3", "第三条。"),
+                ),
+                SpeechSettings(tts = TtsProvider.QWEN),
+                SpeechCredentials(qwenTts = "test-key"),
+            )
+            idleUntil {
+                controller.state.value.messageId == "a2" && !controller.state.value.loading
+            }
+            assertTrue(controller.state.value.queueActive)
+            assertEquals(2, controller.state.value.queuePosition)
+            assertEquals(3, controller.state.value.queueTotal)
+            assertEquals(listOf("a1", "a2", "a3"), controller.state.value.queueMessageIds)
+            controller.stop()
+            idleUntil { canceledCount == 1 && output.closed }
+            assertEquals(listOf("第一条。", "第二条。"), submitted)
+            assertNull(controller.state.value.messageId)
+            assertFalse(controller.state.value.queueActive)
+        } finally { controller.stop() }
+    }
+
+    @Test fun newMessageInterruptsQueueButEarlierHistoryDoesNot() {
+        val output = FakeOutput()
+        var canceledCount = 0
+        val controller = SpeechPlaybackController(context, scope,
+            streamSynthesize = null,
+            synthesize = { _, _, _, audio ->
+                audio(byteArrayOf(1, 2))
+                try { awaitCancellation() } finally { canceledCount++ }
+            },
+            createOutput = { output },
+        )
+        val answers = listOf(
+            SpeechQueueEntry("a1", "第一条。"),
+            SpeechQueueEntry("a2", "第二条。"),
+        )
+        val ids = listOf("u1", "a1", "u2", "a2")
+        try {
+            controller.updateSession(answers, ids)
+            controller.speakQueueFrom(
+                "a1", "第一条。",
+                SpeechSettings(tts = TtsProvider.QWEN),
+                SpeechCredentials(qwenTts = "test-key"),
+            )
+            idleUntil {
+                controller.state.value.queueActive && !controller.state.value.loading
+            }
+            assertEquals(2, controller.state.value.queueTotal)
+            controller.updateSession(answers, listOf("u0", "a0") + ids)
+            assertTrue(controller.state.value.queueActive)
+            controller.updateSession(answers, ids + "u3")
+            assertFalse(controller.state.value.queueActive)
+            assertNull(controller.state.value.messageId)
+            idleUntil { canceledCount == 1 && output.closed }
+        } finally { controller.stop() }
     }
 
     private class FakeOutput : SpeechAudioOutput {

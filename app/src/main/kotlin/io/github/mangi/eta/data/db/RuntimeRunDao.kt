@@ -32,6 +32,10 @@ internal interface RuntimeRunDao : ChunkedTextDao {
     @Query("SELECT run_id, handoff_id, handoff_source, handoff_payload, dismiss_entry_surface, ok, operation, rewrite_target_message_id, created_at FROM runtime_results ORDER BY created_at ASC LIMIT :limit")
     suspend fun pendingResultHeaders(limit: Int): List<RuntimeResultHeader>
 
+    /** 主动巡检：回望窗口内的失败运行（402/工具失败），轻量行不读正文。 */
+    @Query("SELECT run_id, error, created_at FROM runtime_archive_runs WHERE ok = 0 AND created_at >= :sinceMs ORDER BY created_at DESC LIMIT :limit")
+    suspend fun recentFailedArchiveRuns(sinceMs: Long, limit: Int): List<RecentFailedRunRow>
+
     @Query("SELECT * FROM runtime_results WHERE run_id = :runId AND handoff_payload = :owner")
     suspend fun ownedResultRow(runId: String, owner: String): RuntimeResultEntity?
 

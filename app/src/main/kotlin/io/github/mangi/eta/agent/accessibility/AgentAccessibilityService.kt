@@ -1,12 +1,17 @@
 package io.github.mangi.eta.agent.accessibility
 
+import io.github.mangi.eta.agent.virtualdisplay.RealtimeObservation
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
+import android.content.BroadcastReceiver
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Point
@@ -18,10 +23,12 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.SystemClock
+import android.provider.Settings
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import io.github.mangi.eta.agent.device.GuiCoordinatePolicy
 import io.github.mangi.eta.agent.device.ScrollAxis
 import io.github.mangi.eta.agent.device.ScrollAmount
 import io.github.mangi.eta.agent.device.ScrollDirection
@@ -29,12 +36,15 @@ import io.github.mangi.eta.agent.device.ScrollEvidence
 import io.github.mangi.eta.agent.device.ScrollEvidenceContract
 import io.github.mangi.eta.agent.device.ScrollMovementSource
 import io.github.mangi.eta.agent.accessibility.AccessibilityScrollHeuristics.exposesOnlyOppositeAxis
+import io.github.mangi.eta.agent.scheduler.ConditionalWorkflowDispatcher
 import io.github.mangi.eta.core.AndroidAgentLogger
+import io.github.mangi.eta.data.model.ScheduledTaskTriggerKind
 import java.util.ArrayDeque
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -75,9 +85,46 @@ class AgentAccessibilityService : AccessibilityService() {
     @Volatile
     private var serviceToken = SERVICE_TOKENS.incrementAndGet()
 
+    // 条件工作流运行时广播：亮/熄屏与充满电只能运行时注册（清单收不到），不新增权限。
+    private var workflowReceiver: BroadcastReceiver? = null
+    @Volatile private var batteryWasFull = false
+    @Volatile private var lastForegroundPackage: String? = null
+
     override fun onServiceConnected() {
         serviceToken = SERVICE_TOKENS.incrementAndGet()
         instance = this
+        if (workflowReceiver == null) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent?) {
+                    when (intent?.action) {
+                        Intent.ACTION_SCREEN_ON -> ConditionalWorkflowDispatcher.onDeviceEvent(
+                            context, ScheduledTaskTriggerKind.SCREEN_ON,
+                        )
+                        Intent.ACTION_SCREEN_OFF -> ConditionalWorkflowDispatcher.onDeviceEvent(
+                            context, ScheduledTaskTriggerKind.SCREEN_OFF,
+                        )
+                        Intent.ACTION_BATTERY_CHANGED -> {
+                            val full = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ==
+                                BatteryManager.BATTERY_STATUS_FULL
+                            if (full && !batteryWasFull) {
+                                ConditionalWorkflowDispatcher.onDeviceEvent(
+                                    context, ScheduledTaskTriggerKind.BATTERY_FULL,
+                                )
+                            }
+                            batteryWasFull = full
+                        }
+                    }
+                }
+            }
+            runCatching {
+                registerReceiver(receiver, IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_BATTERY_CHANGED)
+                })
+                workflowReceiver = receiver
+            }
+        }
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -93,7 +140,12 @@ class AgentAccessibilityService : AccessibilityService() {
     }
 
     private fun clearCurrentInstance() {
-        if (instance === this) instance = null
+        workflowReceiver?.let { runCatching { unregisterReceiver(it) } }
+        workflowReceiver = null
+        if (instance === this) {
+            instance = null
+            publishWindowForeground(null)
+        }
         serviceToken = SERVICE_TOKENS.incrementAndGet()
         scrollEventObservationGate.clear()
         windowContentGenerations.clear()
@@ -114,6 +166,27 @@ class AgentAccessibilityService : AccessibilityService() {
                 }
                 uiSettleGate.recordActivity()
                 signalWindowChanged()
+                RealtimeObservation.signal(
+                    "accessibility_window", event.packageName?.toString().orEmpty(),
+                )
+                if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+                    // 窗口状态变化携带包名与所属显示屏：供胶囊实时跟随
+                    // 虚拟屏内跨应用跳转与主屏前台应用切换（应用图标），无需轮询 dumpsys。
+                    val pkg = event.packageName?.toString()?.trim().orEmpty()
+                    // 输入法窗口也会发窗口状态变化，不能把前台应用冲成键盘应用。
+                    if (pkg.isNotEmpty() && pkg != defaultInputMethodPackage()) {
+                        publishWindowForeground(WindowForeground(pkg, event.displayId))
+                        // 条件工作流「指定应用打开」：仅主屏前台切换时触发，虚拟屏任务不误触发。
+                        if (event.displayId == android.view.Display.DEFAULT_DISPLAY &&
+                            pkg != lastForegroundPackage
+                        ) {
+                            lastForegroundPackage = pkg
+                            ConditionalWorkflowDispatcher.onDeviceEvent(
+                                this, ScheduledTaskTriggerKind.APP_OPENED, pkg,
+                            )
+                        }
+                    }
+                }
             }
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> {
                 bumpWindowContentGeneration(event.windowId)
@@ -125,11 +198,19 @@ class AgentAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED -> {
                 bumpWindowContentGeneration(event.windowId)
                 uiSettleGate.recordActivity()
+                RealtimeObservation.signal(
+                    "accessibility_content", event.packageName?.toString().orEmpty(),
+                )
             }
         }
     }
 
     override fun onInterrupt() = Unit
+
+    private fun defaultInputMethodPackage(): String? = runCatching {
+        Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
+            ?.let { ComponentName.unflattenFromString(it)?.packageName }
+    }.getOrNull()
 
     /**
      * 一次观察只查询目标显示屏，窗口、包名与节点来自同一次选窗。
@@ -218,19 +299,46 @@ class AgentAccessibilityService : AccessibilityService() {
         if (!includeNodes) return NodeSnapshotObservation(NodeSnapshotStatus.AVAILABLE, window = observedWindow)
         val contentGeneration = windowContentGeneration(root.windowId)
         val nodeLimit = maxNodes.coerceIn(1, 120)
+        // 先多收集再优选：纯 DFS 截断会把屏底的按钮/输入框挤出清单，
+        // 模型只能改用视觉坐标。优选保留可操作节点，仍保持原始顺序与编号连续。
+        val collectLimit = (nodeLimit * NODE_COLLECT_MULTIPLIER).coerceAtMost(MAX_COLLECTED_NODES)
         val indexedNodes = mutableListOf<IndexedNode>()
         val traversal = NodeTraversalState(
-            maxVisitedNodes = (nodeLimit * UI_TREE_VISIT_MULTIPLIER)
+            maxVisitedNodes = (collectLimit * UI_TREE_VISIT_MULTIPLIER)
                 .coerceIn(MIN_UI_TREE_VISITED_NODES, MAX_UI_TREE_VISITED_NODES),
         )
         AccessibilityNodeTreeCollector.collectNodes(
             node = root,
             out = indexedNodes,
-            maxNodes = nodeLimit,
+            maxNodes = collectLimit,
             depth = 0,
             traversal = traversal,
             ensureActive = queryExecutor::ensureActive,
         )
+        val selectedNodes = if (indexedNodes.size <= nodeLimit) {
+            indexedNodes.toList()
+        } else {
+            val candidates = indexedNodes.map { node ->
+                GuiCoordinatePolicy.NodeCandidate(
+                    index = node.index,
+                    text = node.text,
+                    desc = node.desc,
+                    hint = node.hint,
+                    bounds = GuiCoordinatePolicy.BoundsI(
+                        node.bounds.left, node.bounds.top, node.bounds.right, node.bounds.bottom,
+                    ),
+                    clickable = node.clickable || node.clickTarget != null,
+                    longClickable = node.longClickable || node.longClickTarget != null,
+                    scrollable = node.scrollable,
+                    editable = node.editable,
+                    focused = node.focused,
+                    enabled = node.enabled,
+                    checked = node.checked,
+                )
+            }
+            GuiCoordinatePolicy.selectCandidatePositions(candidates, nodeLimit)
+                .mapIndexed { newIndex, position -> indexedNodes[position].copy(index = newIndex) }
+        }
         val snapshot = NodeSnapshot(
             id = "o${SNAPSHOT_IDS.incrementAndGet()}",
             serviceToken = connectionToken,
@@ -238,8 +346,8 @@ class AgentAccessibilityService : AccessibilityService() {
             windowId = root.windowId,
             contentGeneration = contentGeneration,
             capturedAtElapsedMs = startedAt,
-            truncated = traversal.truncated,
-            indexedNodes = indexedNodes.toList(),
+            truncated = traversal.truncated || indexedNodes.size > nodeLimit,
+            indexedNodes = selectedNodes,
             displayId = displayId,
         )
         AndroidAgentLogger.debug {
@@ -263,6 +371,157 @@ class AgentAccessibilityService : AccessibilityService() {
     fun currentPackageName(displayId: Int = android.view.Display.DEFAULT_DISPLAY): String? =
         observeNodeSnapshot(maxNodes = 1, displayId = displayId, includeNodes = false).window?.packageName
 
+    /** 虚拟屏（非主屏）前台应用包名：透视目标缺失时自动落点，绝不落自身。 */
+    fun virtualForegroundPackageName(): String? = runCatching {
+        val all = windowsOnAllDisplays
+        (0 until all.size()).map { all.keyAt(it) }
+            .filter { it != android.view.Display.DEFAULT_DISPLAY }
+            .sorted()
+            .firstNotNullOfOrNull { display ->
+                all.get(display).orEmpty()
+                    .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                    .sortedWith(compareByDescending<AccessibilityWindowInfo> { it.isFocused }
+                        .thenByDescending { it.isActive }.thenByDescending { it.layer })
+                    .firstNotNullOfOrNull { it.root?.packageName?.toString()?.takeIf(String::isNotBlank) }
+            }
+    }.getOrNull()
+
+    /**
+     * 主屏前台应用包名（1.5.2 修自身设置页自检被拦）：扫主屏全部应用窗口，
+     * 优先 focused/active 的应用窗口；悬浮胶囊/SystemUI 高层窗口不再遮蔽
+     * 真正前台应用（此前只取最高层窗口，包名常为 SystemUI/overlay 致守卫误拦）。
+     */
+    fun mainForegroundPackageName(): String? = runCatching {
+        val windows = windowsOnAllDisplays.get(android.view.Display.DEFAULT_DISPLAY).orEmpty()
+            .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+        val ordered = windows.sortedWith(
+            compareByDescending<AccessibilityWindowInfo> { it.isFocused }
+                .thenByDescending { it.isActive }
+                .thenByDescending { it.layer },
+        )
+        ordered.firstNotNullOfOrNull { window ->
+            window.root?.packageName?.toString()?.takeIf(String::isNotBlank)
+        }
+    }.getOrNull()
+
+    /**
+     * app_inspect 只读透视：返回目标窗口的完整节点树（含不可见节点与父子关系），
+     * 不做 observe_screen 的优选裁剪。packageName 为空时取焦点/活动窗口；
+     * displayId 为 null 时跨全部显示屏找（虚拟屏窗口同样可透视）。
+     * 文本不在这里脱敏，调用方（AppInspectTool）统一过敏感过滤与 FLAG_SECURE 拦截。
+     */
+    fun inspectTree(
+        packageName: String?,
+        displayId: Int?,
+        maxNodes: Int,
+    ): InspectTreeResult? = runAccessibilityQuery {
+        val displays = if (displayId != null) {
+            listOf(displayId)
+        } else {
+            val all = windowsOnAllDisplays
+            (0 until all.size()).map { all.keyAt(it) }.sorted()
+        }
+        data class Candidate(
+            val window: AccessibilityWindowInfo,
+            val root: AccessibilityNodeInfo,
+            val display: Int,
+        )
+        val candidates = mutableListOf<Candidate>()
+        for (display in displays) {
+            for (window in windowsOnAllDisplays.get(display).orEmpty()) {
+                queryExecutor.ensureActive()
+                if (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
+                    window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD
+                ) {
+                    continue
+                }
+                val root = window.root ?: continue
+                val rootPackage = root.packageName?.toString().orEmpty()
+                if (packageName != null && rootPackage != packageName) continue
+                if (packageName == null && window.type != AccessibilityWindowInfo.TYPE_APPLICATION &&
+                    !window.isFocused && !window.isActive
+                ) {
+                    continue
+                }
+                candidates += Candidate(window, root, display)
+            }
+        }
+        val chosen = candidates.sortedWith(
+            compareByDescending<Candidate> { it.window.isFocused || it.window.isActive }
+                .thenByDescending { it.window.layer },
+        ).firstOrNull() ?: return@runAccessibilityQuery null
+
+        val limit = maxNodes.coerceIn(1, 2_000)
+        val nodes = mutableListOf<InspectNode>()
+        var truncated = false
+        // 迭代 DFS 保持先序（父在子前），parentIndex 指向 nodes 下标。
+        data class Frame(val node: AccessibilityNodeInfo, val depth: Int, val parentIndex: Int)
+        val stack = ArrayDeque<Frame>()
+        stack.addLast(Frame(chosen.root, 0, -1))
+        val visited = hashSetOf<AccessibilityNodeInfo>()
+        while (stack.isNotEmpty()) {
+            if (nodes.size >= limit) {
+                truncated = true
+                break
+            }
+            queryExecutor.ensureActive()
+            val frame = stack.removeLast()
+            val node = frame.node
+            if (!visited.add(node)) continue
+            val index = nodes.size
+            val bounds = node.boundsInScreenRect()
+            nodes += InspectNode(
+                index = index,
+                parentIndex = frame.parentIndex,
+                depth = frame.depth,
+                childCount = node.childCount,
+                className = node.className?.toString().orEmpty(),
+                packageName = node.packageName?.toString().orEmpty(),
+                viewId = node.viewIdResourceName.orEmpty(),
+                text = node.realText().take(500),
+                desc = node.contentDescription?.toString().orEmpty().take(500),
+                hint = node.hintText?.toString().orEmpty().take(200),
+                bounds = bounds,
+                visible = node.isVisibleToUser,
+                clickable = node.isClickable,
+                longClickable = node.isLongClickable,
+                scrollable = node.isScrollable,
+                editable = node.isEditable,
+                password = node.isPassword,
+                focused = node.isFocused,
+                enabled = node.isEnabled,
+                selected = node.isSelected,
+                checked = if (node.isCheckable) {
+                    if (Build.VERSION.SDK_INT >= 36) {
+                        node.checked == AccessibilityNodeInfo.CHECKED_STATE_TRUE
+                    } else {
+                        @Suppress("DEPRECATION")
+                        node.isChecked
+                    }
+                } else {
+                    null
+                },
+            )
+            if (frame.depth >= MAX_UI_TREE_DEPTH) {
+                if (node.childCount > 0) truncated = true
+                continue
+            }
+            for (childIndex in node.childCount - 1 downTo 0) {
+                val child = runCatching { node.getChild(childIndex) }.getOrNull() ?: continue
+                stack.addLast(Frame(child, frame.depth + 1, index))
+            }
+        }
+        InspectTreeResult(
+            packageName = chosen.root.packageName?.toString().orEmpty(),
+            windowId = chosen.window.id,
+            displayId = chosen.display,
+            focused = chosen.window.isFocused,
+            active = chosen.window.isActive,
+            nodes = nodes,
+            truncated = truncated,
+        )
+    }
+
     fun displaySize(displayId: Int = android.view.Display.DEFAULT_DISPLAY): Pair<Int, Int>? = runCatching {
         if (displayId != android.view.Display.DEFAULT_DISPLAY) {
             val dm = getSystemService(android.hardware.display.DisplayManager::class.java)
@@ -273,6 +532,9 @@ class AgentAccessibilityService : AccessibilityService() {
                 targetDisplay.getRealSize(point)
                 if (point.x > 0 && point.y > 0) return@runCatching point.x to point.y
             }
+            // 虚拟屏尺寸拿不到时返回 null，绝不回退物理主屏尺寸：
+            // 两者不一致会让坐标换算与 bounds 裁剪整体偏移。
+            return@runCatching null
         }
         val windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         val point = Point()
@@ -500,8 +762,6 @@ class AgentAccessibilityService : AccessibilityService() {
         windowId: Int,
         targetIdentity: ScrollTargetIdentity,
         timeoutMillis: Long,
-        allowDescendantMatch: Boolean = false,
-        axis: ScrollAxis? = null,
     ): ScrollSignal? {
         val deadline = SystemClock.elapsedRealtime() + timeoutMillis
         scrollEventLock.lock()
@@ -511,11 +771,7 @@ class AgentAccessibilityService : AccessibilityService() {
                     candidate.sequence > afterSequence &&
                         candidate.windowId == windowId &&
                         candidate.packageName == packageName &&
-                        candidate.matchesTarget(
-                            target = targetIdentity,
-                            allowDescendantMatch = allowDescendantMatch,
-                            axis = axis,
-                        )
+                        candidate.matchesTarget(targetIdentity)
                 }
                 if (
                     signal != null
@@ -536,11 +792,7 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    fun clickNode(
-        snapshot: NodeSnapshot,
-        index: Int,
-        onDispatch: ((Rect) -> Unit)? = null,
-    ): NodeActionResult =
+    fun clickNode(snapshot: NodeSnapshot, index: Int): NodeActionResult =
         withValidatedIndexedNode(snapshot, index) { indexed ->
             val node = indexed.node
             val actionable = indexed.clickTarget?.resolveFor(node)
@@ -550,26 +802,44 @@ class AgentAccessibilityService : AccessibilityService() {
                     "节点的可点击目标已经变化，请重新观察屏幕",
                 )
             } else if (actionable != null) {
-                val targetBounds = clippedNodeBounds(node, snapshot.displayId).takeUnless(Rect::isEmpty)
-                    ?: clippedNodeBounds(actionable, snapshot.displayId)
-                if (!targetBounds.isEmpty) onDispatch?.invoke(targetBounds)
                 when (performNodeAction(actionable, AccessibilityNodeInfo.ACTION_CLICK, connectionToken = snapshot.serviceToken)) {
                     ActionDispatch.ACCEPTED -> NodeActionResult.success(method = "ACTION_CLICK")
-                    ActionDispatch.REJECTED ->
-                        NodeActionResult.failure("ACTION_FAILED", "目标节点拒绝点击动作")
-                    ActionDispatch.NOT_DISPATCHED -> NodeActionResult.failure("SERVICE_TIMEOUT", "无障碍动作未派发，请重新观察屏幕")
+                    // 明确被拒/未派发 = 点击没有发生，可安全回退为按 bounds 中心手势注入；
+                    // Compose/WebView/自绘控件常拒绝 ACTION_CLICK 但响应真实触摸。
+                    // OUTCOME_UNKNOWN 可能已生效，绝不重放。
+                    ActionDispatch.REJECTED, ActionDispatch.NOT_DISPATCHED -> {
+                        val bounds = clippedNodeBounds(actionable, snapshot.displayId)
+                        if (bounds.isEmpty) {
+                            NodeActionResult.failure("ACTION_FAILED", "目标节点拒绝点击动作且没有可点击区域")
+                        } else {
+                            gestureTapOnConnection(
+                                bounds.centerX().toFloat(),
+                                bounds.centerY().toFloat(),
+                                GuiCoordinatePolicy.TAP_GESTURE_DURATION_MS,
+                                snapshot.displayId,
+                                snapshot.serviceToken,
+                            ).let { result ->
+                                if (result.ok) {
+                                    result.copy(method = "ACTION_CLICK_REJECTED_GESTURE_TAP")
+                                } else {
+                                    result
+                                }
+                            }
+                        }
+                    }
                     ActionDispatch.OUTCOME_UNKNOWN -> NodeActionResult.outcomeUnknown()
                 }
             } else {
                 val bounds = clippedNodeBounds(node, snapshot.displayId)
                 if (bounds.isEmpty) {
                     NodeActionResult.failure("INVALID_NODE_BOUNDS", "目标节点没有可点击区域")
-                } else {
-                    onDispatch?.invoke(bounds)
-                    gestureTapOnConnection(
-                        bounds.centerX().toFloat(), bounds.centerY().toFloat(), 50L, snapshot.displayId, snapshot.serviceToken,
-                    )
-                }
+                } else gestureTapOnConnection(
+                    bounds.centerX().toFloat(),
+                    bounds.centerY().toFloat(),
+                    GuiCoordinatePolicy.TAP_GESTURE_DURATION_MS,
+                    snapshot.displayId,
+                    snapshot.serviceToken,
+                )
             }
         }
 
@@ -577,7 +847,6 @@ class AgentAccessibilityService : AccessibilityService() {
         snapshot: NodeSnapshot,
         index: Int,
         durationMs: Long,
-        onDispatch: ((bounds: Rect, visualHoldMs: Int) -> Unit)? = null,
     ): NodeActionResult = withValidatedIndexedNode(snapshot, index) { indexed ->
         val node = indexed.node
         val actionable = indexed.longClickTarget?.resolveFor(node)
@@ -587,14 +856,28 @@ class AgentAccessibilityService : AccessibilityService() {
                 "节点的可长按目标已经变化，请重新观察屏幕",
             )
         } else if (actionable != null) {
-            val targetBounds = clippedNodeBounds(node, snapshot.displayId).takeUnless(Rect::isEmpty)
-                ?: clippedNodeBounds(actionable, snapshot.displayId)
-            if (!targetBounds.isEmpty) onDispatch?.invoke(targetBounds, NODE_LONG_PRESS_VISUAL_MS)
             when (performNodeAction(actionable, AccessibilityNodeInfo.ACTION_LONG_CLICK, connectionToken = snapshot.serviceToken)) {
                 ActionDispatch.ACCEPTED -> NodeActionResult.success(method = "ACTION_LONG_CLICK")
-                ActionDispatch.REJECTED ->
-                    NodeActionResult.failure("ACTION_FAILED", "目标节点拒绝长按动作")
-                ActionDispatch.NOT_DISPATCHED -> NodeActionResult.failure("SERVICE_TIMEOUT", "无障碍动作未派发，请重新观察屏幕")
+                ActionDispatch.REJECTED, ActionDispatch.NOT_DISPATCHED -> {
+                    val bounds = clippedNodeBounds(actionable, snapshot.displayId)
+                    if (bounds.isEmpty) {
+                        NodeActionResult.failure("ACTION_FAILED", "目标节点拒绝长按动作且没有可长按区域")
+                    } else {
+                        gestureTapOnConnection(
+                            bounds.centerX().toFloat(),
+                            bounds.centerY().toFloat(),
+                            durationMs = durationMs.coerceIn(300L, 3_000L),
+                            displayId = snapshot.displayId,
+                            connectionToken = snapshot.serviceToken,
+                        ).let { result ->
+                            if (result.ok) {
+                                result.copy(method = "ACTION_LONG_CLICK_REJECTED_GESTURE")
+                            } else {
+                                result
+                            }
+                        }
+                    }
+                }
                 ActionDispatch.OUTCOME_UNKNOWN -> NodeActionResult.outcomeUnknown()
             }
         } else {
@@ -602,12 +885,10 @@ class AgentAccessibilityService : AccessibilityService() {
             if (bounds.isEmpty) {
                 NodeActionResult.failure("INVALID_NODE_BOUNDS", "目标节点没有可长按区域")
             } else {
-                val clampedMs = durationMs.coerceIn(300L, 3_000L)
-                onDispatch?.invoke(bounds, clampedMs.toInt())
                 gestureTapOnConnection(
                     bounds.centerX().toFloat(),
                     bounds.centerY().toFloat(),
-                    durationMs = clampedMs,
+                    durationMs = durationMs.coerceIn(300L, 3_000L),
                     displayId = snapshot.displayId,
                     connectionToken = snapshot.serviceToken,
                 ).let { result ->
@@ -617,23 +898,13 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    internal data class ScrollVisualHint(
-        val startX: Int,
-        val startY: Int,
-        val endX: Int,
-        val endY: Int,
-        val durationMs: Int,
-        val isNodeAction: Boolean,
-    )
-
     internal fun scrollNode(
         snapshot: NodeSnapshot,
         index: Int,
         direction: ScrollDirection,
         amount: ScrollAmount = ScrollAmount.PAGE,
-        onScrollDispatch: ((ScrollVisualHint) -> Unit)? = null,
     ): ScrollActionResult {
-        val validation = runAccessibilityQuery { validateNode(snapshot, index, forScrollContainer = true) }
+        val validation = runAccessibilityQuery { validateNode(snapshot, index) }
             ?: return ScrollActionResult.failure(
                 direction = direction,
                 code = "SERVICE_TIMEOUT",
@@ -664,22 +935,13 @@ class AgentAccessibilityService : AccessibilityService() {
             message = "指定节点及其父节点不可滚动",
             targetIndex = index,
         )
-        return executeScroll(
-            scrollable,
-            direction,
-            targetIndex = index,
-            amount = amount,
-            displayId = snapshot.displayId,
-            connectionToken = snapshot.serviceToken,
-            onScrollDispatch = onScrollDispatch,
-        )
+        return executeScroll(scrollable, direction, targetIndex = index, amount = amount, displayId = snapshot.displayId, connectionToken = snapshot.serviceToken)
     }
 
     internal fun scrollCurrent(
         direction: ScrollDirection,
         amount: ScrollAmount = ScrollAmount.PAGE,
         displayId: Int = android.view.Display.DEFAULT_DISPLAY,
-        onScrollDispatch: ((ScrollVisualHint) -> Unit)? = null,
     ): ScrollActionResult {
         val connectionToken = serviceToken
         val target = runAccessibilityQuery {
@@ -696,15 +958,7 @@ class AgentAccessibilityService : AccessibilityService() {
             code = "NO_ACTIVE_WINDOW",
             message = "当前活动窗口不可访问",
         )
-        return executeScroll(
-            target,
-            direction,
-            targetIndex = null,
-            amount = amount,
-            displayId = displayId,
-            connectionToken = connectionToken,
-            onScrollDispatch = onScrollDispatch,
-        )
+        return executeScroll(target, direction, targetIndex = null, amount = amount, displayId = displayId, connectionToken = connectionToken)
     }
 
     private fun executeScroll(
@@ -714,7 +968,6 @@ class AgentAccessibilityService : AccessibilityService() {
         amount: ScrollAmount,
         displayId: Int,
         connectionToken: Long,
-        onScrollDispatch: ((ScrollVisualHint) -> Unit)? = null,
     ): ScrollActionResult = scrollActionLock.withLock {
         if (instance !== this || connectionToken != serviceToken) {
             return ScrollActionResult.failure(direction, "SERVICE_RECONNECTED", "无障碍连接已变化，请重新观察屏幕")
@@ -764,26 +1017,6 @@ class AgentAccessibilityService : AccessibilityService() {
                 )
             }
             var accepted = nodeDispatch == ActionDispatch.ACCEPTED
-            if (accepted && onScrollDispatch != null) {
-                val bounds = clippedNodeBounds(target, displayId)
-                direction.gestureWithin(bounds, ScrollAmount.PAGE)?.let { visualGesture ->
-                    // 节点动作翻页采用容器居中略收拢的轨迹，既直观又不贴到屏幕上下边缘。
-                    val startX = (visualGesture.start.x * 0.85f + visualGesture.end.x * 0.15f).toInt()
-                    val startY = (visualGesture.start.y * 0.85f + visualGesture.end.y * 0.15f).toInt()
-                    val endX = (visualGesture.start.x * 0.15f + visualGesture.end.x * 0.85f).toInt()
-                    val endY = (visualGesture.start.y * 0.15f + visualGesture.end.y * 0.85f).toInt()
-                    onScrollDispatch(
-                        ScrollVisualHint(
-                            startX = startX,
-                            startY = startY,
-                            endX = endX,
-                            endY = endY,
-                            durationMs = NODE_SCROLL_VISUAL_MS,
-                            isNodeAction = true,
-                        ),
-                    )
-                }
-            }
 
             if (!accepted) {
                 val boundaryBeforeGesture = runAccessibilityQuery {
@@ -806,16 +1039,6 @@ class AgentAccessibilityService : AccessibilityService() {
                         targetIndex = targetIndex,
                     )
                 methodName = "GESTURE_SWIPE"
-                onScrollDispatch?.invoke(
-                    ScrollVisualHint(
-                        startX = gesture.start.x,
-                        startY = gesture.start.y,
-                        endX = gesture.end.x,
-                        endY = gesture.end.y,
-                        durationMs = SCROLL_GESTURE_DURATION_MS.toInt(),
-                        isNodeAction = false,
-                    ),
-                )
                 val gestureResult = gestureSwipeOnConnection(
                     gesture.start.x.toFloat(),
                     gesture.start.y.toFloat(),
@@ -865,8 +1088,6 @@ class AgentAccessibilityService : AccessibilityService() {
                 windowId = windowId,
                 targetIdentity = targetIdentity,
                 timeoutMillis = SCROLL_VERIFY_TIMEOUT_MS,
-                allowDescendantMatch = methodName == "GESTURE_SWIPE",
-                axis = direction.axis,
             )
             val afterAnchors = runAccessibilityQuery {
                 if (target.refresh()) AccessibilityScrollHeuristics.scrollContentAnchors(target, queryExecutor::ensureActive) else emptyList()
@@ -1084,18 +1305,24 @@ class AgentAccessibilityService : AccessibilityService() {
         originalClip: ClipData?,
     ): Boolean {
         val currentClip = runCatching { clipboard.primaryClip }.getOrNull()
-            ?: return false
-        if (currentClip.description.label?.toString() != temporaryLabel) {
+        if (currentClip != null &&
+            currentClip.description.label?.toString() != temporaryLabel
+        ) {
             // 用户或其他应用已经写入新内容，不能用旧快照覆盖它。
             return true
         }
-        return runCatching {
+        val restored = runCatching {
             if (originalClip != null) {
                 clipboard.setPrimaryClip(originalClip)
             } else {
                 clipboard.clearPrimaryClip()
             }
         }.isSuccess
+        if (!restored) {
+            // 恢复原剪贴板失败也清掉输入残留（1.7.6）。
+            runCatching { clipboard.clearPrimaryClip() }
+        }
+        return true
     }
 
     fun imeEnter(
@@ -1115,7 +1342,7 @@ class AgentAccessibilityService : AccessibilityService() {
     fun gestureTap(
         x: Float,
         y: Float,
-        durationMs: Long = 50,
+        durationMs: Long = GuiCoordinatePolicy.TAP_GESTURE_DURATION_MS,
         displayId: Int = android.view.Display.DEFAULT_DISPLAY,
     ): NodeActionResult = gestureTapOnConnection(x, y, durationMs, displayId, serviceToken)
 
@@ -1186,11 +1413,55 @@ class AgentAccessibilityService : AccessibilityService() {
 
     fun globalAction(name: String): Boolean = globalActionResult(name).ok
 
+    // 输入用临时剪贴板（1.7.6）：写入前存档用户原剪贴板，输入完恢复，
+    // 不让输入文字残留在剪贴板里。原剪贴板只存内存，不落盘不外发。
+    @Volatile private var savedOriginalClip: ClipData? = null
+    @Volatile private var hasSavedOriginalClip: Boolean = false
+
     fun copyToClipboard(text: String): NodeActionResult =
         runNodeActionOnMainSync {
             val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText(CLIP_LABEL, text))
+            val current = runCatching { clipboard.primaryClip }.getOrNull()
+            val currentLabel = current?.description?.label?.toString().orEmpty()
+            if (!currentLabel.startsWith(CLIP_LABEL)) {
+                savedOriginalClip = current
+                hasSavedOriginalClip = true
+            }
+            clipboard.setPrimaryClip(
+                ClipData.newPlainText("$CLIP_LABEL:${CLIP_IDS.incrementAndGet()}", text),
+            )
             NodeActionResult.success(method = "CLIPBOARD_SET")
+        }
+
+    /** 输入完成后恢复原剪贴板；当前已是用户新内容时不覆盖。 */
+    fun restoreSavedClipboard(): NodeActionResult =
+        runNodeActionOnMainSync {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            val current = runCatching { clipboard.primaryClip }.getOrNull()
+            val currentLabel = current?.description?.label?.toString().orEmpty()
+            if (!currentLabel.startsWith(CLIP_LABEL)) {
+                hasSavedOriginalClip = false
+                savedOriginalClip = null
+                return@runNodeActionOnMainSync NodeActionResult.success(
+                    method = "CLIPBOARD_RESTORE_SKIPPED",
+                )
+            }
+            val restored = runCatching {
+                val original = savedOriginalClip
+                if (hasSavedOriginalClip && original != null) {
+                    clipboard.setPrimaryClip(original)
+                } else {
+                    clipboard.clearPrimaryClip()
+                }
+                true
+            }.getOrDefault(false)
+            if (!restored) {
+                // 原剪贴板恢复失败也必须清掉输入残留，不能留着。
+                runCatching { clipboard.clearPrimaryClip() }
+            }
+            hasSavedOriginalClip = false
+            savedOriginalClip = null
+            NodeActionResult.success(method = "CLIPBOARD_RESTORED")
         }
 
     fun readClipboard(): ClipboardReadResult = runOnMainSync {
@@ -1312,11 +1583,7 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun validateNode(
-        snapshot: NodeSnapshot,
-        index: Int,
-        forScrollContainer: Boolean = false,
-    ): NodeValidation {
+    private fun validateNode(snapshot: NodeSnapshot, index: Int): NodeValidation {
         if (snapshot.serviceToken != serviceToken) {
             return NodeValidation.Invalid(
                 NodeActionResult.failure("SERVICE_RECONNECTED", "无障碍服务已重连，请重新观察屏幕"),
@@ -1336,11 +1603,7 @@ class AgentAccessibilityService : AccessibilityService() {
                 NodeActionResult.failure("STALE_WINDOW", "活动窗口已经变化，请重新观察屏幕"),
             )
         }
-        // 视频播放/直播/弹幕等动态页面会持续推进 contentGeneration；滚动容器只需确保节点本身
-        // 仍可 refresh、身份未变且 scrollTarget 存活即可，避免截断快照下误报 STALE_CONTENT。
-        val allowDynamicScrollContainer = forScrollContainer && indexed.scrollTarget != null
         if (
-            !allowDynamicScrollContainer &&
             windowContentGeneration(snapshot.windowId) != snapshot.contentGeneration &&
             !snapshot.hasUnambiguousIdentity(indexed)
         ) {
@@ -1747,6 +2010,41 @@ class AgentAccessibilityService : AccessibilityService() {
         }
     }
 
+    /** app_inspect 透视节点：完整树的一行，parentIndex=-1 为根。 */
+    data class InspectNode(
+        val index: Int,
+        val parentIndex: Int,
+        val depth: Int,
+        val childCount: Int,
+        val className: String,
+        val packageName: String,
+        val viewId: String,
+        val text: String,
+        val desc: String,
+        val hint: String,
+        val bounds: Rect,
+        val visible: Boolean,
+        val clickable: Boolean,
+        val longClickable: Boolean,
+        val scrollable: Boolean,
+        val editable: Boolean,
+        val password: Boolean,
+        val focused: Boolean,
+        val enabled: Boolean,
+        val selected: Boolean,
+        val checked: Boolean?,
+    )
+
+    data class InspectTreeResult(
+        val packageName: String,
+        val windowId: Int,
+        val displayId: Int,
+        val focused: Boolean,
+        val active: Boolean,
+        val nodes: List<InspectNode>,
+        val truncated: Boolean,
+    )
+
     data class UiNode(
         val index: Int,
         val text: String,
@@ -1839,8 +2137,10 @@ class AgentAccessibilityService : AccessibilityService() {
                 packageName = packageName,
                 viewId = viewId,
                 bounds = bounds,
-                clickable = clickable,
-                longClickable = longClickable,
+                // 有效值（含可点击祖先）：模型据此判断能否直接 tap_element，
+                // 与 clickNode 实际解析 clickTarget 的行为一致，避免误判子文本不可点而改用坐标。
+                clickable = clickable || clickTarget != null,
+                longClickable = longClickable || longClickTarget != null,
                 scrollable = scrollable,
                 focused = focused,
                 editable = editable,
@@ -1903,10 +2203,10 @@ class AgentAccessibilityService : AccessibilityService() {
         private const val MAX_UI_TREE_DEPTH = 24
         private const val UI_TREE_VISIT_MULTIPLIER = 8
         private const val MIN_UI_TREE_VISITED_NODES = 128
-        private const val MAX_UI_TREE_VISITED_NODES = 960
+        private const val MAX_UI_TREE_VISITED_NODES = 1_440
+        private const val NODE_COLLECT_MULTIPLIER = 3
+        private const val MAX_COLLECTED_NODES = 360
         private const val SCROLL_GESTURE_DURATION_MS = 300L
-        private const val NODE_LONG_PRESS_VISUAL_MS = 240
-        private const val NODE_SCROLL_VISUAL_MS = 340
         private const val SCROLL_VERIFY_TIMEOUT_MS = 520L
         private const val GESTURE_CALLBACK_GRACE_MS = 1_500L
         private const val MAIN_SYNC_TIMEOUT_SECONDS = 3L
@@ -1943,6 +2243,36 @@ class AgentAccessibilityService : AccessibilityService() {
         fun current(): AgentAccessibilityService? = instance
 
         fun isAvailable(): Boolean = instance != null
+
+        /** 最近一次窗口状态变化的前台包名及其显示屏；displayId 可能为 -1（未知）。 */
+        data class WindowForeground(val packageName: String, val displayId: Int)
+
+        private val windowForegroundListeners =
+            CopyOnWriteArrayList<(WindowForeground?) -> Unit>()
+
+        @Volatile
+        private var lastWindowForeground: WindowForeground? = null
+
+        /**
+         * 订阅前台窗口变化（胶囊应用图标用）；注册时立即重放最近一次值，
+         * 使胶囊在应用已前台时挂载也能显示图标。返回取消订阅函数。
+         * 回调在无障碍事件线程触发，订阅方需自行切线程做重活。
+         */
+        fun addWindowForegroundListener(
+            listener: (WindowForeground?) -> Unit,
+        ): () -> Unit {
+            windowForegroundListeners.add(listener)
+            lastWindowForeground?.let { runCatching { listener(it) } }
+            return { windowForegroundListeners.remove(listener) }
+        }
+
+        private fun publishWindowForeground(foreground: WindowForeground?) {
+            if (foreground == lastWindowForeground) return
+            lastWindowForeground = foreground
+            windowForegroundListeners.forEach { listener ->
+                runCatching { listener(foreground) }
+            }
+        }
     }
 
     private sealed interface NodeValidation {

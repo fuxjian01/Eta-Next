@@ -520,7 +520,6 @@ class AgentConversationStoreTest {
                     )
                 )
             )
-            dao.insertState(ConversationStateEntity(selectedConversationId = "conv-legacy-large"))
         }
 
         val restored = AgentConversationStore.load(context)

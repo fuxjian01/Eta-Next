@@ -32,18 +32,22 @@ internal object AgentToolRequirements {
         }
         register(
             RootRequirement.NONE,
-            "get_current_context", "search_apps", "launch_app", "present_to_user", "open_uri", "browser_use", "web_search", "fetch_url",
+            "get_current_context", "search_apps", "launch_app", "present_to_user", "open_uri", "browser_use", "web_search", "image_search", "fetch_url",
             "observe_screen", "release_gui", "tap", "tap_area", "tap_element", "long_press",
             "long_press_element", "swipe", "scroll", "scroll_element", "type_text", "input_text",
             "replace_text", "clear_text", "set_clipboard", "get_clipboard", "paste_text",
-            "wait", "wait_for_text", "wait_for_package", "open_system_panel",
+            "wait", "wait_for_text", "wait_for_package", "open_system_panel", "gui_batch",
             "set_alarm", "set_timer", "device_status", "inspect_app", "media_control", "set_volume",
             "search_notification_history", "recent_app_activity", "app_usage_summary",
             "get_current_location", "get_device_environment", "memory_get", "memory_write",
             "character_memory_get", "character_memory_write",
             "skills_list", "skills_read", "skills_read_resource", "skills_list_curated",
             "skills_inspect_github", "skills_install_from_github",
-            "generate_image",
+            "skills_generate", "skills_delete",
+            "app_knowledge", "app_direct", "app_knowledge_record",
+            "plugin_list", "plugin_validate", "plugin_stage_install",
+            "generate_image", "generate_video", "update_task_list", "ask_user_question", "create_deliverable",
+            "quark_drive", "cloud_link", "show_widget",
         )
         register(
             RootRequirement.PARTIAL,
@@ -54,7 +58,7 @@ internal object AgentToolRequirements {
         register(
             RootRequirement.REQUIRED,
             "top_memory_apps", "top_storage_apps", "wifi_credentials", "read_sms_code",
-            "get_logcat", "set_setting", "set_device_state", "app_state_control",
+            "get_logcat", "set_setting", "set_device_state", "app_state_control", "app_inspect", "runtime_inspect",
             "list_alarms", "list_active_timers", "get_health_summary", "search_clipboard_history",
             "search_media", "search_audio", "search_recordings", "search_files",
             "search_calendar_events", "search_contacts", "search_call_history", "search_messages",
@@ -74,16 +78,19 @@ internal object AgentToolRequirements {
             "observe_screen", "tap", "tap_area", "tap_element", "long_press",
             "long_press_element", "swipe", "scroll", "scroll_element", "type_text", "input_text",
             "replace_text", "clear_text", "paste_text", "press_key", "open_system_panel",
-            "wait_for_text", "wait_for_package",
+            "wait_for_text", "wait_for_package", "gui_batch",
         ).forEach { name -> put(name, getValue(name).copy(accessibility = true)) }
         listOf(
             "observe_screen", "launch_app", "present_to_user", "open_uri", "open_system_panel",
             "wait", "wait_for_text", "wait_for_package", "set_clipboard", "get_clipboard",
+            // app_direct 在虚拟屏打开应用并复跑节点路径，独占画布：与 launch_app 同级 gui，
+            // 分工模式下由指挥官保留（isGuiCanvasTool），子智能体禁止派发。
+            "app_direct",
         ).forEach { name -> put(name, getValue(name).copy(gui = true)) }
         listOf(
             "tap", "tap_area", "tap_element", "long_press", "long_press_element", "swipe",
             "scroll", "scroll_element", "type_text", "input_text", "replace_text", "clear_text",
-            "paste_text", "press_key",
+            "paste_text", "press_key", "gui_batch",
         ).forEach { name -> put(name, getValue(name).copy(gui = true, freshObservation = true)) }
         mapOf(
             "recent_notifications" to ToolSystemAccess.NOTIFICATIONS,
@@ -141,6 +148,15 @@ internal object AgentToolRequirements {
 
     fun requiresGuiControl(name: String?): Boolean = name?.let(::find)?.gui == true
 
+    /**
+     * 虚拟屏画布工具集：在虚拟屏打开应用并观察/操作所需的完整工具面
+     * （gui 工具 + 找包名的 search_apps + 释放操作权的 release_gui）。
+     * 这类操作独占同一块画布、只能串行执行，子智能体被禁止使用，因此分工模式下
+     * 必须由主代理（指挥官）亲自保留，否则无人能打开/操作应用。
+     */
+    fun isGuiCanvasTool(name: String?): Boolean =
+        requiresGuiControl(name) || name == "search_apps" || name == "release_gui"
+
     fun requiresFreshObservation(name: String): Boolean = find(name)?.freshObservation == true
 
     fun hasForegroundIntentFallback(name: String?): Boolean = name == "set_alarm" || name == "set_timer"
@@ -184,7 +200,7 @@ internal object AgentToolRequirements {
         val properties = function.getJSONObject("parameters").optJSONObject("properties")
         if (function.getString("name") in AgentFileToolCatalog.names + AgentTerminalToolCatalog.names) {
             properties?.optJSONObject("identity")?.put("enum", JSONArray().put("user"))
-                ?.put("description", "显式选择宿主身份；当前可用 user（Eta App UID）。省略时沿用本次运行的默认身份。")
+                ?.put("description", "显式选择宿主身份；当前可用 user（Next App UID）。省略时沿用本次运行的默认身份。")
         }
         when (function.getString("name")) {
             "read_image" -> properties?.getJSONObject("path")?.put("description",

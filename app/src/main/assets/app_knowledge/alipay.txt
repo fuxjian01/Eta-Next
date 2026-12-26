@@ -1,0 +1,27 @@
+# Next 内置应用知识：纯文本，可被用户知识文件整体覆盖。深链为候选，失败降级路径复跑。
+# 付款/转账等资金动作只导航到页面，确认与输入密码由用户本人完成。
+id: alipay
+name: 支付宝
+package: com.eg.android.AlipayGphone
+aliases: alipay, 支小宝
+keywords: 付款码, 扫一扫, 余额, 账单, 转账, 花呗
+notes: 只直达页面；付款确认、密码、验证码必须用户本人操作。
+
+route: scan
+title: 扫一扫
+keywords: 扫一扫, 扫码
+deeplink: alipays://platformapi/startapp?appId=20000056
+path: 扫一扫
+verify: 扫一扫, 相册
+
+route: pay_code
+title: 付款码
+keywords: 付款码, 收付款, 出示付款
+path: 收付款
+verify: 付款码, 收款码
+
+route: bills
+title: 账单
+keywords: 账单, 交易记录, 消费记录
+path: 我的 > 账单
+verify: 账单, 全部

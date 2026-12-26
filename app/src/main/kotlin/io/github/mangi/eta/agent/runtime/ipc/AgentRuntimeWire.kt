@@ -11,10 +11,14 @@ import android.os.Message
 import android.os.Messenger
 import android.os.Parcel
 import android.os.ParcelFileDescriptor
+import io.github.mangi.eta.BuildConfig
 import io.github.mangi.eta.agent.model.AgentConversationCodec
+import io.github.mangi.eta.agent.model.ToolCallDetailCodec
+import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
+import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.CustomHeader
@@ -108,10 +112,8 @@ internal object AgentRuntimeWire {
     /** service -> client：返回 steering 是否已被当前活跃 run 接纳及分配的补充序号。 */
     const val MSG_STEER_RESPONSE = 19
 
-    /** client -> service：单独取消当前活跃 run 中的某一个子智能体实例，不中断父运行或兄弟实例。 */
-    const val MSG_CANCEL_SUBAGENT = 20
-
-    private const val MODULE_PACKAGE = "io.github.mangi.eta"
+    private val MODULE_PACKAGE: String
+        get() = BuildConfig.APPLICATION_ID
     private const val SERVICE_CLASS = "io.github.mangi.eta.agent.runtime.AgentRuntimeService"
 
     private const val KEY_TYPE = "type"
@@ -129,10 +131,6 @@ internal object AgentRuntimeWire {
     private const val KEY_MODEL = "model"
     private const val KEY_MODEL_DISPLAY_NAME = "model_display_name"
     private const val KEY_CONTEXT_WINDOW = "context_window"
-    private const val KEY_MAX_OUTPUT_TOKENS = "max_output_tokens"
-    private const val KEY_SUPPORTS_IMAGE_INPUT = "supports_image_input"
-    private const val KEY_SUPPORTS_TEMPERATURE = "supports_temperature"
-    private const val KEY_REASONING_REPLAY_FIELD = "reasoning_replay_field"
     private const val KEY_AUTO_COMPACTION_ENABLED = "auto_compaction_enabled"
     private const val KEY_SYSTEM_PROMPT = "system_prompt"
     private const val KEY_ANTHROPIC_VERSION = "anthropic_version"
@@ -153,6 +151,7 @@ internal object AgentRuntimeWire {
     private const val KEY_EXTRA_BODY_JSON = "extra_body_json"
     private const val KEY_CUSTOM_HEADERS_JSON = "custom_headers_json"
     private const val KEY_CUSTOM_BODY_JSON = "custom_body_json"
+    private const val KEY_EXTRA_API_KEYS_JSON = "extra_api_keys_json"
     private const val KEY_IMAGES = "images"
     private const val KEY_HISTORY = "history"
     private const val KEY_CONTENT_JSON = "content_json"
@@ -183,8 +182,9 @@ internal object AgentRuntimeWire {
     private const val KEY_CREATED_AT = "created_at"
     private const val KEY_RESULTS = "results"
     private const val KEY_STEER_TEXT = "steer_text"
+    private const val KEY_STEER_MESSAGE_ID = "steer_message_id"
+    private const val KEY_STEER_IMAGE_PREVIEWS = "steer_image_previews"
     private const val KEY_SUPPLEMENT_INDEX = "supplement_index"
-    private const val KEY_SUBAGENT_ID = "subagent_id"
     private const val MAX_RESULT_CONTENT_CHARS = 64_000
     private const val MAX_RESULT_REASONING_CHARS = 32_000
     private const val MAX_DRAIN_CONTENT_CHARS = 16_000
@@ -271,6 +271,40 @@ internal object AgentRuntimeWire {
         }
     }
 
+    data class SteerRequest(
+        val runId: String,
+        val text: String,
+        val images: List<AgentModelClient.ModelImage>,
+        val clientMessageId: String,
+        val displayImageReferences: List<String> = emptyList(),
+    )
+
+    class IncomingSteerRequest internal constructor(
+        val runId: String,
+        val clientMessageId: String,
+        val images: List<WireImage>,
+        private val textBundle: Bundle,
+    ) : Closeable {
+        private val closed = AtomicBoolean(false)
+        fun materializeText(): String {
+            check(!closed.get()) { "Steer request already closed" }
+            return steerTextFromBundle(textBundle)
+        }
+        fun materializeImagePreviews(): List<String> {
+            check(!closed.get()) { "Steer request already closed" }
+            return AgentWireText.read(textBundle, KEY_STEER_IMAGE_PREVIEWS)?.let { raw ->
+                val array = org.json.JSONArray(raw)
+                require(array.length() == images.size) { "Steering image preview count mismatch" }
+                (0 until array.length()).map { array.getString(it) }
+            }.orEmpty()
+        }
+        override fun close() {
+            if (!closed.compareAndSet(false, true)) return
+            AgentWireText.close(textBundle)
+            images.forEach { image -> runCatching { image.fileDescriptor?.close() } }
+        }
+    }
+
     @Serializable
     data class RunResult(
         val runId: String,
@@ -298,8 +332,8 @@ internal object AgentRuntimeWire {
         val createdAt: Long
     )
 
-    fun serviceIntent(): Intent =
-        Intent(ACTION_BIND).setComponent(ComponentName(MODULE_PACKAGE, SERVICE_CLASS))
+    fun serviceIntent(context: android.content.Context): Intent =
+        Intent(ACTION_BIND).setComponent(ComponentName(context.packageName, SERVICE_CLASS))
 
     private val json = Json {
         ignoreUnknownKeys = true
@@ -363,10 +397,6 @@ internal object AgentRuntimeWire {
         putString("operation", request.operation)
         request.rewriteTargetMessageId?.let { putString("rewrite_target_message_id", it) }
         request.config.contextWindow?.let { putInt(KEY_CONTEXT_WINDOW, it) }
-        request.config.maxOutputTokens?.let { putInt(KEY_MAX_OUTPUT_TOKENS, it) }
-        putBoolean(KEY_SUPPORTS_IMAGE_INPUT, request.config.supportsImageInput)
-        request.config.supportsTemperature?.let { putBoolean(KEY_SUPPORTS_TEMPERATURE, it) }
-        request.config.reasoningReplayField?.let { putString(KEY_REASONING_REPLAY_FIELD, it) }
         putBoolean(KEY_AUTO_COMPACTION_ENABLED, request.config.autoCompactionEnabled)
         AgentWireText.put(this, KEY_SYSTEM_PROMPT, request.config.systemPrompt, payloadDirectory)
         putString(KEY_ANTHROPIC_VERSION, request.config.anthropicVersion)
@@ -389,6 +419,13 @@ internal object AgentRuntimeWire {
         putString(KEY_EXTRA_BODY_JSON, request.config.extraBodyJson)
         putString(KEY_CUSTOM_HEADERS_JSON, json.encodeToString(request.config.customHeaders))
         putString(KEY_CUSTOM_BODY_JSON, json.encodeToString(request.config.customBody))
+        putString(
+            KEY_EXTRA_API_KEYS_JSON,
+            json.encodeToString(
+                if (request.config.authMode == ProviderAuthModes.API_KEY) request.config.extraApiKeys
+                else emptyList(),
+            ),
+        )
         request.handoff?.let { putBundle(KEY_HANDOFF, toBundle(it)) }
         putParcelableArrayList(
             KEY_HISTORY,
@@ -553,14 +590,6 @@ internal object AgentRuntimeWire {
                 model = bundle.getString(KEY_MODEL).orEmpty(),
                 modelDisplayName = bundle.getString(KEY_MODEL_DISPLAY_NAME).orEmpty(),
                 contextWindow = bundle.optionalInt(KEY_CONTEXT_WINDOW),
-                maxOutputTokens = bundle.optionalInt(KEY_MAX_OUTPUT_TOKENS),
-                supportsImageInput = bundle.getBoolean(KEY_SUPPORTS_IMAGE_INPUT, true),
-                supportsTemperature = if (bundle.containsKey(KEY_SUPPORTS_TEMPERATURE)) {
-                    bundle.getBoolean(KEY_SUPPORTS_TEMPERATURE)
-                } else {
-                    null
-                },
-                reasoningReplayField = bundle.getString(KEY_REASONING_REPLAY_FIELD)?.trim()?.takeIf(String::isNotEmpty),
                 autoCompactionEnabled = bundle.getBoolean(
                     KEY_AUTO_COMPACTION_ENABLED,
                     Prefs.Keys.BOOLEAN_DEFAULTS.getValue(Prefs.Keys.AGENT_AUTO_COMPACTION_ENABLED),
@@ -608,7 +637,14 @@ internal object AgentRuntimeWire {
                 ),
                 extraBodyJson = bundle.getString(KEY_EXTRA_BODY_JSON).orEmpty(),
                 customHeaders = decodeCustomHeaders(bundle.getString(KEY_CUSTOM_HEADERS_JSON)),
-                customBody = decodeCustomBody(bundle.getString(KEY_CUSTOM_BODY_JSON))
+                customBody = decodeCustomBody(bundle.getString(KEY_CUSTOM_BODY_JSON)),
+                extraApiKeys = if (bundle.getString(KEY_AUTH_MODE, ProviderAuthModes.API_KEY) ==
+                    ProviderAuthModes.API_KEY
+                ) {
+                    decodeExtraApiKeys(bundle.getString(KEY_EXTRA_API_KEYS_JSON))
+                } else {
+                    emptyList()
+                },
             ),
             history = if (!readText) emptyList() else AgentWireText.read(bundle, "history_json")?.let(AgentConversationCodec::decodeTranscript)
                 ?: bundle.getParcelableArrayList(KEY_HISTORY, Bundle::class.java).orEmpty().map { message ->
@@ -761,9 +797,64 @@ internal object AgentRuntimeWire {
 
     fun attachRunSucceeded(bundle: Bundle): Boolean = bundle.getBoolean(KEY_OK)
 
-    fun steerBundle(runId: String, text: String, textCacheDir: File? = null): Bundle = Bundle().apply {
+    fun steerBundle(
+        runId: String,
+        text: String,
+        textCacheDir: File? = null,
+        images: List<WireImage> = emptyList(),
+        clientMessageId: String = "",
+        imagePreviews: List<String> = emptyList(),
+    ): Bundle = Bundle().apply {
         putString(KEY_RUN_ID, runId)
+        putString(KEY_STEER_MESSAGE_ID, clientMessageId)
         AgentWireText.put(this, KEY_STEER_TEXT, text, textCacheDir)
+        if (imagePreviews.isNotEmpty()) {
+            require(imagePreviews.size == images.size) { "Steering image preview count mismatch" }
+            AgentWireText.put(this, KEY_STEER_IMAGE_PREVIEWS, org.json.JSONArray(imagePreviews).toString(), textCacheDir)
+        }
+        putParcelableArrayList(KEY_IMAGES, ArrayList(images.map { image ->
+            Bundle().apply {
+                image.remoteUrl?.let { putString(KEY_IMAGE_URL, it) }
+                image.fileDescriptor?.let { putParcelable(KEY_IMAGE_FD, it) }
+                putString(KEY_MIME_TYPE, image.mimeType)
+                putInt(KEY_BYTES, image.bytes)
+                image.width?.let { putInt(KEY_WIDTH, it) }
+                image.height?.let { putInt(KEY_HEIGHT, it) }
+                putString(KEY_SOURCE, image.source)
+                putBoolean(KEY_PRESERVE_ORIGINAL, image.preserveOriginal)
+            }
+        }))
+    }
+
+    fun incomingSteerRequestFromBundle(bundle: Bundle): IncomingSteerRequest {
+        try {
+            val images = bundle.getParcelableArrayList(KEY_IMAGES, Bundle::class.java).orEmpty().map { image ->
+                val descriptor = image.getParcelable(KEY_IMAGE_FD, ParcelFileDescriptor::class.java)
+                val reference = image.getString(KEY_IMAGE_URL) ?: image.getString(KEY_DATA_URL)
+                require((reference == null) xor (descriptor == null)) {
+                    "图片传输项必须且只能包含引用或文件描述符"
+                }
+                WireImage(
+                    remoteUrl = reference,
+                    fileDescriptor = descriptor,
+                    mimeType = image.getString(KEY_MIME_TYPE).orEmpty(),
+                    bytes = image.getInt(KEY_BYTES),
+                    width = image.optionalInt(KEY_WIDTH),
+                    height = image.optionalInt(KEY_HEIGHT),
+                    source = image.getString(KEY_SOURCE).orEmpty(),
+                    preserveOriginal = image.getBoolean(KEY_PRESERVE_ORIGINAL, false),
+                )
+            }
+            return IncomingSteerRequest(
+                runId = bundle.getString(KEY_RUN_ID).orEmpty(),
+                clientMessageId = bundle.getString(KEY_STEER_MESSAGE_ID).orEmpty(),
+                images = images,
+                textBundle = bundle,
+            )
+        } catch (throwable: Throwable) {
+            closeImageDescriptors(bundle)
+            throw throwable
+        }
     }
 
     fun steerTextFromBundle(bundle: Bundle): String =
@@ -782,22 +873,6 @@ internal object AgentRuntimeWire {
     fun steerAcceptedFromBundle(bundle: Bundle): Boolean = bundle.getBoolean(KEY_OK)
 
     fun steerSupplementIndexFromBundle(bundle: Bundle): Int = bundle.getInt(KEY_SUPPLEMENT_INDEX)
-
-    fun cancelSubagentBundle(
-        runId: String,
-        toolCallId: String,
-        subagentId: String,
-    ): Bundle = Bundle().apply {
-        putString(KEY_RUN_ID, runId.take(128))
-        putString(KEY_TOOL_CALL_ID, toolCallId.take(128))
-        putString(KEY_SUBAGENT_ID, subagentId.take(128))
-    }
-
-    fun cancelSubagentTargetFromBundle(bundle: Bundle): Triple<String, String, String> = Triple(
-        bundle.getString(KEY_RUN_ID).orEmpty().take(128),
-        bundle.getString(KEY_TOOL_CALL_ID).orEmpty().take(128),
-        bundle.getString(KEY_SUBAGENT_ID).orEmpty().take(128),
-    )
 
     fun runIdFromBundle(bundle: Bundle): String =
         bundle.getString(KEY_RUN_ID).orEmpty()
@@ -866,6 +941,8 @@ internal object AgentRuntimeWire {
                 putInt("max_attempts", event.maxAttempts)
                 putInt("delay_ms", event.delayMs)
                 putString("reason_code", event.reasonCode)
+                putInt("key_index", event.keyIndex)
+                putInt("key_count", event.keyCount)
             }
 
             is AgentEvent.ProviderRequestStarted -> {
@@ -940,16 +1017,17 @@ internal object AgentRuntimeWire {
                 putString("name", event.name)
                 putString("args_preview", event.argsPreview)
                 event.command?.let { raw ->
-                    val safeCommand = when {
-                        event.name == AgentSubagentToolCatalog.TOOL_NAME ->
+                    val safeCommand = when (event.name) {
+                        AgentSubagentToolCatalog.TOOL_NAME ->
                             SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS) ?: raw
-                        event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
-                            io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
-                                ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
+                        in AgentFileToolCatalog.names ->
+                            FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS) ?: raw
                         else -> raw
                     }
                     putString("command", safeCommand)
                 }
+                // 详情已在源头脱敏限长，线缆只做编解码不再截断。
+                ToolCallDetailCodec.encode(event.detail)?.let { putString("detail_json", it) }
             }
 
             is AgentEvent.ToolFinished -> {
@@ -961,18 +1039,20 @@ internal object AgentRuntimeWire {
                 putInt("image_count", event.imageCount)
                 putInt("image_bytes", event.imageBytes)
                 event.success?.let { putBoolean("success", it) }
+                if (event.skipped) putBoolean("skipped", true)
                 event.command?.let { raw ->
-                    val safeCommand = when {
-                        event.name == AgentSubagentToolCatalog.TOOL_NAME ->
+                    val safeCommand = when (event.name) {
+                        AgentSubagentToolCatalog.TOOL_NAME ->
                             SubagentActivitySnapshot.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                                 ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
-                        event.name in io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog.names ->
-                            io.github.mangi.eta.agent.terminal.files.FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
+                        in AgentFileToolCatalog.names ->
+                            FileActivityPayload.sanitizeForWire(raw, MAX_DRAIN_CONTENT_CHARS)
                                 ?: raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
                         else -> raw.boundedText(MAX_DRAIN_CONTENT_CHARS)
                     }
                     putString("command", safeCommand)
                 }
+                ToolCallDetailCodec.encode(event.detail)?.let { putString("detail_json", it) }
             }
 
             is AgentEvent.SubagentProgress -> {
@@ -1001,6 +1081,7 @@ internal object AgentRuntimeWire {
                 putString("tool_call_id", event.toolCallId)
                 putString("name", event.name)
                 putBoolean("success", event.success)
+                event.durationMs?.let { putLong("duration_ms", it) }
             }
 
             is AgentEvent.ToolImagesAttached -> {
@@ -1058,6 +1139,8 @@ internal object AgentRuntimeWire {
             maxAttempts = bundle.getInt("max_attempts", 8),
             delayMs = bundle.getInt("delay_ms", 2_000),
             reasonCode = bundle.getString("reason_code").orEmpty(),
+            keyIndex = bundle.getInt("key_index", 0),
+            keyCount = bundle.getInt("key_count", 0),
         )
 
         "provider_request_started" -> AgentEvent.ProviderRequestStarted(
@@ -1127,6 +1210,7 @@ internal object AgentRuntimeWire {
             name = bundle.getString("name").orEmpty(),
             argsPreview = bundle.getString("args_preview").orEmpty(),
             command = bundle.getString("command"),
+            detail = ToolCallDetailCodec.decode(bundle.getString("detail_json")),
         )
 
         "tool_finished" -> AgentEvent.ToolFinished(
@@ -1138,7 +1222,9 @@ internal object AgentRuntimeWire {
             imageBytes = bundle.getInt("image_bytes"),
             // 旧版本 Runtime 不发送 success，缺省为 null 由消费端回退判断
             success = if (bundle.containsKey("success")) bundle.getBoolean("success") else null,
+            skipped = bundle.getBoolean("skipped"),
             command = bundle.getString("command"),
+            detail = ToolCallDetailCodec.decode(bundle.getString("detail_json")),
         )
 
         "subagent_progress" -> AgentEvent.SubagentProgress(
@@ -1160,6 +1246,7 @@ internal object AgentRuntimeWire {
             toolCallId = bundle.getString("tool_call_id").orEmpty(),
             name = bundle.getString("name").orEmpty(),
             success = bundle.getBoolean("success"),
+            durationMs = bundle.optionalLong("duration_ms"),
         )
 
         "tool_images_attached" -> AgentEvent.ToolImagesAttached(
@@ -1239,6 +1326,10 @@ internal object AgentRuntimeWire {
     private fun decodeCustomBody(raw: String?): List<CustomBody> =
         if (raw.isNullOrBlank()) emptyList()
         else runCatching { json.decodeFromString<List<CustomBody>>(raw) }.getOrDefault(emptyList())
+
+    private fun decodeExtraApiKeys(raw: String?): List<String> =
+        if (raw.isNullOrBlank()) emptyList()
+        else runCatching { json.decodeFromString<List<String>>(raw) }.getOrDefault(emptyList())
 
     private fun decodeReasoningCapabilities(raw: String?): ModelReasoningCapabilities? =
         if (raw.isNullOrBlank()) null

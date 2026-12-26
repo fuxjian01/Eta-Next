@@ -1,20 +1,11 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
 import com.sun.net.httpserver.HttpServer
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.AgentUserTurnOrigin
-import io.github.mangi.eta.agent.model.ProviderReplayState
-import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
-import io.github.mangi.eta.agent.model.provider.ProviderEvent
-import io.github.mangi.eta.agent.model.provider.ProviderRequest
-import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
-import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.data.model.CustomBody
 import io.github.mangi.eta.data.model.ModelReasoningCapabilities
 import io.github.mangi.eta.data.model.ReasoningEffort
 import kotlinx.serialization.json.JsonPrimitive
+import io.github.mangi.eta.agent.runtime.AgentRunController
 import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.util.concurrent.CountDownLatch
@@ -28,6 +19,11 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.github.mangi.eta.agent.model.provider.AgentModelClient
+import io.github.mangi.eta.agent.model.provider.AssistantBlockKind
+import io.github.mangi.eta.agent.model.provider.ProviderEvent
+import io.github.mangi.eta.agent.model.provider.ProviderRequest
+import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 
 class OpenAiChatCompletionsProviderTest {
     @Test
@@ -41,12 +37,10 @@ class OpenAiChatCompletionsProviderTest {
                 output.write(sseChunk(JSONObject().put("reasoning_content", "先分析，")).toByteArray())
                 output.flush()
                 check(firstDelta.await(5, TimeUnit.SECONDS))
-                output.write(
-                    sseChunk(
-                        JSONObject().put("reasoning_content", "再回答。").put("content", "最终答案"),
-                        finishReason = "stop",
-                    ).toByteArray(),
-                )
+                output.write(sseChunk(
+                    JSONObject().put("reasoning_content", "再回答。").put("content", "最终答案"),
+                    finishReason = "stop",
+                ).toByteArray())
                 output.flush()
                 endedBeforeTail.set(textEnded.await(5, TimeUnit.SECONDS))
                 check(endedBeforeTail.get())
@@ -64,18 +58,13 @@ class OpenAiChatCompletionsProviderTest {
                 }
             }
 
-            assertEquals("先分析，再回答。", response.assistantMessage.reasoningContent)
+            assertEquals("先分析，再回答。", response.assistantMessage.getString("reasoning_content"))
             assertTrue(endedBeforeTail.get())
-            assertEquals("最终答案", response.assistantMessage.textContent)
-            assertEquals(
-                listOf("先分析，", "再回答。"),
-                events.filterIsInstance<ProviderEvent.BlockDelta>()
-                    .filter { it.kind == AssistantBlockKind.THINKING }.map { it.delta },
-            )
-            assertEquals(
-                listOf(AssistantBlockKind.THINKING, AssistantBlockKind.TEXT),
-                events.filterIsInstance<ProviderEvent.BlockEnd>().map { it.kind },
-            )
+            assertEquals("最终答案", response.assistantMessage.getString("content"))
+            assertEquals(listOf("先分析，", "再回答。"), events.filterIsInstance<ProviderEvent.BlockDelta>()
+                .filter { it.kind == AssistantBlockKind.THINKING }.map { it.delta })
+            assertEquals(listOf(AssistantBlockKind.THINKING, AssistantBlockKind.TEXT),
+                events.filterIsInstance<ProviderEvent.BlockEnd>().map { it.kind })
             assertEquals(18, events.filterIsInstance<ProviderEvent.Usage>().single().usage.contextTokens)
         }
     }
@@ -83,28 +72,16 @@ class OpenAiChatCompletionsProviderTest {
     @Test
     fun reasoningAliasesAndStructuredDetailsDisplayOnceWithoutOpaqueFields() {
         val body = buildString {
-            append(
-                sseChunk(
-                    JSONObject().put("reasoning_content", "第一段")
-                        .put("reasoning", "第一段").put(
-                            "reasoning_details",
-                            JSONArray().put(JSONObject().put("type", "reasoning.text").put("text", "第一段")),
-                        ),
-                ),
-            )
+            append(sseChunk(JSONObject().put("reasoning_content", "第一段")
+                .put("reasoning", "第一段").put("reasoning_details", JSONArray().put(
+                    JSONObject().put("type", "reasoning.text").put("text", "第一段"),
+                ))))
             append(sseChunk(JSONObject().put("reasoning_content", JSONObject.NULL).put("reasoning", "第二段")))
-            append(
-                sseChunk(
-                    JSONObject().put("reasoning_content", "").put("reasoning", JSONObject.NULL)
-                        .put(
-                            "reasoning_details",
-                            JSONArray()
-                                .put(JSONObject().put("type", "reasoning.text").put("text", "第三段").put("signature", "opaque-signature"))
-                                .put(JSONObject().put("type", "reasoning.encrypted").put("data", "opaque-data"))
-                                .put(JSONObject().put("type", "reasoning.summary").put("summary", "摘要")),
-                        ),
-                ),
-            )
+            append(sseChunk(JSONObject().put("reasoning_content", "").put("reasoning", JSONObject.NULL)
+                .put("reasoning_details", JSONArray()
+                    .put(JSONObject().put("type", "reasoning.text").put("text", "第三段").put("signature", "opaque-signature"))
+                    .put(JSONObject().put("type", "reasoning.encrypted").put("data", "opaque-data"))
+                    .put(JSONObject().put("type", "reasoning.summary").put("summary", "摘要")))))
             append(sseChunk(JSONObject().put("content", "答案"), finishReason = "stop"))
             append("data: [DONE]\n\n")
         }
@@ -112,37 +89,24 @@ class OpenAiChatCompletionsProviderTest {
             val events = mutableListOf<ProviderEvent>()
             val response = OpenAiChatCompletionsProvider.complete(providerRequest(baseUrl), AgentRunController(), events::add)
 
-            assertEquals("第一段第二段第三段摘要", response.assistantMessage.reasoningContent)
-            assertEquals(
-                listOf("第一段", "第二段", "第三段摘要"),
-                events.filterIsInstance<ProviderEvent.BlockDelta>()
-                    .filter { it.kind == AssistantBlockKind.THINKING }.map { it.delta },
-            )
-            assertEquals(
-                "第一段第二段第三段摘要",
-                events.filterIsInstance<ProviderEvent.BlockEnd>()
-                    .single { it.kind == AssistantBlockKind.THINKING }.content,
-            )
+            assertEquals("第一段第二段第三段摘要", response.assistantMessage.getString("reasoning_content"))
+            assertEquals(listOf("第一段", "第二段", "第三段摘要"), events.filterIsInstance<ProviderEvent.BlockDelta>()
+                .filter { it.kind == AssistantBlockKind.THINKING }.map { it.delta })
+            assertEquals("第一段第二段第三段摘要", events.filterIsInstance<ProviderEvent.BlockEnd>()
+                .single { it.kind == AssistantBlockKind.THINKING }.content)
         }
     }
 
     @Test
     fun multilineDataFramesPreserveThinkingAndText() {
-        val payload = JSONObject().put(
-            "choices",
-            JSONArray().put(
-                JSONObject().put(
-                    "delta",
-                    JSONObject().put("reasoning_content", "分析\n继续").put("content", "答案"),
-                ),
-            ),
-        ).toString(2)
+        val payload = JSONObject().put("choices", JSONArray().put(JSONObject().put("delta", JSONObject()
+            .put("reasoning_content", "分析\n继续").put("content", "答案")))).toString(2)
         val body = ": keepalive\r\n\r\n" +
             payload.lines().joinToString("\r\n") { "data: $it" } + "\r\n\r\ndata: [DONE]\r\n\r\n"
         withSseServer(body) { baseUrl ->
             val response = OpenAiChatCompletionsProvider.complete(providerRequest(baseUrl), AgentRunController())
-            assertEquals("分析\n继续", response.assistantMessage.reasoningContent)
-            assertEquals("答案", response.assistantMessage.textContent)
+            assertEquals("分析\n继续", response.assistantMessage.getString("reasoning_content"))
+            assertEquals("答案", response.assistantMessage.getString("content"))
         }
     }
 
@@ -159,15 +123,15 @@ class OpenAiChatCompletionsProviderTest {
             val response = OpenAiChatCompletionsProvider.complete(
                 request = providerRequest(baseUrl),
                 runController = AgentRunController(),
-                onEvent = events::add,
+                onEvent = events::add
             )
 
-            assertEquals("Hello", response.assistantMessage.textContent)
+            assertEquals("Hello", response.assistantMessage.getString("content"))
             assertEquals(
                 "Hello",
                 events.filterIsInstance<ProviderEvent.BlockDelta>()
                     .filter { it.kind == AssistantBlockKind.TEXT }
-                    .joinToString("") { it.delta },
+                    .joinToString("") { it.delta }
             )
         }
     }
@@ -234,13 +198,13 @@ class OpenAiChatCompletionsProviderTest {
             val response = OpenAiChatCompletionsProvider.complete(
                 request = providerRequest(baseUrl),
                 runController = AgentRunController(),
-                onEvent = events::add,
+                onEvent = events::add
             )
 
-            assertEquals("完成", response.assistantMessage.textContent)
+            assertEquals("完成", response.assistantMessage.getString("content"))
             assertEquals(
                 12,
-                events.filterIsInstance<ProviderEvent.Usage>().single().usage.contextTokens,
+                events.filterIsInstance<ProviderEvent.Usage>().single().usage.contextTokens
             )
         }
     }
@@ -254,7 +218,7 @@ class OpenAiChatCompletionsProviderTest {
                     code = 502,
                     message = "Provider disconnected unexpectedly",
                     errorType = "provider_unavailable",
-                ),
+                )
             )
         }
 
@@ -264,7 +228,7 @@ class OpenAiChatCompletionsProviderTest {
                     request = providerRequest(baseUrl) {
                         it.copy(providerSourceType = "openrouter")
                     },
-                    runController = AgentRunController(),
+                    runController = AgentRunController()
                 )
             }.exceptionOrNull()
 
@@ -306,13 +270,12 @@ class OpenAiChatCompletionsProviderTest {
 
         withSseServer(body, onRequest = requestBody::set) { baseUrl ->
             val request = providerRequest(baseUrl).copy(
-                messages = listOf(
-                    AgentMessage.system("基础约束"),
-                    AgentMessage.userText("旧问题"),
-                    AgentMessage.system("动态上下文"),
-                    AgentMessage.assistant(content = "旧回答"),
-                    AgentMessage.userText("当前问题"),
-                ),
+                messages = JSONArray()
+                    .put(JSONObject().put("role", "system").put("content", "基础约束"))
+                    .put(JSONObject().put("role", "user").put("content", "旧问题"))
+                    .put(JSONObject().put("role", "system").put("content", "动态上下文"))
+                    .put(JSONObject().put("role", "assistant").put("content", "旧回答"))
+                    .put(JSONObject().put("role", "user").put("content", "当前问题")),
             )
 
             OpenAiChatCompletionsProvider.complete(request, AgentRunController())
@@ -340,11 +303,11 @@ class OpenAiChatCompletionsProviderTest {
                                     "function",
                                     JSONObject()
                                         .put("name", "term")
-                                        .put("arguments", "{\"a\""),
-                                ),
-                        ),
-                    ),
-                ),
+                                        .put("arguments", "{\"a\"")
+                                )
+                        )
+                    )
+                )
             )
             append(
                 sseChunk(
@@ -357,12 +320,12 @@ class OpenAiChatCompletionsProviderTest {
                                     "function",
                                     JSONObject()
                                         .put("name", "inal")
-                                        .put("arguments", ":1}"),
-                                ),
-                        ),
+                                        .put("arguments", ":1}")
+                                )
+                        )
                     ),
-                    finishReason = "tool_calls",
-                ),
+                    finishReason = "tool_calls"
+                )
             )
             append("data: [DONE]\n\n")
         }
@@ -372,19 +335,21 @@ class OpenAiChatCompletionsProviderTest {
             val response = OpenAiChatCompletionsProvider.complete(
                 request = providerRequest(baseUrl),
                 runController = AgentRunController(),
-                onEvent = events::add,
+                onEvent = events::add
             )
 
-            val toolCall = response.assistantMessage.toolCalls.single()
-            assertEquals("call_1", toolCall.id)
-            assertEquals("terminal", toolCall.name)
-            assertEquals("{\"a\":1}", toolCall.argumentsJson)
-            assertEquals("需要调用工具。", response.assistantMessage.reasoningContent)
+            val toolCall = response.assistantMessage
+                .getJSONArray("tool_calls")
+                .getJSONObject(0)
+            assertEquals("call_1", toolCall.getString("id"))
+            assertEquals("terminal", toolCall.getJSONObject("function").getString("name"))
+            assertEquals("{\"a\":1}", toolCall.getJSONObject("function").getString("arguments"))
+            assertEquals("需要调用工具。", response.assistantMessage.getString("reasoning_content"))
             assertEquals(
                 "需要调用工具。",
                 events.filterIsInstance<ProviderEvent.BlockDelta>()
                     .filter { it.kind == AssistantBlockKind.THINKING }
-                    .joinToString("") { it.delta },
+                    .joinToString("") { it.delta }
             )
             assertEquals(2, events.filterIsInstance<ProviderEvent.BlockDelta>().count { it.kind == AssistantBlockKind.TOOL_CALL })
         }
@@ -396,8 +361,14 @@ class OpenAiChatCompletionsProviderTest {
             .put("prompt_tokens", 10)
             .put("completion_tokens", 8)
             .put("total_tokens", 18)
-            .put("completion_tokens_details", JSONObject().put("reasoning_tokens", 5))
-            .put("prompt_tokens_details", JSONObject().put("cached_tokens", 3))
+            .put(
+                "completion_tokens_details",
+                JSONObject().put("reasoning_tokens", 5)
+            )
+            .put(
+                "prompt_tokens_details",
+                JSONObject().put("cached_tokens", 3)
+            )
         val body = buildString {
             append(sseChunk(JSONObject().put("reasoning_content", "先分析")))
             append(sseChunk(JSONObject().put("content", "结果"), finishReason = "stop"))
@@ -414,16 +385,16 @@ class OpenAiChatCompletionsProviderTest {
                     configTransform = {
                         it.copy(
                             thinkingEnabled = true,
-                            extraBodyJson = """{"enable_thinking":false,"thinking_budget":50}""",
+                            extraBodyJson = """{"enable_thinking":false,"thinking_budget":50}"""
                         )
-                    },
+                    }
                 ),
                 runController = AgentRunController(),
-                onEvent = events::add,
+                onEvent = events::add
             )
 
-            assertEquals("结果", response.assistantMessage.textContent)
-            assertEquals("先分析", response.assistantMessage.reasoningContent)
+            assertEquals("结果", response.assistantMessage.getString("content"))
+            assertEquals("先分析", response.assistantMessage.getString("reasoning_content"))
             val parsedUsage = events.filterIsInstance<ProviderEvent.Usage>().single().usage
             assertEquals(18, parsedUsage.contextTokens)
             assertEquals(10, parsedUsage.inputTokens)
@@ -434,7 +405,9 @@ class OpenAiChatCompletionsProviderTest {
             val request = JSONObject(requestBody.get())
             assertEquals(false, request.getBoolean("enable_thinking"))
             assertEquals(50, request.getInt("thinking_budget"))
-            assertTrue(request.getJSONObject("stream_options").getBoolean("include_usage"))
+            assertTrue(
+                request.getJSONObject("stream_options").getBoolean("include_usage")
+            )
         }
     }
 
@@ -446,7 +419,7 @@ class OpenAiChatCompletionsProviderTest {
             val thrown = runCatching {
                 OpenAiChatCompletionsProvider.complete(
                     request = providerRequest(baseUrl),
-                    runController = AgentRunController(),
+                    runController = AgentRunController()
                 )
             }.exceptionOrNull()
 
@@ -533,242 +506,57 @@ class OpenAiChatCompletionsProviderTest {
     }
 
     @Test
-    fun streamsAndReplaysStructuredReasoningDetailsAcrossToolTurns() {
-        val toolCallDelta = JSONArray().put(
-            JSONObject()
-                .put("index", 0)
-                .put("id", "call_or_1")
-                .put("type", "function")
-                .put("function", JSONObject().put("name", "lookup").put("arguments", "{\"q\":\"eta\"}")),
-        )
-        val body = buildString {
-            append(
-                sseChunk(
-                    JSONObject().put(
-                        "reasoning_details",
-                        JSONArray().put(
-                            JSONObject()
-                                .put("type", "reasoning.text")
-                                .put("id", "rt-1")
-                                .put("index", 0)
-                                .put("text", "第一部分，"),
-                        ),
-                    ),
-                ),
-            )
-            append(
-                sseChunk(
-                    JSONObject().put(
-                        "reasoning_details",
-                        JSONArray()
-                            .put(
-                                JSONObject()
-                                    .put("type", "reasoning.text")
-                                    .put("id", "rt-1")
-                                    .put("index", 0)
-                                    .put("text", "第二部分。")
-                                    .put("signature", "sig-rt-1"),
-                            )
-                            .put(
-                                JSONObject()
-                                    .put("type", "reasoning.encrypted")
-                                    .put("id", "re-1")
-                                    .put("data", "enc-blob"),
-                            ),
-                    ).put("tool_calls", toolCallDelta),
-                    finishReason = "tool_calls",
-                ),
-            )
-            append("data: [DONE]\n\n")
-        }
-
-        lateinit var baseUrlUsed: String
-        lateinit var assistant: AgentMessage.Assistant
-        withSseServer(body) { baseUrl ->
-            baseUrlUsed = baseUrl
-            assistant = OpenAiChatCompletionsProvider.complete(
-                request = providerRequest(baseUrl) {
-                    it.copy(providerSourceType = "openrouter", model = "anthropic/claude-sonnet-5")
-                },
-                runController = AgentRunController(),
-            ).assistantMessage
-        }
-
-        assertEquals("第一部分，第二部分。", assistant.reasoningContent)
-        val replay = assistant.replayState as? ProviderReplayState.OpenAiChatReasoning
-        assertNotNull(replay?.detailsJson)
-
-        val followUp = OpenAiChatCompletionsProvider.buildRequestJson(
+    fun openRouterAnthropicCompactionCacheBreakpointSkipsTrailingPrompt() {
+        // OpenRouter Anthropic 路由发起 COMPACTION 时，断点落在历史末条，不给一次性压缩指令写入 cache_control。
+        val request = OpenAiChatCompletionsProvider.buildRequestJson(
             config = AgentModelClient.ModelConfig(
                 providerSourceType = "openrouter",
-                baseUrl = baseUrlUsed,
-                apiKey = "test-key",
+                baseUrl = "https://openrouter.ai/api/v1",
+                apiKey = "fixture",
                 model = "anthropic/claude-sonnet-5",
-                systemPrompt = "系统约束",
+                systemPrompt = "系统指令",
             ),
-            messages = listOf(
-                AgentMessage.system("系统约束"),
-                AgentMessage.userText("查询"),
-                assistant,
-                AgentMessage.ToolResult(toolCallId = "call_or_1", content = "{\"ok\":true}"),
+            messages = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", "系统指令"))
+                .put(JSONObject().put("role", "user").put("content", "分析代码"))
+                .put(JSONObject().put("role", "assistant").put("content", "分析完成"))
+                .put(
+                    JSONObject().put("role", "user").put("content", "请生成摘要")
+                        .put("_eta_compaction_prompt", true),
+                ),
+            tools = JSONArray().put(
+                JSONObject().put("type", "function").put(
+                    "function",
+                    JSONObject().put("name", "read_file")
+                        .put("parameters", JSONObject().put("type", "object")),
+                ),
             ),
+            purpose = ProviderRequestPurpose.COMPACTION,
         )
-        val sentMessages = followUp.getJSONArray("messages")
-        val assistantJson = sentMessages.getJSONObject(2)
-        val details = assistantJson.getJSONArray("reasoning_details")
-        assertEquals(2, details.length())
-        assertEquals("第一部分，第二部分。", details.getJSONObject(0).getString("text"))
-        assertEquals("sig-rt-1", details.getJSONObject(0).getString("signature"))
-        assertEquals("enc-blob", details.getJSONObject(1).getString("data"))
-        assertTrue(!assistantJson.has("reasoning_content"))
-
-        // 切换目标端点后应剥离异源 reasoning_details 与异源思考，避免伪造或污染新模型上下文。
-        val crossOrigin = OpenAiChatCompletionsProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerSourceType = "deepseek",
-                baseUrl = "https://api.deepseek.com",
-                apiKey = "test-key",
-                model = "deepseek-reasoner",
-                systemPrompt = "",
-            ),
-            messages = listOf(
-                AgentMessage.userText("查询"),
-                assistant,
-                AgentMessage.ToolResult(toolCallId = "call_or_1", content = "{\"ok\":true}"),
-            ),
-        )
-        val degradedAssistant = crossOrigin.getJSONArray("messages").getJSONObject(1)
-        assertTrue(!degradedAssistant.has("reasoning_details"))
-        assertTrue(!degradedAssistant.has("reasoning_content"))
-
-        // DeepSeek 启用思考时仍满足其协议必需键，只补空串而不回传异源模型的思维链文本。
-        val crossOriginActiveDeepSeek = OpenAiChatCompletionsProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerSourceType = "deepseek",
-                baseUrl = "https://api.deepseek.com",
-                apiKey = "test-key",
-                model = "deepseek-reasoner",
-                systemPrompt = "",
-                thinkingEnabled = true,
-            ),
-            messages = listOf(
-                AgentMessage.userText("查询"),
-                assistant,
-                AgentMessage.ToolResult(toolCallId = "call_or_1", content = "{\"ok\":true}"),
-            ),
-        )
-        val activeDeepSeekAssistant = crossOriginActiveDeepSeek.getJSONArray("messages").getJSONObject(1)
-        assertTrue(!activeDeepSeekAssistant.has("reasoning_details"))
-        assertEquals("", activeDeepSeekAssistant.getString("reasoning_content"))
+        val messages = request.getJSONArray("messages")
+        val historyAssistantContent = messages.getJSONObject(2).getJSONArray("content").getJSONObject(0)
+        assertEquals("ephemeral", historyAssistantContent.getJSONObject("cache_control").getString("type"))
+        assertTrue(messages.getJSONObject(3).opt("content") is String)
     }
 
     @Test
-    fun enforcesDeepSeekEmptyReasoningFieldDeveloperRoleCacheControlAndTemperatureRules() {
-        val toolCallAssistant = AgentMessage.assistant(
-            content = "",
-            toolCalls = listOf(AgentModelClient.ToolCall("call_ds", "lookup", "{}")),
-        )
-        val deepSeekJson = OpenAiChatCompletionsProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerSourceType = "deepseek",
-                baseUrl = "https://api.deepseek.com",
-                apiKey = "test-key",
-                model = "deepseek-reasoner",
-                systemPrompt = "",
-                thinkingEnabled = true,
-            ),
-            messages = listOf(
-                AgentMessage.userText("查一下"),
-                toolCallAssistant,
-                AgentMessage.ToolResult(toolCallId = "call_ds", content = "ok"),
-            ),
-        )
-        val dsAssistant = deepSeekJson.getJSONArray("messages").getJSONObject(1)
-        assertTrue(dsAssistant.has("reasoning_content"))
-        assertEquals("", dsAssistant.getString("reasoning_content"))
-
-        // OpenCode 网关回传 `reasoning` 字段时，回放必须归一化为 `reasoning_content`。
-        val openCodeAssistant = AgentMessage.Assistant(
-            blocks = listOf(
-                io.github.mangi.eta.agent.model.AgentAssistantBlock.Thinking("推理轨迹"),
-                io.github.mangi.eta.agent.model.AgentAssistantBlock.Text("结果"),
-            ),
-            replayState = ProviderReplayState.OpenAiChatReasoning(
-                field = "reasoning",
-                origin = io.github.mangi.eta.agent.model.ProviderReplayOrigin(
-                    endpoint = io.github.mangi.eta.agent.model.provider.EndpointKind.CHAT_COMPLETIONS,
-                    model = "kimi-k2.5",
-                ),
-            ),
-        )
-        val openCodeJson = OpenAiChatCompletionsProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                baseUrl = "https://opencode.ai/zen/v1",
-                apiKey = "test-key",
-                model = "kimi-k2.5",
-                systemPrompt = "",
-            ),
-            messages = listOf(AgentMessage.userText("你好"), openCodeAssistant, AgentMessage.userText("继续")),
-        )
-        val ocAssistant = openCodeJson.getJSONArray("messages").getJSONObject(1)
-        assertEquals("推理轨迹", ocAssistant.getString("reasoning_content"))
-        assertTrue(!ocAssistant.has("reasoning"))
-
-        // 官方 OpenAI 推理请求使用 developer 角色并在激活思考时移除 temperature；effort=none 时保留 temperature。
-        val openAiReasoningCapabilities = ModelReasoningCapabilities(
-            supportedEfforts = listOf(ReasoningEffort.LOW, ReasoningEffort.MEDIUM, ReasoningEffort.HIGH),
-            canDisable = true,
-        )
-        val openAiActive = OpenAiChatCompletionsProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerSourceType = "openai",
-                baseUrl = "https://api.openai.com/v1",
-                apiKey = "test-key",
-                model = "gpt-5.4",
-                systemPrompt = "系统规则",
-                thinkingEnabled = true,
-                reasoningEffort = ReasoningEffort.HIGH,
-                reasoningCapabilities = openAiReasoningCapabilities,
-                customBody = listOf(CustomBody("temperature", JsonPrimitive(0.4))),
-            ),
-            messages = listOf(AgentMessage.system("系统规则"), AgentMessage.userText("执行")),
-        )
-        assertEquals("developer", openAiActive.getJSONArray("messages").getJSONObject(0).getString("role"))
-        assertEquals("high", openAiActive.getString("reasoning_effort"))
-        assertTrue(!openAiActive.has("temperature"))
-
-        val openAiOff = OpenAiChatCompletionsProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerSourceType = "openai",
-                baseUrl = "https://api.openai.com/v1",
-                apiKey = "test-key",
-                model = "gpt-5.4",
-                systemPrompt = "系统规则",
-                thinkingEnabled = false,
-                reasoningEffort = ReasoningEffort.OFF,
-                reasoningCapabilities = openAiReasoningCapabilities,
-                customBody = listOf(CustomBody("temperature", JsonPrimitive(0.4))),
-            ),
-            messages = listOf(AgentMessage.system("系统规则"), AgentMessage.userText("执行")),
-        )
-        assertEquals("none", openAiOff.getString("reasoning_effort"))
-        assertEquals(0.4, openAiOff.getDouble("temperature"), 0.0001)
-
-        // OpenRouter `anthropic/*` Chat 路由为 system、末尾工具与最后一条 user/tool 注入 cache_control 断点。
+    fun openRouterAnthropicChatCacheBreakpointsCoverSystemToolsAndHistory() {
         val openRouterClaude = OpenAiChatCompletionsProvider.buildRequestJson(
             config = AgentModelClient.ModelConfig(
                 providerSourceType = "openrouter",
                 baseUrl = "https://openrouter.ai/api/v1",
-                apiKey = "test-key",
+                apiKey = "fixture",
                 model = "anthropic/claude-sonnet-5",
                 systemPrompt = "系统指令",
             ),
-            messages = listOf(AgentMessage.system("系统指令"), AgentMessage.userText("分析代码")),
-            tools = listOf(
-                AgentToolDefinition.of(
-                    name = "read_file",
-                    description = "读取文件",
-                    parameters = JSONObject().put("type", "object"),
+            messages = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", "系统指令"))
+                .put(JSONObject().put("role", "user").put("content", "分析代码")),
+            tools = JSONArray().put(
+                JSONObject().put("type", "function").put(
+                    "function",
+                    JSONObject().put("name", "read_file")
+                        .put("parameters", JSONObject().put("type", "object")),
                 ),
             ),
         )
@@ -788,59 +576,22 @@ class OpenAiChatCompletionsProviderTest {
             openRouterClaude.getJSONArray("tools").getJSONObject(0)
                 .getJSONObject("cache_control").getString("type"),
         )
-
-        // OpenRouter Anthropic 路由发起 COMPACTION 时，断点落在历史末条，不给一次性压缩指令写入 cache_control。
-        val openRouterCompaction = OpenAiChatCompletionsProvider.buildRequestJson(
-            config = AgentModelClient.ModelConfig(
-                providerSourceType = "openrouter",
-                baseUrl = "https://openrouter.ai/api/v1",
-                apiKey = "test-key",
-                model = "anthropic/claude-sonnet-5",
-                systemPrompt = "系统指令",
-            ),
-            messages = listOf(
-                AgentMessage.system("系统指令"),
-                AgentMessage.userText("分析代码"),
-                AgentMessage.assistant(content = "分析完成"),
-                AgentMessage.userText(
-                    "请生成摘要",
-                    origin = AgentUserTurnOrigin.COMPACTION_PROMPT,
-                ),
-            ),
-            tools = listOf(
-                AgentToolDefinition.of(
-                    name = "read_file",
-                    description = "读取文件",
-                    parameters = JSONObject().put("type", "object"),
-                ),
-            ),
-            purpose = ProviderRequestPurpose.COMPACTION,
-        )
-        val compactMessages = openRouterCompaction.getJSONArray("messages")
-        val historyAssistantContent = compactMessages.getJSONObject(2).getJSONArray("content").getJSONObject(0)
-        assertEquals("ephemeral", historyAssistantContent.getJSONObject("cache_control").getString("type"))
-        assertTrue(compactMessages.getJSONObject(3).opt("content") is String)
     }
 
     @Test
     fun mistralOmitsStreamOptionsAndExtraReasoningFieldsAndNormalizesToolCallIds() {
-        val persistedAssistant = AgentMessage.assistant(
-            content = "第一轮回答",
-            reasoningContent = "仅用于历史展示的旧思考",
-            toolCalls = listOf(AgentModelClient.ToolCall("call_openai_long_1", "lookup", "{}")),
-        )
-        val foreignAssistant = AgentMessage.assistant(
-            content = "其他模型回答",
-            reasoningContent = "其他模型的思考",
-            replayState = ProviderReplayState.OpenAiChatReasoning(
-                field = "reasoning_content",
-                origin = io.github.mangi.eta.agent.model.ProviderReplayOrigin(
-                    endpoint = io.github.mangi.eta.agent.model.provider.EndpointKind.CHAT_COMPLETIONS,
-                    sourceType = "deepseek",
-                    model = "deepseek-reasoner",
+        val persistedAssistant = JSONObject().put("role", "assistant").put("content", "第一轮回答")
+            .put("reasoning_content", "仅用于历史展示的旧思考")
+            .put(
+                "tool_calls",
+                JSONArray().put(
+                    JSONObject().put("id", "call_openai_long_1").put("type", "function")
+                        .put("function", JSONObject().put("name", "lookup").put("arguments", "{}")),
                 ),
-            ),
-        )
+            )
+        val foreignAssistant = JSONObject().put("role", "assistant").put("content", "其他模型回答")
+            .put("reasoning_content", "其他模型的思考")
+            .put("_eta_chat_reasoning_field", "reasoning_content")
 
         val request = OpenAiChatCompletionsProvider.buildRequestJson(
             config = AgentModelClient.ModelConfig(
@@ -850,14 +601,13 @@ class OpenAiChatCompletionsProviderTest {
                 model = "mistral-large-latest",
                 systemPrompt = "系统约束",
             ),
-            messages = listOf(
-                AgentMessage.system("系统约束"),
-                AgentMessage.userText("第一轮"),
-                persistedAssistant,
-                AgentMessage.ToolResult(toolCallId = "call_openai_long_1", content = "{\"ok\":true}"),
-                foreignAssistant,
-                AgentMessage.userText("第二轮"),
-            ),
+            messages = JSONArray()
+                .put(JSONObject().put("role", "system").put("content", "系统约束"))
+                .put(JSONObject().put("role", "user").put("content", "第一轮"))
+                .put(persistedAssistant)
+                .put(JSONObject().put("role", "tool").put("tool_call_id", "call_openai_long_1").put("content", "{\"ok\":true}"))
+                .put(foreignAssistant)
+                .put(JSONObject().put("role", "user").put("content", "第二轮")),
         )
 
         assertTrue(!request.has("stream_options"))
@@ -900,7 +650,7 @@ class OpenAiChatCompletionsProviderTest {
                                     .put("type", "thinking")
                                     .put("thinking", JSONArray().put(JSONObject().put("type", "text").put("text", "再调用工具"))),
                             )
-                            .put(JSONObject().put("type", "text").put("text", "马上查询")),
+                            .put(JSONObject().put("type", "text").put("text", "马上查询"))),
                     ),
                 ),
             )
@@ -922,7 +672,7 @@ class OpenAiChatCompletionsProviderTest {
             append("data: [DONE]\n\n")
         }
 
-        lateinit var assistant: AgentMessage.Assistant
+        lateinit var assistant: JSONObject
         withSseServer(body) { baseUrl ->
             assistant = OpenAiChatCompletionsProvider.complete(
                 request = providerRequest(baseUrl) {
@@ -932,10 +682,9 @@ class OpenAiChatCompletionsProviderTest {
             ).assistantMessage
         }
 
-        assertEquals("先分析，再调用工具", assistant.reasoningContent)
-        assertEquals("马上查询", assistant.textContent)
-        val replay = assistant.replayState as? ProviderReplayState.OpenAiChatReasoning
-        assertEquals(true, replay?.contentThinkingChunks)
+        assertEquals("先分析，再调用工具", assistant.getString("reasoning_content"))
+        assertEquals("马上查询", assistant.getString("content"))
+        assertEquals(true, assistant.getBoolean("_eta_chat_content_thinking_chunks"))
 
         val sameOriginFollowUp = OpenAiChatCompletionsProvider.buildRequestJson(
             config = AgentModelClient.ModelConfig(
@@ -945,11 +694,10 @@ class OpenAiChatCompletionsProviderTest {
                 model = "magistral-medium-latest",
                 systemPrompt = "",
             ),
-            messages = listOf(
-                AgentMessage.userText("查一下"),
-                assistant,
-                AgentMessage.ToolResult(toolCallId = "AbC123xYz", content = "{\"ok\":true}"),
-            ),
+            messages = JSONArray()
+                .put(JSONObject().put("role", "user").put("content", "查一下"))
+                .put(assistant)
+                .put(JSONObject().put("role", "tool").put("tool_call_id", "AbC123xYz").put("content", "{\"ok\":true}")),
         )
         val replayedAssistant = sameOriginFollowUp.getJSONArray("messages").getJSONObject(1)
         assertTrue(!replayedAssistant.has("reasoning_content"))
@@ -971,11 +719,10 @@ class OpenAiChatCompletionsProviderTest {
                 model = "gpt-5.4",
                 systemPrompt = "",
             ),
-            messages = listOf(
-                AgentMessage.userText("查一下"),
-                assistant,
-                AgentMessage.ToolResult(toolCallId = "AbC123xYz", content = "{\"ok\":true}"),
-            ),
+            messages = JSONArray()
+                .put(JSONObject().put("role", "user").put("content", "查一下"))
+                .put(assistant)
+                .put(JSONObject().put("role", "tool").put("tool_call_id", "AbC123xYz").put("content", "{\"ok\":true}")),
         )
         val strippedAssistant = crossOriginFollowUp.getJSONArray("messages").getJSONObject(1)
         assertEquals("马上查询", strippedAssistant.getString("content"))
@@ -995,11 +742,15 @@ class OpenAiChatCompletionsProviderTest {
                 "additionalProperties":false
             }""",
         )
-        val tool = AgentToolDefinition.of(
-            name = "mcp_fetch",
-            description = "外部工具",
-            parameters = rawSchema,
-        )
+        val tool = JSONObject()
+            .put("type", "function")
+            .put(
+                "function",
+                JSONObject()
+                    .put("name", "mcp_fetch")
+                    .put("description", "外部工具")
+                    .put("parameters", rawSchema),
+            )
 
         val request = OpenAiChatCompletionsProvider.buildRequestJson(
             config = AgentModelClient.ModelConfig(
@@ -1009,8 +760,8 @@ class OpenAiChatCompletionsProviderTest {
                 model = "grok-4.7",
                 systemPrompt = "",
             ),
-            messages = listOf(AgentMessage.userText("读取网页")),
-            tools = listOf(tool),
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", "读取网页")),
+            tools = JSONArray().put(tool),
         )
 
         val sentParameters = request.getJSONArray("tools")
@@ -1026,7 +777,7 @@ class OpenAiChatCompletionsProviderTest {
             assertTrue(branch.getJSONObject("properties").has("url"))
             assertTrue(branch.getJSONObject("properties").has("document_id"))
         }
-        assertTrue(!tool.parametersObject().getJSONArray("oneOf").getJSONObject(0).has("type"))
+        assertTrue(!rawSchema.getJSONArray("oneOf").getJSONObject(0).has("type"))
     }
 
     @Test
@@ -1058,12 +809,12 @@ class OpenAiChatCompletionsProviderTest {
                     ),
                 ),
             ),
-            messages = listOf(AgentMessage.userText("你好")),
-            tools = listOf(
-                AgentToolDefinition.of(
-                    name = "lookup",
-                    description = "查询",
-                    parameters = JSONObject().put("type", "object"),
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+            tools = JSONArray().put(
+                JSONObject().put("type", "function").put(
+                    "function",
+                    JSONObject().put("name", "lookup").put("description", "查询")
+                        .put("parameters", JSONObject().put("type", "object")),
                 ),
             ),
         )
@@ -1090,7 +841,8 @@ class OpenAiChatCompletionsProviderTest {
                 contextWindow = 128_000,
                 maxOutputTokens = 32_768,
             ),
-            messages = listOf(AgentMessage.userText("你好")),
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+            tools = JSONArray(),
         )
         assertEquals(32_768, officialOpenAi.getInt("max_completion_tokens"))
         assertTrue(!officialOpenAi.has("max_tokens"))
@@ -1105,7 +857,8 @@ class OpenAiChatCompletionsProviderTest {
                 contextWindow = 10_000,
                 maxOutputTokens = 10_000,
             ),
-            messages = listOf(AgentMessage.userText("a".repeat(24_000))),
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", "a".repeat(24_000))),
+            tools = JSONArray(),
         )
         assertTrue(!deepSeek.has("max_completion_tokens"))
         assertTrue(deepSeek.getInt("max_tokens") in 1_024 until 5_000)
@@ -1120,7 +873,8 @@ class OpenAiChatCompletionsProviderTest {
                 maxOutputTokens = 32_768,
                 customBody = listOf(CustomBody("max_completion_tokens", JsonPrimitive(4_096))),
             ),
-            messages = listOf(AgentMessage.userText("你好")),
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+            tools = JSONArray(),
         )
         assertEquals(4_096, customOverride.getInt("max_completion_tokens"))
 
@@ -1132,7 +886,8 @@ class OpenAiChatCompletionsProviderTest {
                 model = "custom-model",
                 systemPrompt = "",
             ),
-            messages = listOf(AgentMessage.userText("你好")),
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", "你好")),
+            tools = JSONArray(),
         )
         assertTrue(!unset.has("max_tokens"))
         assertTrue(!unset.has("max_completion_tokens"))
@@ -1140,7 +895,7 @@ class OpenAiChatCompletionsProviderTest {
 
     private fun providerRequest(
         baseUrl: String,
-        configTransform: (AgentModelClient.ModelConfig) -> AgentModelClient.ModelConfig = { it },
+        configTransform: (AgentModelClient.ModelConfig) -> AgentModelClient.ModelConfig = { it }
     ): ProviderRequest =
         ProviderRequest(
             config = configTransform(
@@ -1150,10 +905,11 @@ class OpenAiChatCompletionsProviderTest {
                     apiKey = "test-key",
                     model = "test-model",
                     systemPrompt = "",
-                    terminalTools = true,
-                ),
+                    terminalTools = true
+                )
             ),
-            messages = listOf(AgentMessage.userText("hi")),
+            messages = JSONArray().put(JSONObject().put("role", "user").put("content", "hi")),
+            tools = JSONArray()
         )
 
     @Test
@@ -1211,33 +967,29 @@ class OpenAiChatCompletionsProviderTest {
         errorType: String,
     ): String =
         "data: ${JSONObject()
-            .put(
-                "error",
+            .put("error", JSONObject()
+                .put("code", code)
+                .put("message", message)
+                .put("metadata", JSONObject().put("error_type", errorType)))
+            .put("choices", JSONArray().put(
                 JSONObject()
-                    .put("code", code)
-                    .put("message", message)
-                    .put("metadata", JSONObject().put("error_type", errorType)),
-            )
-            .put(
-                "choices",
-                JSONArray().put(
-                    JSONObject()
-                        .put("delta", JSONObject().put("content", ""))
-                        .put("finish_reason", "error"),
-                ),
-            )}\n\n"
+                    .put("delta", JSONObject().put("content", ""))
+                    .put("finish_reason", "error")
+            ))}\n\n"
 
     private fun withSseServer(
         body: String,
         onRequest: (String) -> Unit = {},
         writeBody: ((OutputStream) -> Unit)? = null,
-        block: (String) -> Unit,
+        block: (String) -> Unit
     ) {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val executor = Executors.newSingleThreadExecutor()
         server.executor = executor
         server.createContext("/chat/completions") { exchange ->
-            onRequest(exchange.requestBody.use { input -> input.readBytes().toString(Charsets.UTF_8) })
+            onRequest(exchange.requestBody.use { input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            })
             val bytes = body.toByteArray(Charsets.UTF_8)
             exchange.responseHeaders.add("Content-Type", "text/event-stream")
             exchange.sendResponseHeaders(200, if (writeBody == null) bytes.size.toLong() else 0)

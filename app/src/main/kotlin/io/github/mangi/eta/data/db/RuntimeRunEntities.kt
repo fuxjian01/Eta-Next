@@ -26,6 +26,13 @@ internal data class RuntimeResultEntity(
     @ColumnInfo(name = "created_at") val createdAt: Long,
 )
 
+/** 主动巡检用：最近失败运行的轻量行，只取错误文本与时间，不读正文/分块。 */
+internal data class RecentFailedRunRow(
+    @ColumnInfo(name = "run_id") val runId: String,
+    val error: String?,
+    @ColumnInfo(name = "created_at") val createdAt: Long,
+)
+
 /** drain 只枚举归属与运行标识，不读取正文或分块。 */
 internal data class RuntimeResultHeader(
     @ColumnInfo(name = "run_id") val runId: String,

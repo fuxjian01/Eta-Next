@@ -5,9 +5,6 @@ import android.view.View
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
@@ -16,64 +13,29 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import io.github.mangi.eta.ui.app.LocalHorizontalCutoutSides
 import io.github.mangi.eta.ui.app.LocalPlatformDensity
 import kotlin.math.roundToInt
 
-internal val WideScreenMinWidth = 600.dp
+private val WideScreenMinWidth = 600.dp
+// Browser 2.0 平板伴随分屏门槛（上游同值）；聊天内容最大宽供舞台对齐。
 internal val DockedConversationPaneMinWidth = 840.dp
-internal val MaxPageContentWidth = 840.dp
 internal val MaxChatContentWidth = 820.dp
-
-internal val DualPaneMasterMinWidth = 340.dp
-internal val DualPaneMasterMaxWidth = 380.dp
-internal val DualPaneDetailMinWidth = 420.dp
-internal val DualPaneDividerWidth = 1.dp
-internal val DualPaneMinWidth = DualPaneMasterMinWidth + DualPaneDividerWidth + DualPaneDetailMinWidth
-
-@Immutable
-internal data class HorizontalSafeInsets(
-    val start: Dp,
-    val end: Dp,
-)
-
-@Composable
-internal fun rememberHorizontalSafeInsets(): HorizontalSafeInsets {
-    val layoutDirection = LocalLayoutDirection.current
-    val padding = WindowInsets.displayCutout.union(WindowInsets.navigationBars).asPaddingValues()
-    return HorizontalSafeInsets(
-        start = padding.calculateStartPadding(layoutDirection),
-        end = padding.calculateEndPadding(layoutDirection),
-    )
-}
-
-internal fun calculateDualPaneMasterWidth(availableWidth: Dp): Dp =
-    (availableWidth * 0.36f).coerceIn(DualPaneMasterMinWidth, DualPaneMasterMaxWidth)
-
-internal fun adaptiveGridColumnCount(
-    availableWidth: Dp,
-    minColumnWidth: Dp = 180.dp,
-    minColumns: Int = 2,
-    maxColumns: Int = 4,
-): Int {
-    if (availableWidth <= 0.dp) return minColumns
-    val raw = (availableWidth / minColumnWidth).toInt()
-    return raw.coerceIn(minColumns, maxColumns)
-}
+private val MaxPageContentWidth = 800.dp
+private const val FLOATING_BOTTOM_CORNER_LIFT_RATIO = 0.42f
+private val FloatingBottomMinTotalPadding = 12.dp
+private val FloatingBottomMaxCornerTotalPadding = 26.dp
 
 @Composable
 fun rememberWindowWidthDp(): Dp {
@@ -89,7 +51,7 @@ fun rememberIsWideScreen(): Boolean {
     return isWideScreen(containerSize.width, density)
 }
 
-internal fun isWideScreen(containerWidthPx: Int, density: Density): Boolean =
+internal fun isWideScreen(containerWidthPx: Int, density: androidx.compose.ui.unit.Density): Boolean =
     with(density) { containerWidthPx.toDp() >= WideScreenMinWidth }
 
 /**
@@ -98,12 +60,12 @@ internal fun isWideScreen(containerWidthPx: Int, density: Density): Boolean =
 @Composable
 fun WidePageContent(
     modifier: Modifier = Modifier,
-    maxContentWidth: Dp = MaxPageContentWidth,
     content: @Composable (sidePadding: Dp) -> Unit,
 ) {
+    val isWideScreen = rememberIsWideScreen()
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val sidePadding = if (maxWidth > maxContentWidth) {
-            ((maxWidth - maxContentWidth) / 2).coerceAtLeast(0.dp)
+        val sidePadding = if (isWideScreen) {
+            ((maxWidth - MaxPageContentWidth) / 2).coerceAtLeast(0.dp)
         } else {
             0.dp
         }
@@ -112,18 +74,14 @@ fun WidePageContent(
 }
 
 /**
- * 二级页与舞台内容只补当前窗格归属侧的水平屏幕缺口与手势区；双栏模式下左右窗格仅各自避让外侧边缘。
+ * 二级页内容只补水平方向的屏幕缺口与手势区；顶部由 TopAppBar、底部由页面末尾留白负责。
  */
 @Composable
 fun Modifier.horizontalCutoutPadding(): Modifier = windowInsetsPadding(
     WindowInsets.displayCutout
         .union(WindowInsets.navigationBars)
-        .only(LocalHorizontalCutoutSides.current),
+        .only(WindowInsetsSides.Horizontal),
 )
-
-private const val FLOATING_BOTTOM_CORNER_LIFT_RATIO = 0.42f
-private val FloatingBottomMinTotalPadding = 12.dp
-private val FloatingBottomMaxCornerTotalPadding = 26.dp
 
 /**
  * 为贴底悬浮胶囊计算安全 WindowInsets（不含外层自持的 [fixedBottomPadding]）：
@@ -141,6 +99,7 @@ fun rememberFloatingBottomBarInsets(
     maxCornerTotalPadding: Dp = FloatingBottomMaxCornerTotalPadding,
 ): WindowInsets {
     val view = LocalView.current
+    val platformDensity = LocalPlatformDensity.current
     var attachVersion by remember(view) {
         mutableIntStateOf(if (view.isAttachedToWindow) 1 else 0)
     }
@@ -164,6 +123,7 @@ fun rememberFloatingBottomBarInsets(
         view,
         attachVersion,
         baseInsets,
+        platformDensity,
         fixedBottomPadding,
         minTotalPadding,
         maxCornerTotalPadding,
@@ -171,6 +131,7 @@ fun rememberFloatingBottomBarInsets(
         FloatingBottomBarWindowInsets(
             view = view,
             baseInsets = baseInsets,
+            platformDensity = platformDensity,
             fixedBottomPadding = fixedBottomPadding,
             minTotalPadding = minTotalPadding,
             maxCornerTotalPadding = maxCornerTotalPadding,
@@ -210,6 +171,7 @@ private fun readBottomScreenCornerRadiusPx(view: View): Int {
 private class FloatingBottomBarWindowInsets(
     private val view: View,
     private val baseInsets: WindowInsets,
+    private val platformDensity: Density?,
     private val fixedBottomPadding: Dp,
     private val minTotalPadding: Dp,
     private val maxCornerTotalPadding: Dp,
@@ -228,7 +190,7 @@ private class FloatingBottomBarWindowInsets(
         val cornerRadiusPx = readBottomScreenCornerRadiusPx(view)
         val fixedBottomPx = with(density) { fixedBottomPadding.roundToPx() }
         val minTotalPx = with(density) { minTotalPadding.roundToPx() }
-        val maxCornerTotalPx = with(density) { maxCornerTotalPadding.roundToPx() }
+        val maxCornerTotalPx = with(platformDensity ?: density) { maxCornerTotalPadding.roundToPx() }
         return computeFloatingBottomExtraInsetPx(
             baseBottomInsetPx = baseBottomPx,
             bottomCornerRadiusPx = cornerRadiusPx,
@@ -243,6 +205,7 @@ private class FloatingBottomBarWindowInsets(
         if (other !is FloatingBottomBarWindowInsets) return false
         return view === other.view &&
             baseInsets == other.baseInsets &&
+            platformDensity == other.platformDensity &&
             fixedBottomPadding == other.fixedBottomPadding &&
             minTotalPadding == other.minTotalPadding &&
             maxCornerTotalPadding == other.maxCornerTotalPadding
@@ -251,6 +214,7 @@ private class FloatingBottomBarWindowInsets(
     override fun hashCode(): Int {
         var result = System.identityHashCode(view)
         result = 31 * result + baseInsets.hashCode()
+        result = 31 * result + (platformDensity?.hashCode() ?: 0)
         result = 31 * result + fixedBottomPadding.hashCode()
         result = 31 * result + minTotalPadding.hashCode()
         result = 31 * result + maxCornerTotalPadding.hashCode()

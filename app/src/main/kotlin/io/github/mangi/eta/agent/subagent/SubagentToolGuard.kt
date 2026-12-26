@@ -4,6 +4,8 @@ import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentFileToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentPhoneToolCatalog
 import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
+import io.github.mangi.eta.agent.cloudlink.CloudLinkToolCatalog
+import io.github.mangi.eta.agent.quark.QuarkToolCatalog
 import io.github.mangi.eta.agent.roleplay.CharacterMemoryTools
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskToolCatalog
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
@@ -17,6 +19,8 @@ import org.json.JSONObject
  *
  * 所有判断统一派生自领域工具目录与 [AgentToolRequirements] 唯一事实源，不在 Schema 层动态裁剪工具列表，
  * 以保证父会话与多个并发子分身之间共享一致的请求前缀缓存。
+ * Next 适配：作为 SubagentProfile 白名单之后的第二道闸；`create_deliverable` 不在拦截集（文件交付保留），
+ * GUI/browser_use 已由 Profile 全禁，readonly 锁再兜底一层。
  */
 internal object SubagentToolGuard {
     private val FILE_WRITE_TOOLS = setOf(
@@ -47,6 +51,11 @@ internal object SubagentToolGuard {
         add("memory_write")
         addAll(CharacterMemoryTools.NAMES.filter { it.endsWith("_write") })
         add("skills_install_from_github")
+        // 技能生成/删除、知识记录与虚拟屏直达同属主会话专权（与 Profile FORBIDDEN 双层一致）。
+        add("skills_generate")
+        add("skills_delete")
+        add("app_knowledge_record")
+        add("app_direct")
         add("terminal_daemon")
         addAll(ScheduledTaskToolCatalog.manageNames)
         addAll(ScheduledTaskToolCatalog.selfRunNames)
@@ -66,7 +75,7 @@ internal object SubagentToolGuard {
             )
         }
         if (normalized == AgentSubagentToolCatalog.TOOL_NAME ||
-            normalized == AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME
+            normalized == AgentSubagentToolCatalog.PROFILE_TOOL_NAME
         ) {
             return ToolExecutionDecision.Reject(
                 code = "SUBAGENT_DEPTH_EXCEEDED",
@@ -126,6 +135,26 @@ internal object SubagentToolGuard {
                 return readonlyReject(
                     if (action.isEmpty()) normalized else "$normalized($action)",
                     "只读取证模式下仅允许通过 app_functions(action=list) 发现 AppFunctions，禁止执行外部应用操作",
+                )
+            }
+        }
+        if (normalized == QuarkToolCatalog.TOOL_NAME) {
+            val action = runCatching { JSONObject(argumentsJson).optString("action").trim().lowercase() }
+                .getOrDefault("")
+            if (action !in QuarkToolCatalog.READONLY_ACTIONS) {
+                return readonlyReject(
+                    "quark_drive($action)",
+                    "只读取证模式下禁止夸克写操作（新建/重命名/移动/删除/转存/下载），仅允许查状态、列目录、搜索与查下载进度",
+                )
+            }
+        }
+        if (normalized == CloudLinkToolCatalog.TOOL_NAME) {
+            val action = runCatching { JSONObject(argumentsJson).optString("action").trim().lowercase() }
+                .getOrDefault("")
+            if (action !in CloudLinkToolCatalog.READONLY_ACTIONS) {
+                return readonlyReject(
+                    "cloud_link($action)",
+                    "只读取证模式下禁止分享链接下载，仅允许识别链接与查下载进度",
                 )
             }
         }

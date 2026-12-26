@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +21,12 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,6 +36,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -51,11 +58,14 @@ import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.files.DiffLine
 import io.github.mangi.eta.agent.terminal.files.DiffLineKind
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
+import io.github.mangi.eta.data.model.ChatBackgroundType
+import io.github.mangi.eta.data.model.ChatMessageSurfaceStyle
 import io.github.mangi.eta.ui.app.LocalAppearanceSettings
 import io.github.mangi.eta.ui.components.ChoiceChip
 import io.github.mangi.eta.ui.components.EtaMonospace
 import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
+import io.github.mangi.eta.ui.components.taskLineStatusColors
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
@@ -64,15 +74,9 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
-import top.yukonga.miuix.kmp.icon.symbol.Copy
-import top.yukonga.miuix.kmp.icon.symbol.Document
-import top.yukonga.miuix.kmp.icon.symbol.File
-import top.yukonga.miuix.kmp.icon.symbol.Folder
-import top.yukonga.miuix.kmp.icon.symbol.Ok
+import top.yukonga.miuix.kmp.icon.glass.File
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 private data class DiffVisualPalette(
@@ -159,21 +163,27 @@ internal fun ToolRowTrailingBadge(
             maxLines = 1,
             modifier = modifier,
         )
-        is ToolRowBadgeUi.ErrorPill -> Box(
-            modifier = modifier
-                .squircleSurface(
-                    color = StatusError.copy(alpha = 0.10f),
-                    cornerRadius = 6.dp,
+        is ToolRowBadgeUi.ErrorPill -> {
+            // 退出码徽标与任务线失败红同色；Diff 增删色是另一套语义，不动。
+            val failure = taskLineStatusColors(
+                MiuixTheme.colorScheme.surface.luminance() < 0.5f,
+            ).failure
+            Box(
+                modifier = modifier
+                    .squircleSurface(
+                        color = failure.copy(alpha = 0.10f),
+                        cornerRadius = 6.dp,
+                    )
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = badge.text,
+                    style = monoStyle.copy(fontSize = 11.sp, lineHeight = 14.sp),
+                    color = failure,
+                    maxLines = 1,
                 )
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = badge.text,
-                style = monoStyle.copy(fontSize = 11.sp, lineHeight = 14.sp),
-                color = StatusError,
-                maxLines = 1,
-            )
+            }
         }
     }
 }
@@ -228,6 +238,21 @@ internal fun FileActivityInlineCard(
     }
 
     val colors = MiuixTheme.colorScheme
+    val chatBg = LocalAppearanceSettings.current.chatBackground
+    val isDark = colors.surface.luminance() < 0.5f
+    val inlineSurface = when {
+        chatBg.type == ChatBackgroundType.NONE -> colors.surfaceContainer
+        chatBg.surfaceStyle == ChatMessageSurfaceStyle.TRANSLUCENT_CARD ->
+            colors.surfaceContainer.copy(alpha = (chatBg.cardAlpha * 0.92f).coerceIn(0.68f, 0.94f))
+        chatBg.surfaceStyle == ChatMessageSurfaceStyle.TRANSPARENT ->
+            colors.surfaceContainer.copy(alpha = if (isDark) 0.86f else 0.90f)
+        else -> colors.surfaceContainer
+    }
+    val inlineBorder = when {
+        chatBg.type != ChatBackgroundType.NONE && chatBg.surfaceStyle == ChatMessageSurfaceStyle.TRANSLUCENT_CARD ->
+            if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+        else -> colors.outline.copy(alpha = 0.45f)
+    }
     val headerLabel = remember(payload.path, payload.query) {
         when {
             payload.path.isNotBlank() -> compactDisplayPath(payload.path, maxChars = 44)
@@ -240,12 +265,12 @@ internal fun FileActivityInlineCard(
         modifier = modifier
             .fillMaxWidth()
             .squircleSurface(
-                color = colors.surfaceContainer,
+                color = inlineSurface,
                 cornerRadius = 12.dp,
             )
             .squircleBorder(
                 width = 0.5.dp,
-                color = colors.outline.copy(alpha = 0.45f),
+                color = inlineBorder,
                 cornerRadius = 12.dp,
             ),
     ) {
@@ -298,7 +323,7 @@ internal fun FileActivityInlineCard(
                     minHeight = 32.dp,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
+                        imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
                         contentDescription = stringResource(
                             if (copied) R.string.copy_copied else R.string.file_activity_copy_content,
                         ),
@@ -405,7 +430,7 @@ internal fun FileActivityInlineCard(
                     )
                 }
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.ChevronForward),
+                    imageVector = Icons.Rounded.ChevronRight,
                     contentDescription = null,
                     modifier = Modifier.size(13.dp),
                     tint = colors.primary,
@@ -425,38 +450,27 @@ internal fun FileActivitySheet(
     title: String,
     onDismiss: () -> Unit,
 ) {
-    // Diff/源码默认横向滑动保留对齐，Grep 命中句默认自动换行方便阅读。
-    var wrapLines by rememberSaveable(payload.tool, payload.path, payload.query) {
-        mutableStateOf(payload.grepGroups.isNotEmpty())
-    }
     GlassBottomSheet(
         show = show,
         backdrop = currentGlassOverlayBackdrop(),
         progressiveBlur = LocalAppearanceSettings.current.progressiveBlurEnabled,
         title = title,
-        headerBottomContent = {
-            FileActivitySheetHeader(
-                payload = payload,
-                wrapLines = wrapLines,
-                onToggleWrap = { wrapLines = !wrapLines },
-            )
-        },
         onDismissRequest = onDismiss,
     ) { innerPadding ->
-        FileActivitySheetBody(
+        FileActivitySheetContent(
             payload = payload,
-            wrapLines = wrapLines,
             contentPadding = innerPadding,
         )
     }
 }
 
 @Composable
-private fun FileActivitySheetHeader(
+private fun FileActivitySheetContent(
     payload: FileActivityPayload,
-    wrapLines: Boolean,
-    onToggleWrap: () -> Unit,
+    contentPadding: PaddingValues,
 ) {
+    val density = LocalDensity.current
+    val maxSheetHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.78f
     val colors = MiuixTheme.colorScheme
     @Suppress("DEPRECATION")
     val clipboardManager = LocalClipboardManager.current
@@ -468,97 +482,14 @@ private fun FileActivitySheetHeader(
             copied = false
         }
     }
+
     val supportsWrapToggle = payload.diffLines.isNotEmpty() ||
         payload.lines.isNotEmpty() ||
         payload.grepGroups.isNotEmpty()
-
-    // 固定在 GlassBottomSheet 的 headerBottomContent 中，保证始终绘制在渐进模糊层之上而不被滚动糊掉。
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        if (payload.path.isNotBlank()) {
-            SelectionContainer {
-                Text(
-                    text = payload.path,
-                    style = MiuixTheme.textStyles.footnote2.copy(
-                        fontFamily = EtaMonospace,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                    ),
-                    color = colors.onSurfaceVariantSummary,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            if (supportsWrapToggle) {
-                ChoiceChip(
-                    text = stringResource(
-                        if (wrapLines) R.string.file_activity_wrap_on else R.string.file_activity_wrap_off,
-                    ),
-                    selected = wrapLines,
-                    onClick = onToggleWrap,
-                )
-            }
-            if (payload.tool == "edit_file" && (payload.addedLines > 0 || payload.removedLines > 0)) {
-                ToolRowTrailingBadge(
-                    badge = ToolRowBadgeUi.DiffStat(payload.addedLines, payload.removedLines),
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
-            if (copyText.isNotBlank()) {
-                Row(
-                    modifier = Modifier
-                        .squircleSurface(
-                            color = colors.onSurface.copy(
-                                alpha = if (colors.surface.luminance() < 0.5f) 0.09f else 0.059f,
-                            ),
-                            cornerRadius = 16.dp,
-                        )
-                        .clickable {
-                            @Suppress("DEPRECATION")
-                            clipboardManager.setText(AnnotatedString(copyText))
-                            copied = true
-                        }
-                        .padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    Icon(
-                        painter = rememberSymbolPainter(if (copied) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Copy),
-                        contentDescription = null,
-                        modifier = Modifier.size(13.dp),
-                        tint = if (copied) colors.primary else colors.onSurfaceSecondary,
-                    )
-                    Text(
-                        text = stringResource(if (copied) R.string.copy_copied else R.string.ui_copy_4edd1d),
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = if (copied) colors.primary else colors.onSurfaceSecondary,
-                        maxLines = 1,
-                    )
-                }
-            }
-        }
+    // Diff/源码默认横向滑动保留对齐，Grep 命中句默认自动换行方便阅读。
+    var wrapLines by rememberSaveable(payload.tool, payload.path, payload.query) {
+        mutableStateOf(payload.grepGroups.isNotEmpty())
     }
-}
-
-@Composable
-private fun FileActivitySheetBody(
-    payload: FileActivityPayload,
-    wrapLines: Boolean,
-    contentPadding: PaddingValues,
-) {
-    val density = LocalDensity.current
-    val maxSheetHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.78f
-    val colors = MiuixTheme.colorScheme
 
     val fullDiffItems = remember(payload.diffLines) {
         payload.diffLines.map(InlineDiffItem::Line)
@@ -578,58 +509,137 @@ private fun FileActivitySheetBody(
         payload.entries.map(InlineEntryItem::Entry)
     }
 
-    // verticalScroll 置于 contentPadding 之前，使代码卡片滚动时平滑进入顶栏渐进模糊带背后。
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(max = maxSheetHeight)
-            .verticalScroll(rememberScrollState())
             .padding(contentPadding)
             .navigationBarsPadding()
             .padding(bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .squircleSurface(
-                    color = colors.surfaceContainer,
-                    cornerRadius = 14.dp,
-                )
-                .squircleBorder(
-                    width = 0.5.dp,
-                    color = colors.outline.copy(alpha = 0.45f),
-                    cornerRadius = 14.dp,
-                ),
-        ) {
-            when {
-                fullDiffItems.isNotEmpty() -> DiffLinesBlock(
-                    items = fullDiffItems,
-                    wrapLines = wrapLines,
-                    selectable = wrapLines,
-                )
-                fullTextItems.isNotEmpty() -> TextLinesBlock(
-                    items = fullTextItems,
-                    wrapLines = wrapLines,
-                    selectable = wrapLines,
-                )
-                fullGrepItems.isNotEmpty() -> GrepResultBlock(
-                    items = fullGrepItems,
-                    query = payload.query,
-                    wrapLines = wrapLines,
-                )
-                fullEntryItems.isNotEmpty() -> FileEntriesBlock(items = fullEntryItems)
-                else -> StatMetadataBlock(payload = payload)
+        // 顶部固定元信息与操作栏：滚动长文件时始终保持「换行切换」与「复制」触手可及。
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (payload.path.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = payload.path,
+                        style = MiuixTheme.textStyles.footnote2.copy(
+                            fontFamily = EtaMonospace,
+                            fontSize = 11.5.sp,
+                            lineHeight = 16.sp,
+                        ),
+                        color = colors.onSurfaceVariantSummary,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (supportsWrapToggle) {
+                    ChoiceChip(
+                        text = stringResource(
+                            if (wrapLines) R.string.file_activity_wrap_on else R.string.file_activity_wrap_off,
+                        ),
+                        selected = wrapLines,
+                        onClick = { wrapLines = !wrapLines },
+                    )
+                }
+                if (payload.tool == "edit_file" && (payload.addedLines > 0 || payload.removedLines > 0)) {
+                    ToolRowTrailingBadge(
+                        badge = ToolRowBadgeUi.DiffStat(payload.addedLines, payload.removedLines),
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (copyText.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .squircleSurface(
+                                color = colors.onSurface.copy(
+                                    alpha = if (colors.surface.luminance() < 0.5f) 0.09f else 0.059f,
+                                ),
+                                cornerRadius = 16.dp,
+                            )
+                            .clickable {
+                                @Suppress("DEPRECATION")
+                                clipboardManager.setText(AnnotatedString(copyText))
+                                copied = true
+                            }
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            modifier = Modifier.size(13.dp),
+                            tint = if (copied) colors.primary else colors.onSurfaceSecondary,
+                        )
+                        Text(
+                            text = stringResource(if (copied) R.string.copy_copied else R.string.ui_copy_4edd1d),
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = if (copied) colors.primary else colors.onSurfaceSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
 
-        if (payload.truncated) {
-            Text(
-                text = stringResource(R.string.file_activity_truncated_notice),
-                style = MiuixTheme.textStyles.footnote2,
-                color = colors.onSurfaceVariantSummary.copy(alpha = 0.78f),
-                modifier = Modifier.padding(horizontal = 4.dp),
-            )
+        // 主内容区：纵向可滚动，内部按需开启统一横向滚动。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = false)
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .squircleSurface(
+                        color = colors.surfaceContainer,
+                        cornerRadius = 14.dp,
+                    )
+                    .squircleBorder(
+                        width = 0.5.dp,
+                        color = colors.outline.copy(alpha = 0.45f),
+                        cornerRadius = 14.dp,
+                    ),
+            ) {
+                when {
+                    fullDiffItems.isNotEmpty() -> DiffLinesBlock(
+                        items = fullDiffItems,
+                        wrapLines = wrapLines,
+                        selectable = wrapLines,
+                    )
+                    fullTextItems.isNotEmpty() -> TextLinesBlock(
+                        items = fullTextItems,
+                        wrapLines = wrapLines,
+                        selectable = wrapLines,
+                    )
+                    fullGrepItems.isNotEmpty() -> GrepResultBlock(
+                        items = fullGrepItems,
+                        query = payload.query,
+                        wrapLines = wrapLines,
+                    )
+                    fullEntryItems.isNotEmpty() -> FileEntriesBlock(items = fullEntryItems)
+                    else -> StatMetadataBlock(payload = payload)
+                }
+            }
+
+            if (payload.truncated) {
+                Text(
+                    text = stringResource(R.string.file_activity_truncated_notice),
+                    style = MiuixTheme.textStyles.footnote2,
+                    color = colors.onSurfaceVariantSummary.copy(alpha = 0.78f),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+            }
         }
     }
 }
@@ -861,13 +871,28 @@ private fun CodeScrollContainer(
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
             ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(min = minContentWidth)
-                        .width(IntrinsicSize.Max)
-                        .padding(vertical = 4.dp),
-                ) {
-                    content()
+                // 不用 width(IntrinsicSize.Max)：固有尺寸查询碰到 SubcomposeLayout
+                // 子项（lazy/BoxWithConstraints 等）会抛 IllegalStateException 崩溃。
+                // 改两遍实测：先不限宽量每行自然宽，取 max(卡宽, 最宽行) 再定宽重测，
+                // Diff 底色仍对齐到同一宽度。
+                Layout(
+                    content = content,
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) { measurables, constraints ->
+                    val minWidthPx = minContentWidth.roundToPx()
+                    val natural = measurables.map {
+                        it.measure(Constraints(maxWidth = Constraints.Infinity, maxHeight = constraints.maxHeight))
+                    }
+                    // 单遍测量：同一 Measurable 只能 measure 一次（1.4.3 两遍实测真机崩溃）。
+                    val widthPx = maxOf(minWidthPx, natural.maxOfOrNull { it.width } ?: 0)
+                    val heightPx = natural.sumOf { it.height }
+                    layout(widthPx, heightPx) {
+                        var y = 0
+                        natural.forEach { placeable ->
+                            placeable.placeRelative(0, y)
+                            y += placeable.height
+                        }
+                    }
                 }
             }
         }
@@ -934,7 +959,7 @@ private fun GrepResultBlock(
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(MiuixIcons.Symbol.Document),
+                            imageVector = Icons.Rounded.Description,
                             contentDescription = null,
                             modifier = Modifier.size(12.dp),
                             tint = colors.onSurfaceVariantActions,
@@ -1052,9 +1077,7 @@ private fun FileEntriesBlock(items: List<InlineEntryItem>) {
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
-                            painter = rememberSymbolPainter(
-                                if (isDir) MiuixIcons.Symbol.Folder else MiuixIcons.Symbol.File,
-                            ),
+                            imageVector = if (isDir) Icons.Rounded.Folder else MiuixIcons.Glass.File,
                             contentDescription = null,
                             modifier = Modifier.size(13.dp),
                             tint = if (isDir) colors.primary.copy(alpha = 0.85f) else colors.onSurfaceVariantActions,

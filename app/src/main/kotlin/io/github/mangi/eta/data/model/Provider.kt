@@ -53,6 +53,7 @@ internal object ProviderSourceTypes {
     const val SILICONFLOW = "siliconflow"
     const val OPENROUTER = "openrouter"
     const val MISTRAL = "mistral"
+    const val META_MUSE = "meta_muse"
 }
 
 @Serializable
@@ -73,6 +74,9 @@ sealed interface ProviderSetting {
     val createdAt: Long
     val hostedWebSearchEnabled: Boolean
         get() = false
+    /** 同供应商备用 Key（多 Key 轮换）：主 Key 失效/限流时按序自动切换。OAuth 模式恒为空。 */
+    val extraApiKeys: List<String>
+        get() = emptyList()
 }
 
 @Serializable
@@ -83,6 +87,7 @@ data class OpenAiCompatibleProviderSetting(
     override val baseUrl: String,
     override val sourceType: String = ProviderSourceTypes.CUSTOM,
     override val apiKey: String = "",
+    override val extraApiKeys: List<String> = emptyList(),
     override val isEnabled: Boolean = true,
     override val isBuiltIn: Boolean = false,
     override val sortOrder: Int = 0,
@@ -104,6 +109,7 @@ data class AnthropicProviderSetting(
     override val baseUrl: String,
     override val sourceType: String = ProviderSourceTypes.CUSTOM,
     override val apiKey: String = "",
+    override val extraApiKeys: List<String> = emptyList(),
     override val isEnabled: Boolean = true,
     override val isBuiltIn: Boolean = false,
     override val sortOrder: Int = 0,
@@ -128,6 +134,7 @@ data class GeminiProviderSetting(
     override val baseUrl: String = DEFAULT_BASE_URL,
     override val sourceType: String = ProviderSourceTypes.GEMINI,
     override val apiKey: String = "",
+    override val extraApiKeys: List<String> = emptyList(),
     override val isEnabled: Boolean = true,
     override val isBuiltIn: Boolean = false,
     override val sortOrder: Int = 0,
@@ -161,6 +168,7 @@ data class CustomProviderSetting(
     override val baseUrl: String,
     override val sourceType: String = ProviderSourceTypes.CUSTOM,
     override val apiKey: String = "",
+    override val extraApiKeys: List<String> = emptyList(),
     override val isEnabled: Boolean = true,
     override val isBuiltIn: Boolean = false,
     override val sortOrder: Int = 0,
@@ -183,7 +191,16 @@ internal val ProviderSetting.runtimeProviderType: String
     }
 
 internal val ProviderSetting.typeLabel: String
-    get() = configuredProtocol.listLabel
+    get() = when (this) {
+        is AnthropicProviderSetting -> "Anthropic Messages"
+        is GeminiProviderSetting -> when (GeminiEndpointMode.normalize(endpointMode)) {
+            GeminiEndpointMode.VERTEX_AI -> "Vertex AI"
+            GeminiEndpointMode.GENERATE_CONTENT -> "Gemini GenerateContent"
+            else -> "Gemini Interactions"
+        }
+        is OpenAiCompatibleProviderSetting -> "OpenAI-compatible"
+        is CustomProviderSetting -> "Custom OpenAI-compatible"
+    }
 
 internal val ProviderSetting.displayApiKeySummary: String
     get() = when {
@@ -239,3 +256,38 @@ internal fun List<ProviderSetting>.enabledModel(modelId: String?): ProviderModel
 internal fun ProviderSetting.selectedOrFirstModel(modelId: String?): Model? =
     models.firstOrNull { it.id == modelId && it.isEnabled }
         ?: models.filter { it.isEnabled }.minByOrNull { it.sortOrder }
+
+internal fun ProviderSetting.withExtraApiKeys(extraApiKeys: List<String>): ProviderSetting =
+    when (this) {
+        is OpenAiCompatibleProviderSetting -> copy(extraApiKeys = extraApiKeys)
+        is AnthropicProviderSetting -> copy(extraApiKeys = extraApiKeys)
+        is GeminiProviderSetting -> copy(extraApiKeys = extraApiKeys)
+        is CustomProviderSetting -> copy(extraApiKeys = extraApiKeys)
+    }
+
+/** 备用 Key 规范化：去空白、去空、去重、剔除与主 Key 相同者，上限 8 个防误粘贴整表。 */
+internal fun normalizeExtraApiKeys(primaryApiKey: String, extraApiKeys: List<String>): List<String> {
+    val primary = primaryApiKey.trim()
+    return extraApiKeys.asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && it != primary }
+        .distinct()
+        .take(MAX_EXTRA_API_KEYS)
+        .toList()
+}
+
+internal const val MAX_EXTRA_API_KEYS = 8
+
+/** 轮换顺序：主 Key 在前，备用 Key 按配置顺序；OAuth 模式不参与轮换。 */
+internal val ProviderSetting.allApiKeys: List<String>
+    get() = if (authMode != ProviderAuthModes.API_KEY) {
+        emptyList()
+    } else {
+        (listOf(apiKey.trim()) + normalizeExtraApiKeys(apiKey, extraApiKeys)).filter { it.isNotEmpty() }
+    }
+
+internal fun maskApiKey(apiKey: String): String = when {
+    apiKey.isBlank() -> "未填写"
+    apiKey.length <= 8 -> "*".repeat(apiKey.length)
+    else -> "${apiKey.take(4)}${"*".repeat(apiKey.length - 8)}${apiKey.takeLast(4)}"
+}

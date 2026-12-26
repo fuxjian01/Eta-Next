@@ -1,6 +1,7 @@
 package io.github.mangi.eta.agent.model.provider
 
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.model.format.ToolDetailRedactor
 import io.github.mangi.eta.core.AppStrings
 import org.json.JSONObject
 import java.io.IOException
@@ -18,13 +19,15 @@ internal class AgentModelFailure(
     companion object {
         private val transientStatus = setOf(408, 429, 500, 502, 503, 504, 524, 529)
         private val permanentCodes = setOf(
-            "insufficient_quota", "quota_exceeded", "billing_error", "usage_limit_reached",
+            "insufficient_quota", "insufficient_balance", "quota_exceeded", "billing_error", "usage_limit_reached",
             "gousagelimiterror", "freeusagelimiterror",
             "subscription_sharing_usage_limit_exceeded",
             "subscription_sharing_workplace_individual_usage_limit_exceeded",
         )
         private val permanentMessageHints = listOf(
             "insufficient_quota",
+            "insufficient_balance",
+            "insufficient balance",
             "quota exceeded",
             "out of budget",
             "billing",
@@ -32,6 +35,8 @@ internal class AgentModelFailure(
             "available balance",
             "gousagelimiterror",
             "freeusagelimiterror",
+            "余额不足",
+            "额度不足",
         )
         /** 统一按小写规范化匹配，避免供应商/网关大小写与 `_error` 后缀差异漏判瞬态重试。 */
         private val transientCodes = setOf(
@@ -114,6 +119,25 @@ internal class AgentModelFailure(
                 false,
                 AppStrings.get(R.string.model_err_context_overflow, "模型上下文超过容量限制。"),
             )
+            if (status == 402) {
+                val detail = sanitizedProviderMessage(error)
+                return AgentModelFailure(
+                    code = "HTTP_402",
+                    retryable = false,
+                    message = if (detail.isNullOrBlank()) {
+                        AppStrings.get(
+                            R.string.model_err_http_402,
+                            "模型接口余额或额度不足（HTTP 402），请检查服务商账户余额，或切换有余额的供应商/Key。",
+                        )
+                    } else {
+                        AppStrings.get(
+                            R.string.model_err_http_402_details,
+                            "模型接口余额或额度不足（HTTP 402；服务商返回：%1\$s），请检查服务商账户余额，或切换有余额的供应商/Key。",
+                            detail,
+                        )
+                    },
+                )
+            }
             val permanent = isPermanent(error, body)
             if (status == 400 && includeParameterDetails && !permanent) {
                 ProviderParameterDiagnostics.describe(error)?.let { details ->
@@ -222,6 +246,18 @@ internal class AgentModelFailure(
                     AppStrings.get(R.string.model_err_auth_failed, "模型接口认证失败，请检查 API Key。"),
                 )
             } else null
+        }
+
+        /** 服务商 error.message 只作诊断线索：脱敏、压空白、限长，绝不回显原始响应体。 */
+        private fun sanitizedProviderMessage(error: JSONObject?): String? {
+            val raw = error?.optString("message").orEmpty().trim()
+            if (raw.isEmpty()) return null
+            return ToolDetailRedactor.redactText(raw)
+                .replace(Regex("\\bsk-[A-Za-z0-9\\-_]{8,}\\b"), "***")
+                .replace(Regex("\\s+"), " ")
+                .trim()
+                .take(200)
+                .ifBlank { null }
         }
 
         private fun isPermanent(error: JSONObject?, body: String): Boolean {

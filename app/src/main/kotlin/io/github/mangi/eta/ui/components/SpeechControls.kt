@@ -11,10 +11,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -26,17 +24,36 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import io.github.mangi.eta.ui.animation.MotionTokens
+import top.yukonga.miuix.kmp.basic.InfiniteProgressIndicator
+import java.util.Locale
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -85,6 +102,7 @@ import io.github.mangi.eta.agent.voice.ui.EtaSpeechPhase
 import io.github.mangi.eta.agent.voice.ReadAloudPlaybackService
 import io.github.mangi.eta.agent.voice.asr.SpeechInputController
 import io.github.mangi.eta.agent.voice.tts.SpeechPlaybackController
+import io.github.mangi.eta.agent.voice.tts.SpeechQueueEntry
 import io.github.mangi.eta.data.model.TtsProvider
 import io.github.mangi.eta.data.repository.SpeechSettingsRepository
 import io.github.mangi.eta.ui.MainActivity
@@ -92,7 +110,7 @@ import io.github.mangi.eta.ui.model.AgentChatMessageUi
 import io.github.mangi.eta.ui.model.AgentMessageUi
 import io.github.mangi.eta.ui.model.SystemNoticeCode
 import io.github.mangi.eta.ui.model.SystemNoticeMessageUi
-import io.github.mangi.eta.ui.components.chat.AnswerActionButton
+import io.github.mangi.eta.ui.components.chat.AnswerActionSize
 import io.github.mangi.eta.ui.components.chat.ChatActionIcons
 import io.github.mangi.eta.ui.components.StatusError
 import kotlin.math.PI
@@ -104,13 +122,8 @@ import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Close1
-import top.yukonga.miuix.kmp.icon.symbol.Mic
-import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.squircle.squircleBorder
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -178,11 +191,11 @@ internal fun rememberSpeechPermission(onGranted: () -> Unit): () -> Unit {
 }
 
 private const val HOLD_TO_TALK_THRESHOLD_MS = 150L
-private val HoldCancelMargin = 36.dp
+private val HoldCancelMargin = 72.dp
 private val HoldMaxMagneticOffset = 5.dp
-private val PressDownSpring = spring<Float>(dampingRatio = 0.78f, stiffness = 860f)
-private val ReleaseSpring = spring<Float>(dampingRatio = 0.72f, stiffness = 520f)
-private val MagneticReturnSpring = spring<Float>(dampingRatio = 0.68f, stiffness = 480f)
+private val PressDownSpring = spring<Float>(dampingRatio = MotionTokens.PressDampingRatio, stiffness = 860f)
+private val ReleaseSpring = spring<Float>(dampingRatio = MotionTokens.ReleaseDampingRatio, stiffness = 520f)
+private val MagneticReturnSpring = spring<Float>(dampingRatio = MotionTokens.DampingRatio, stiffness = 480f)
 
 private enum class MicGlyphState {
     IDLE,
@@ -197,11 +210,7 @@ internal fun isInHoldCancelZone(
     width: Float,
     height: Float,
     cancelMarginPx: Float,
-): Boolean =
-    position.y < -cancelMarginPx ||
-        position.y > height + cancelMarginPx ||
-        position.x < -cancelMarginPx ||
-        position.x > width + cancelMarginPx
+): Boolean = position.y < -cancelMarginPx
 
 /** 输入栏语音入口：轻点进入两步听写（点开始、点完成），按住说话并在安全区松手直接自动发送，移出取消。 */
 @Composable
@@ -235,12 +244,12 @@ internal fun SpeechDictationButton(
 
     val holdProgress by animateFloatAsState(
         targetValue = if (holdVisualActive) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.72f, stiffness = 420f),
+        animationSpec = spring(dampingRatio = MotionTokens.ReleaseDampingRatio, stiffness = 420f),
         label = "mic_hold_progress",
     )
     val tapActiveProgress by animateFloatAsState(
         targetValue = if (tapActive) 1f else 0f,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "mic_tap_active_progress",
     )
     val cancelProgress by animateFloatAsState(
@@ -288,7 +297,7 @@ internal fun SpeechDictationButton(
             MicGlyphState.RECOGNIZING -> primaryColor.copy(alpha = 0.56f)
             MicGlyphState.IDLE -> MiuixTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.68f else 0.34f)
         },
-        animationSpec = tween(durationMillis = 160, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "mic_icon_tint",
     )
     val contentDesc = stringResource(
@@ -304,6 +313,8 @@ internal fun SpeechDictationButton(
 
     Box(
         modifier = modifier
+            // 视觉/绘制仍 34.dp 居中，pointerInput 与语义边界提升到 44.dp（父级更小约束时以父级为准）。
+            .minimumTouchTarget()
             .size(34.dp)
             .graphicsLayer {
                 val scale = pressScale.value * (1f + 0.18f * holdProgress - 0.06f * cancelProgress)
@@ -495,21 +506,19 @@ internal fun SpeechDictationButton(
         AnimatedContent(
             targetState = glyphState,
             transitionSpec = {
-                (fadeIn(tween(130)) + scaleIn(tween(170, easing = FastOutSlowInEasing), initialScale = 0.70f))
+                (fadeIn(MotionTokens.fast()) + scaleIn(MotionTokens.fast(), initialScale = 0.70f))
                     .togetherWith(
-                        fadeOut(tween(90)) + scaleOut(tween(110), targetScale = 0.70f),
+                        fadeOut(MotionTokens.exit()) + scaleOut(MotionTokens.exit(), targetScale = 0.70f),
                     )
             },
             label = "mic_glyph_transition",
         ) { targetGlyph ->
             Icon(
-                painter = rememberSymbolPainter(
-                    when (targetGlyph) {
-                        MicGlyphState.HOLD_CANCEL -> MiuixIcons.Symbol.Close1
-                        MicGlyphState.TAP_FINISH -> MiuixIcons.Symbol.Ok
-                        MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> MiuixIcons.Symbol.Mic
-                    },
-                ),
+                imageVector = when (targetGlyph) {
+                    MicGlyphState.HOLD_CANCEL -> Icons.Rounded.Close
+                    MicGlyphState.TAP_FINISH -> Icons.Rounded.Check
+                    MicGlyphState.IDLE, MicGlyphState.HOLD_TALKING, MicGlyphState.RECOGNIZING -> Icons.Rounded.Mic
+                },
                 contentDescription = null,
                 modifier = Modifier.size(20.dp),
                 tint = iconTint,
@@ -537,7 +546,7 @@ internal fun SpeechInputFeedback(
             isHold -> lerp(baseContainer, primaryColor, 0.07f)
             else -> baseContainer
         },
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "speech_feedback_bg",
     )
     val borderColor by animateColorAsState(
@@ -546,17 +555,22 @@ internal fun SpeechInputFeedback(
             isHold -> primaryColor.copy(alpha = 0.36f)
             else -> MiuixTheme.colorScheme.outline.copy(alpha = 0.55f)
         },
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        animationSpec = MotionTokens.fast(),
         label = "speech_feedback_border",
     )
 
+    val showWeChatOverlay = isHold
+    if (showWeChatOverlay) {
+        WeChatVoiceOverlay(controller = controller, holdCancelling = holdCancelling)
+    }
+
     AnimatedVisibility(
-        visible = state.active || state.error != null,
-        enter = fadeIn(tween(170)) + expandVertically(
+        visible = (state.active && !isHold) || state.error != null,
+        enter = fadeIn(MotionTokens.fast()) + expandVertically(
             animationSpec = spring(dampingRatio = 0.85f, stiffness = 460f),
             expandFrom = Alignment.Bottom,
         ),
-        exit = fadeOut(tween(110)) + shrinkVertically(
+        exit = fadeOut(MotionTokens.exit()) + shrinkVertically(
             animationSpec = spring(dampingRatio = 0.90f, stiffness = 520f),
             shrinkTowards = Alignment.Bottom,
         ),
@@ -565,7 +579,7 @@ internal fun SpeechInputFeedback(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 8.dp)
-                .heightIn(min = 38.dp)
+                .heightIn(min = 44.dp)
                 .squircleSurface(
                     color = containerColor,
                     cornerRadius = 19.dp,
@@ -578,8 +592,9 @@ internal fun SpeechInputFeedback(
                 .padding(
                     start = 14.dp,
                     end = if (isHold && state.phase != EtaSpeechPhase.RECOGNIZING) 14.dp else 6.dp,
-                    top = 5.dp,
-                    bottom = 5.dp,
+                    // 纵向留白并入 44.dp 最小热区，避免按钮扩大后状态条高度再跳变。
+                    top = 0.dp,
+                    bottom = 0.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -609,9 +624,9 @@ internal fun SpeechInputFeedback(
             AnimatedContent(
                 targetState = displayMode,
                 transitionSpec = {
-                    (fadeIn(tween(130)) + slideInVertically(tween(150)) { it / 4 })
+                    (fadeIn(MotionTokens.fast()) + slideInVertically(MotionTokens.fast()) { it / 4 })
                         .togetherWith(
-                            fadeOut(tween(90)) + slideOutVertically(tween(100)) { -it / 4 },
+                            fadeOut(MotionTokens.exit()) + slideOutVertically(MotionTokens.exit()) { -it / 4 },
                         )
                 },
                 modifier = Modifier.weight(1f),
@@ -633,7 +648,7 @@ internal fun SpeechInputFeedback(
                         0 -> MiuixTheme.colorScheme.onSurface
                         else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
                     },
-                    animationSpec = tween(durationMillis = 150),
+                    animationSpec = MotionTokens.fast(),
                     label = "speech_feedback_text_color",
                 )
                 Text(
@@ -655,9 +670,9 @@ internal fun SpeechInputFeedback(
                     onClick = controller::finish,
                 )
             } else if (isHold && state.phase == EtaSpeechPhase.RECOGNIZING) {
-                IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
+                IconButton(onClick = controller::cancel, minWidth = 44.dp, minHeight = 44.dp) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -671,15 +686,149 @@ internal fun SpeechInputFeedback(
                         onClick = { openSpeechSettings(context) },
                     )
                 }
-                IconButton(onClick = controller::cancel, minWidth = 28.dp, minHeight = 28.dp) {
+                IconButton(onClick = controller::cancel, minWidth = 44.dp, minHeight = 44.dp) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.Close1),
+                        imageVector = Icons.Rounded.Close,
                         contentDescription = stringResource(R.string.action_cancel),
                         modifier = Modifier.size(15.dp),
                         tint = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
                 }
             }
+        }
+    }
+}
+
+/**
+ * 微信同款按住说话浮层：屏幕下方深色胶囊，显示电平波形 / 计时 / 松开手势提示。
+ * 上滑进入取消区时整块变红并切换为取消提示；识别中显示“转换文字中…”。
+ */
+@Composable
+private fun WeChatVoiceOverlay(
+    controller: SpeechInputController,
+    holdCancelling: Boolean = false,
+) {
+    val state by controller.state.collectAsStateWithLifecycle()
+    val recognizing = state.phase == EtaSpeechPhase.RECOGNIZING
+    val cancelling = holdCancelling && !recognizing
+    var elapsedMs by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(state.active) {
+        if (!state.active) {
+            elapsedMs = 0L
+            return@LaunchedEffect
+        }
+        val startedAt = System.currentTimeMillis()
+        while (true) {
+            withFrameNanos { elapsedMs = System.currentTimeMillis() - startedAt }
+        }
+    }
+    val containerColor by animateColorAsState(
+        targetValue = if (cancelling) Color(0xFF3F1616).copy(alpha = 0.94f) else Color(0xFF1C1C1E).copy(alpha = 0.92f),
+        animationSpec = MotionTokens.fast(),
+        label = "wechat_voice_bg",
+    )
+    val accentColor = if (cancelling) Color(0xFFFF5A5F) else Color.White
+    val density = LocalDensity.current
+    Popup(
+        alignment = Alignment.BottomCenter,
+        offset = IntOffset(0, -with(density) { 176.dp.roundToPx() }),
+        properties = PopupProperties(
+            focusable = false,
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false,
+        ),
+    ) {
+        Column(
+            modifier = Modifier
+                .width(216.dp)
+                .clip(RoundedCornerShape(22.dp))
+                .background(containerColor)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(
+                modifier = Modifier.height(40.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (recognizing) {
+                    InfiniteProgressIndicator(size = 26.dp)
+                } else if (cancelling) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        modifier = Modifier.size(28.dp),
+                        tint = accentColor,
+                    )
+                } else {
+                    WeChatWaveform(
+                        level = { controller.state.value.level },
+                        color = accentColor,
+                    )
+                }
+            }
+            Text(
+                text = when {
+                    recognizing -> stringResource(R.string.voice_slide_up_recognizing)
+                    cancelling -> stringResource(R.string.speech_hold_release_to_cancel)
+                    else -> stringResource(R.string.voice_slide_up_cancel)
+                },
+                style = MiuixTheme.textStyles.footnote1.copy(
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    color = if (cancelling) Color(0xFFFFD5D6) else Color.White.copy(alpha = 0.92f),
+                ),
+            )
+            if (!recognizing) {
+                Text(
+                    text = "%02d:%02d".format(Locale.US, (elapsedMs / 1000) / 60, (elapsedMs / 1000) % 60),
+                    style = MiuixTheme.textStyles.footnote2.copy(
+                        fontSize = 11.sp,
+                        lineHeight = 14.sp,
+                        fontFeatureSettings = "tnum",
+                        color = Color.White.copy(alpha = 0.55f),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/** 微信风格的对称语音波形：以中轴对称起伏，随音量实时跳动。 */
+@Composable
+private fun WeChatWaveform(
+    level: () -> Float,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    val barCount = 15
+    val envelope = remember { FloatArray(barCount) }
+    var frame by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(Unit) {
+        while (true) withFrameNanos { frame = it }
+    }
+    Canvas(modifier = modifier.size(width = 156.dp, height = 34.dp)) {
+        frame
+        val input = sqrt(level().coerceIn(0f, 1f))
+        val barWidth = 4.dp.toPx()
+        val gap = (size.width - barWidth * barCount) / (barCount - 1)
+        val center = barCount / 2
+        for (index in 0 until barCount) {
+            val distance = kotlin.math.abs(index - center) / center.toFloat()
+            val profile = 1f - 0.72f * distance
+            val jitter = 0.82f + 0.36f * Random.nextFloat()
+            val target = (input * profile * jitter).coerceIn(0.12f, 1f)
+            val current = envelope[index]
+            envelope[index] = current + (target - current) * if (target > current) 0.42f else 0.16f
+            val height = barWidth + (size.height - barWidth) * envelope[index]
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(index * (barWidth + gap), (size.height - height) / 2f),
+                size = Size(barWidth, height),
+                cornerRadius = CornerRadius(barWidth / 2f),
+            )
         }
     }
 }
@@ -736,20 +885,26 @@ private fun SpeechFeedbackAction(text: String, primary: Boolean = false, onClick
     }
     Box(
         modifier = Modifier
-            .clip(CircleShape)
-            .background(background)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
+            .defaultMinSize(minWidth = 44.dp, minHeight = 44.dp)
+            .clickable(role = Role.Button, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = text,
-            color = tint,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(background)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = text,
+                color = tint,
+                fontSize = 12.sp,
+                lineHeight = 16.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
     }
 }
 
@@ -768,6 +923,13 @@ internal fun SpeechAutoReadAloud(messages: List<AgentChatMessageUi>, isStreaming
     var watchedId by remember { mutableStateOf<String?>(null) }
     val currentMessages by rememberUpdatedState(messages)
     LaunchedEffect(messages) {
+        // 连播队列与新消息打断的会话快照：只收已完成的 AI 回复，思考/工具/用户消息不进队列。
+        controller.updateSession(
+            answers = messages.filterIsInstance<AgentMessageUi>()
+                .filter { !it.isStreaming && it.content.isNotBlank() }
+                .map { SpeechQueueEntry(it.id, it.content) },
+            messageIds = messages.map { it.id },
+        )
         messages.lastOrNull { it is AgentMessageUi && it.isStreaming }?.let { watchedId = it.id }
         // 被观察的回答不在当前列表里，说明已经切到别的会话。
         if (watchedId != null && messages.none { it.id == watchedId }) watchedId = null
@@ -833,19 +995,61 @@ internal fun SpeechPlaybackErrors(controller: SpeechPlaybackController) {
     }
 }
 
-/** 朗读入口与相邻的消息操作共享同一套尺寸与线性图标风格，播放中转为停止。 */
+/**
+ * 朗读入口与相邻的消息操作共享同一套尺寸与线性图标风格。
+ * 单击播单条（播放中单击停止）；长按震动后从该条起连播本会话后续全部 AI 回复，
+ * 连播中当前条显示停止图标、队列中其余条图标点亮，再点/再长按任意朗读键即打断整队。
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SpeechReadAloudButton(messageId: String, text: String) {
     val controller = LocalSpeechPlayback.current ?: return
     if (!LocalSpeechPlaybackEnabled.current) return
     val state by controller.state.collectAsStateWithLifecycle()
+    val haptics = LocalHapticFeedback.current
     val active = state.messageId == messageId
-    AnswerActionButton(
-        icon = if (active) ChatActionIcons.Stop else ChatActionIcons.Volume,
-        contentDescription = stringResource(
-            if (active) R.string.speech_read_stop else R.string.speech_read_aloud,
-        ),
-        onClick = { if (active) controller.stop() else controller.speak(messageId, text) },
-        tint = if (active) MiuixTheme.colorScheme.primary else null,
-    )
+    val queueIndex = state.queueMessageIds.indexOf(messageId)
+    val inQueue = state.queueActive && queueIndex >= 0
+    val description = when {
+        active && state.queueActive -> stringResource(
+            R.string.speech_read_queue_stop, state.queuePosition, state.queueTotal,
+        )
+        active -> stringResource(R.string.speech_read_stop)
+        inQueue -> stringResource(
+            R.string.speech_read_queue_waiting, queueIndex + 1, state.queueTotal,
+        )
+        else -> stringResource(R.string.speech_read_aloud)
+    }
+    Box(
+        modifier = Modifier
+            .size(AnswerActionSize)
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                role = Role.Button,
+                onClickLabel = description,
+                onLongClickLabel = stringResource(R.string.speech_read_queue),
+                onClick = {
+                    // 连播中再点任意朗读键只打断整队，不切换到单条。
+                    if (state.queueActive || active) controller.stop() else controller.speak(messageId, text)
+                },
+                onLongClick = {
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                    if (state.queueActive) controller.stop() else controller.speakQueueFrom(messageId, text)
+                },
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = if (active) ChatActionIcons.Stop else ChatActionIcons.Volume,
+            contentDescription = description,
+            modifier = Modifier.size(16.dp),
+            tint = when {
+                active -> MiuixTheme.colorScheme.primary
+                inQueue -> MiuixTheme.colorScheme.primary.copy(alpha = 0.55f)
+                else -> MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.72f)
+            },
+        )
+    }
 }

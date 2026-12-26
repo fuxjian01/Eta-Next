@@ -1,16 +1,20 @@
 package io.github.mangi.eta.agent.model.provider.openai
 
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.model.AgentMessage
-import io.github.mangi.eta.agent.model.AgentToolDefinition
-import io.github.mangi.eta.agent.model.ProviderReplayOrigin
+import io.github.mangi.eta.agent.runtime.AgentRunController
+import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.data.model.OpenAiEndpointMode
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 import io.github.mangi.eta.agent.model.provider.AgentHttpClient
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.model.provider.AgentModelFailure
 import io.github.mangi.eta.agent.model.provider.AgentProviderClient
 import io.github.mangi.eta.agent.model.provider.AuthorizedProviderHttp
 import io.github.mangi.eta.agent.model.provider.EndpointKind
-import io.github.mangi.eta.agent.model.provider.ProtocolCompat
 import io.github.mangi.eta.agent.model.provider.ProviderCapabilities
 import io.github.mangi.eta.agent.model.provider.ProviderEvent
 import io.github.mangi.eta.agent.model.provider.ProviderRequest
@@ -18,15 +22,6 @@ import io.github.mangi.eta.agent.model.provider.ProviderRequestHeaders
 import io.github.mangi.eta.agent.model.provider.ProviderRequestPurpose
 import io.github.mangi.eta.agent.model.provider.ProviderResponse
 import io.github.mangi.eta.agent.model.provider.ProviderUrls
-import io.github.mangi.eta.agent.runtime.AgentRunController
-import io.github.mangi.eta.core.AppStrings
-import io.github.mangi.eta.data.model.OpenAiEndpointMode
-import java.io.InputStream
-import okhttp3.Headers
-import okhttp3.MediaType.Companion.toMediaType
-import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
-import org.json.JSONObject
 
 internal object OpenAiResponsesProvider : AgentProviderClient {
     private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -35,7 +30,12 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
 
     override val capabilities = ProviderCapabilities(
         endpoint = EndpointKind.RESPONSES,
+        streamingText = true,
+        streamingToolCalls = true,
+        imageInput = true,
         toolResultImages = true,
+        strictTools = false,
+        parallelToolCalls = true,
     )
 
     override fun complete(
@@ -62,9 +62,8 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
                 stream = response.body.byteStream(),
                 runController = runController,
                 onEvent = onEvent,
-                origin = ProtocolCompat.replayOrigin(EndpointKind.RESPONSES, config),
             )
-            onEvent(ProviderEvent.Completed(assistant.rawStopReason.ifBlank { null }))
+            onEvent(ProviderEvent.Completed(assistant.optString("finish_reason").ifBlank { null }))
             ProviderResponse(assistant)
         }
     }
@@ -75,16 +74,12 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
             AppStrings.get(R.string.provider_err_not_responses_api, "当前 Provider 未配置为 Responses API")
         }
         val body = buildRequestJson(
-            config = config,
-            messages = request.messages,
-            tools = request.effectiveTools,
-            purpose = request.purpose,
-            sessionId = request.sessionId,
-            toolResultImages = request.toolResultImages,
+            config, request.messages, request.effectiveTools, request.purpose,
+            request.sessionId, request.toolResultImages,
         )
             .toString()
             .toRequestBody(JSON_MEDIA_TYPE)
-        val headers = Headers.Builder()
+        val headers = okhttp3.Headers.Builder()
             .add("Content-Type", "application/json; charset=utf-8")
             .add("Accept", "text/event-stream")
             .apply {
@@ -105,29 +100,18 @@ internal object OpenAiResponsesProvider : AgentProviderClient {
 
     internal fun buildRequestJson(
         config: AgentModelClient.ModelConfig,
-        messages: List<AgentMessage>,
-        tools: List<AgentToolDefinition> = emptyList(),
+        messages: JSONArray,
+        tools: JSONArray,
         purpose: ProviderRequestPurpose = ProviderRequestPurpose.CHAT,
         sessionId: String = "",
         toolResultImages: Map<String, List<AgentModelClient.ModelImage>> = emptyMap(),
     ): JSONObject = ResponsesRequestBuilder.build(
-        config = config,
-        messages = messages,
-        tools = tools,
-        purpose = purpose,
-        sessionId = sessionId,
-        toolResultImages = toolResultImages,
+        config, messages, tools, purpose, sessionId, toolResultImages,
     )
 
     internal fun readStreamingResponse(
-        stream: InputStream?,
+        stream: java.io.InputStream?,
         runController: AgentRunController,
         onEvent: (ProviderEvent) -> Unit,
-        origin: ProviderReplayOrigin = ProviderReplayOrigin.of(EndpointKind.RESPONSES),
-    ): AgentMessage.Assistant = OpenAiResponsesStream.read(
-        stream = stream,
-        runController = runController,
-        origin = origin,
-        onEvent = onEvent,
-    )
+    ): JSONObject = OpenAiResponsesStream.read(stream, runController, onEvent)
 }

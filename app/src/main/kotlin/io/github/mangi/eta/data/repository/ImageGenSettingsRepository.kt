@@ -64,6 +64,10 @@ internal object ImageGenSettingsRepository {
 
     suspend fun save(settings: ImageGenSettings) = SettingsDataStore.setImageGenSettings(settings)
 
+    /** 启用开关即时落盘（与其它设置开关一致），不等整表「保存配置」，退出页面不丢失。 */
+    suspend fun setEnabled(enabled: Boolean) =
+        SettingsDataStore.updateImageGenSettings { it.copy(enabled = enabled) }
+
     suspend fun credentials(context: Context): ImageGenCredentials = withContext(Dispatchers.IO) {
         val encoded = context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -155,13 +159,61 @@ internal object ImageGenSettingsRepository {
         settings: ImageGenSettings,
         credentials: ImageGenCredentials,
         allProviders: List<ProviderSetting>,
-    ): ImageGenRuntimeConfig = when (settings.backend) {
+    ): ImageGenRuntimeConfig {
+        val primary = resolveBackend(settings.backend, settings, credentials, allProviders)
+        if (primary.apiKey.isNotBlank()) return primary
+        // 1.6.2 跨渠道自动关联：当前渠道（如默认 Gemini）没有可关联供应商、
+        // 用户也没填独立 Key/没显式指定关联供应商时，不直接报缺 Key——
+        // 已有供应商里哪个渠道能生图就自动关联哪个（火山引擎→豆包优先，
+        // 1.6.1 自检：17 个已配置供应商仍 IMAGE_GEN_MISSING_API_KEY）。
+        // 显式指定了关联供应商或填了独立 Key 时尊重用户选择，不擅自换渠道。
+        if (hasExplicitLinkOrStandaloneKey(settings, credentials)) return primary
+        val fallbackOrder = listOf(
+            ImageGenBackend.DOUBAO,
+            ImageGenBackend.OPENAI_COMPATIBLE,
+            ImageGenBackend.GEMINI,
+            ImageGenBackend.QWEN,
+            ImageGenBackend.SILICONFLOW,
+            ImageGenBackend.XAI,
+        ).filter { it != settings.backend }
+        for (backend in fallbackOrder) {
+            val candidate = resolveBackend(backend, settings, credentials, allProviders)
+            if (candidate.apiKey.isNotBlank() && candidate.linkedProviderName.isNotBlank()) {
+                return candidate
+            }
+        }
+        return primary
+    }
+
+    private fun resolveBackend(
+        backend: ImageGenBackend,
+        settings: ImageGenSettings,
+        credentials: ImageGenCredentials,
+        allProviders: List<ProviderSetting>,
+    ): ImageGenRuntimeConfig = when (backend) {
         ImageGenBackend.GEMINI -> resolveGemini(settings, credentials, allProviders)
         ImageGenBackend.OPENAI_COMPATIBLE -> resolveOpenAi(settings, credentials, allProviders)
         ImageGenBackend.XAI -> resolveXai(settings, credentials, allProviders)
         ImageGenBackend.DOUBAO -> resolveDoubao(settings, credentials, allProviders)
         ImageGenBackend.QWEN -> resolveQwen(settings, credentials, allProviders)
         ImageGenBackend.SILICONFLOW -> resolveSiliconFlow(settings, credentials, allProviders)
+    }
+
+    private fun hasExplicitLinkOrStandaloneKey(
+        settings: ImageGenSettings,
+        credentials: ImageGenCredentials,
+    ): Boolean {
+        val (linkId, standaloneKey) = when (settings.backend) {
+            ImageGenBackend.GEMINI -> settings.gemini.linkedProviderId to credentials.geminiApiKey
+            ImageGenBackend.OPENAI_COMPATIBLE -> settings.openAi.linkedProviderId to credentials.openAiApiKey
+            ImageGenBackend.XAI -> settings.xai.linkedProviderId to credentials.xaiApiKey
+            ImageGenBackend.DOUBAO -> settings.doubao.linkedProviderId to credentials.doubaoApiKey
+            ImageGenBackend.QWEN -> settings.qwen.linkedProviderId to credentials.qwenApiKey
+            ImageGenBackend.SILICONFLOW -> settings.siliconFlow.linkedProviderId to credentials.siliconFlowApiKey
+        }
+        val explicitLink = linkId.trim().isNotEmpty() &&
+            linkId.trim() != ImageGenSettings.STANDALONE_LINK_ID
+        return explicitLink || standaloneKey.isNotBlank()
     }
 
     private fun resolveGemini(
@@ -171,7 +223,7 @@ internal object ImageGenSettingsRepository {
     ): ImageGenRuntimeConfig {
         val cfg = settings.gemini
         val standaloneKey = credentials.geminiApiKey.trim()
-        val useStandalone = cfg.linkedProviderId.trim() == ImageGenSettings.STANDALONE_LINK_ID || standaloneKey.isNotEmpty()
+        val useStandalone = standaloneKey.isNotEmpty()
         val linked = if (useStandalone) null else {
             findLinkedProvider(cfg.linkedProviderId, allProviders) { providers ->
                 providers.filterIsInstance<GeminiProviderSetting>().firstOrNull {
@@ -204,6 +256,7 @@ internal object ImageGenSettingsRepository {
             defaultAspectRatio = settings.defaultAspectRatio,
             defaultResolution = settings.defaultResolution,
             customHeaders = linked?.customHeaders.orEmpty(),
+            linkedProviderName = linked?.name.orEmpty(),
             geminiEndpointMode = endpointMode,
             vertexProject = if (linked != null) linked.vertexProject.trim() else cfg.vertexProject.trim(),
             vertexLocation = if (linked != null) {
@@ -221,7 +274,7 @@ internal object ImageGenSettingsRepository {
     ): ImageGenRuntimeConfig {
         val cfg = settings.openAi
         val standaloneKey = credentials.openAiApiKey.trim()
-        val useStandalone = cfg.linkedProviderId.trim() == ImageGenSettings.STANDALONE_LINK_ID || standaloneKey.isNotEmpty()
+        val useStandalone = standaloneKey.isNotEmpty()
         val linked = if (useStandalone) null else {
             findLinkedProvider(cfg.linkedProviderId, allProviders) { providers ->
                 providers.firstOrNull {
@@ -249,6 +302,7 @@ internal object ImageGenSettingsRepository {
             defaultAspectRatio = settings.defaultAspectRatio,
             defaultResolution = settings.defaultResolution,
             customHeaders = linked?.customHeaders.orEmpty(),
+            linkedProviderName = linked?.name.orEmpty(),
             openAiQuality = cfg.quality.trim().ifEmpty { "auto" },
         )
     }
@@ -260,7 +314,7 @@ internal object ImageGenSettingsRepository {
     ): ImageGenRuntimeConfig {
         val cfg = settings.xai
         val standaloneKey = credentials.xaiApiKey.trim()
-        val useStandalone = cfg.linkedProviderId.trim() == ImageGenSettings.STANDALONE_LINK_ID || standaloneKey.isNotEmpty()
+        val useStandalone = standaloneKey.isNotEmpty()
         val linked = if (useStandalone) null else {
             findLinkedProvider(cfg.linkedProviderId, allProviders) { providers ->
                 providers.firstOrNull {
@@ -288,6 +342,7 @@ internal object ImageGenSettingsRepository {
             defaultAspectRatio = settings.defaultAspectRatio,
             defaultResolution = settings.defaultResolution,
             customHeaders = linked?.customHeaders.orEmpty(),
+            linkedProviderName = linked?.name.orEmpty(),
         )
     }
 
@@ -298,8 +353,16 @@ internal object ImageGenSettingsRepository {
     ): ImageGenRuntimeConfig {
         val cfg = settings.doubao
         val standaloneKey = credentials.doubaoApiKey.trim()
-        val useStandalone = cfg.linkedProviderId.trim() == ImageGenSettings.STANDALONE_LINK_ID || standaloneKey.isNotEmpty()
-        val linked = if (useStandalone) null else findLinkedProvider(cfg.linkedProviderId, allProviders) { null }
+        val useStandalone = standaloneKey.isNotEmpty()
+        val linked = if (useStandalone) null else findLinkedProvider(cfg.linkedProviderId, allProviders) { providers ->
+                providers.firstOrNull {
+                    ProviderSourceRegistry.resolve(it) == ProviderSourceTypes.VOLCENGINE && it.apiKey.isNotBlank()
+                } ?: providers.firstOrNull {
+                    (it.baseUrl.contains("volces.com", ignoreCase = true) ||
+                        it.name.contains("火山") || it.name.contains("豆包")) &&
+                        it.apiKey.isNotBlank()
+                }
+            }
         val baseUrl = if (linked != null) {
             linked.baseUrl.trim().ifEmpty { DoubaoImageConfig.DEFAULT_BASE_URL }
         } else {
@@ -314,6 +377,7 @@ internal object ImageGenSettingsRepository {
             defaultAspectRatio = settings.defaultAspectRatio,
             defaultResolution = settings.defaultResolution,
             customHeaders = linked?.customHeaders.orEmpty(),
+            linkedProviderName = linked?.name.orEmpty(),
             watermark = cfg.watermark,
         )
     }
@@ -325,7 +389,7 @@ internal object ImageGenSettingsRepository {
     ): ImageGenRuntimeConfig {
         val cfg = settings.qwen
         val standaloneKey = credentials.qwenApiKey.trim()
-        val useStandalone = cfg.linkedProviderId.trim() == ImageGenSettings.STANDALONE_LINK_ID || standaloneKey.isNotEmpty()
+        val useStandalone = standaloneKey.isNotEmpty()
         val linked = if (useStandalone) null else {
             findLinkedProvider(cfg.linkedProviderId, allProviders) { providers ->
                 providers.firstOrNull {
@@ -350,6 +414,7 @@ internal object ImageGenSettingsRepository {
             defaultAspectRatio = settings.defaultAspectRatio,
             defaultResolution = settings.defaultResolution,
             customHeaders = linked?.customHeaders.orEmpty(),
+            linkedProviderName = linked?.name.orEmpty(),
             watermark = cfg.watermark,
             promptExtend = cfg.promptExtend,
         )
@@ -362,7 +427,7 @@ internal object ImageGenSettingsRepository {
     ): ImageGenRuntimeConfig {
         val cfg = settings.siliconFlow
         val standaloneKey = credentials.siliconFlowApiKey.trim()
-        val useStandalone = cfg.linkedProviderId.trim() == ImageGenSettings.STANDALONE_LINK_ID || standaloneKey.isNotEmpty()
+        val useStandalone = standaloneKey.isNotEmpty()
         val linked = if (useStandalone) null else {
             findLinkedProvider(cfg.linkedProviderId, allProviders) { providers ->
                 providers.firstOrNull {
@@ -373,7 +438,7 @@ internal object ImageGenSettingsRepository {
             }
         }
         val baseUrl = if (linked != null) {
-            normalizeSiliconFlowEndpoint(linked.baseUrl, SiliconFlowImageConfig.DEFAULT_BASE_URL)
+            linked.baseUrl.trim().ifEmpty { SiliconFlowImageConfig.DEFAULT_BASE_URL }
         } else {
             cfg.baseUrl.trim().ifEmpty { SiliconFlowImageConfig.DEFAULT_BASE_URL }
         }
@@ -386,6 +451,7 @@ internal object ImageGenSettingsRepository {
             defaultAspectRatio = settings.defaultAspectRatio,
             defaultResolution = settings.defaultResolution,
             customHeaders = linked?.customHeaders.orEmpty(),
+            linkedProviderName = linked?.name.orEmpty(),
         )
     }
 
@@ -395,7 +461,7 @@ internal object ImageGenSettingsRepository {
         autoMatch: (List<ProviderSetting>) -> ProviderSetting?,
     ): ProviderSetting? {
         val trimmed = linkedProviderId.trim()
-        if (trimmed == ImageGenSettings.STANDALONE_LINK_ID) return null
+if (trimmed == ImageGenSettings.STANDALONE_LINK_ID) return autoMatch(allProviders)
         if (trimmed.isNotEmpty()) {
             return allProviders.firstOrNull {
                 it.id == trimmed && !ProviderAuthModes.isOAuth(it.authMode)
@@ -430,33 +496,17 @@ internal object ImageGenSettingsRepository {
         return addr.isLoopbackAddress || addr.isSiteLocalAddress || addr.isLinkLocalAddress
     }
 
-    /** 将阿里百炼兼容端点规范化为 DashScope 原生接口根域名，保留用户专属业务空间域名。 */
+    /** 将阿里百炼 OpenAI 兼容端点规范化为 DashScope 原生接口根域名，保留用户专属业务空间域名。 */
     internal fun normalizeDashScopeEndpoint(raw: String, fallback: String): String {
         val trimmed = raw.trim().trimEnd('/')
         if (trimmed.isEmpty()) return fallback.trimEnd('/')
         val withoutCompat = trimmed
             .removeSuffix("/compatible-mode/v1")
             .removeSuffix("/compatible-mode")
-            .removeSuffix("/apps/anthropic/v1")
-            .removeSuffix("/apps/anthropic")
             .removeSuffix("/api/v1/services/aigc/multimodal-generation/generation")
             .removeSuffix("/api/v1")
             .trimEnd('/')
         return withoutCompat.ifEmpty { fallback.trimEnd('/') }
-    }
-
-    /** 硅基流动切换到 Anthropic Messages（无 `/v1`）后，生图复用仍需补齐官方 `/v1` 根路径。 */
-    internal fun normalizeSiliconFlowEndpoint(raw: String, fallback: String): String {
-        val trimmed = raw.trim().trimEnd('/')
-        if (trimmed.isEmpty()) return fallback.trimEnd('/')
-        return if (
-            trimmed.equals("https://api.siliconflow.cn", ignoreCase = true) ||
-            trimmed.equals("https://api.siliconflow.com", ignoreCase = true)
-        ) {
-            "$trimmed/v1"
-        } else {
-            trimmed
-        }
     }
 
     @Synchronized

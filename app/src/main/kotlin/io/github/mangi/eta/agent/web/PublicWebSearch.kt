@@ -25,6 +25,7 @@ internal data class SearchPage(
     val scope: String = "first_page",
     val limitReasons: List<String> = emptyList(),
     val skippedResults: Int = 0,
+    val fallbackFrom: List<String> = emptyList(),
 )
 
 internal class WebSearchException(val code: String, message: String) : IllegalArgumentException(message)
@@ -40,6 +41,106 @@ internal object PublicWebSearch {
     private const val MAX_RESULT_CHARS = 24_000
     private const val MAX_RESULT_BLOCKS = 100
     private const val SEARCH_ENDPOINT = "https://html.duckduckgo.com/html/"
+
+    /** 多搜索源兜底：任一源被验证/限流/解析失败就换下一源，不在同源重试。 */
+    internal data class Source(val provider: String, val label: String, val endpoint: String, val param: String)
+    val SOURCES: List<Source> = listOf(
+        Source("bing", "必应", "https://www.bing.com/search", "q"),
+        Source("mojeek", "Mojeek", "https://www.mojeek.com/search", "q"),
+        Source("brave", "Brave", "https://search.brave.com/search", "q"),
+        Source("baidu", "百度", "https://www.baidu.com/s", "wd"),
+        Source(PROVIDER, "DuckDuckGo", SEARCH_ENDPOINT, "q"),
+    )
+
+    fun sourceUrl(source: Source, query: String, maxResults: Int = 5): String {
+        validateLimit(maxResults)
+        if (query.isBlank() || query.length > MAX_QUERY_CHARS || '\u0000' in query ||
+            !Charsets.UTF_8.newEncoder().canEncode(query)
+        ) fail("INVALID_ARGUMENT", "query 必须为 1 到 2000 个字符的有效文本")
+        val url = requireNotNull(source.endpoint.toHttpUrlOrNull()).newBuilder()
+            .addQueryParameter(source.param, query.trim()).build().toString()
+        if (url.length > MAX_URL_CHARS) fail("INVALID_ARGUMENT", "查询编码后的网址超过长度限制，请缩短 query")
+        return url
+    }
+
+    fun parseSource(
+        source: Source,
+        html: String,
+        finalUrl: String,
+        maxResults: Int = 5,
+        ensureActive: () -> Unit = {},
+    ): SearchPage {
+        if (source.provider == PROVIDER) return parse(html, finalUrl, maxResults, ensureActive)
+        validateLimit(maxResults)
+        ensureActive()
+        if (html.length > MAX_HTML_CHARS) fail("SEARCH_RESPONSE_TOO_LARGE", "搜索页面超过解析大小限制")
+        val base = httpUrl(finalUrl) ?: fail("SEARCH_PARSE_FAILED", "搜索响应网址无效")
+        val document = Jsoup.parse(html, base.toString())
+        ensureActive()
+        val challengeText = (document.title() + " " +
+            document.select("h1, h2, .captcha, #captcha, form[action*=captcha]").text())
+            .lowercase(Locale.ROOT)
+        if (listOf("captcha", "verify you are human", "are you a robot", "安全验证", "异常访问", "请输入验证码")
+                .any { it in challengeText }
+        ) fail("SEARCH_CHALLENGE", "${source.label}要求人工验证")
+        if (rateLimited(document)) fail("SEARCH_RATE_LIMITED", "${source.label}暂时限制请求")
+        val selectors = when (source.provider) {
+            "bing" -> listOf("li.b_algo", "#b_results > li")
+            "mojeek" -> listOf("ul.results li", ".results .result", "li.result")
+            "brave" -> listOf("#results .snippet", ".snippet[data-type=web]", "#results > div")
+            "baidu" -> listOf("#content_left .result", "#content_left .c-container")
+            else -> listOf(".result")
+        }
+        val blocks = selectors.firstNotNullOfOrNull { sel ->
+            document.select(sel).takeIf { it.isNotEmpty() }
+        }.orEmpty()
+        val results = mutableListOf<SearchResult>()
+        val seen = hashSetOf<String>()
+        var skipped = 0
+        for (block in blocks.take(MAX_RESULT_BLOCKS)) {
+            ensureActive()
+            val anchor = block.selectFirst("h2 a[href], h3 a[href], a.title[href], a.result__a[href]")
+                ?: block.selectFirst("a[href]")
+            val rawHref = anchor?.attr("href").orEmpty()
+            val url = unwrapSourceRedirect(source, rawHref, base)
+            val title = anchor?.text().orEmpty().trim()
+            if (url == null || title.isBlank()) { skipped++; continue }
+            if (!seen.add(url)) continue
+            if (results.size >= maxResults) break
+            val snippet = block.selectFirst(
+                ".b_caption p, p.s, .snippet-description, .c-abstract, .content-right_8Zs40, p",
+            )?.text().orEmpty().trim()
+            results += SearchResult(
+                takeCompleteCharacters(title, MAX_TITLE_CHARS),
+                url,
+                takeCompleteCharacters(snippet, MAX_SNIPPET_CHARS),
+            )
+        }
+        if (results.isEmpty()) {
+            fail("SEARCH_PARSE_FAILED", "${source.label}未识别到搜索结果")
+        }
+        return SearchPage(
+            source.provider, base.toString(), results,
+            limited = skipped > 0,
+            limitReasons = if (skipped > 0) listOf("invalid_result") else emptyList(),
+            skippedResults = skipped,
+        )
+    }
+
+    private fun unwrapSourceRedirect(source: Source, href: String, base: HttpUrl): String? {
+        if (href.isBlank() || href.length > MAX_URL_CHARS) return null
+        val resolved = base.resolve(href) ?: return null
+        if (source.provider == "bing" && resolved.host.endsWith("bing.com")) {
+            val encoded = resolved.queryParameter("u")?.removePrefix("a1") ?: return null
+            val decoded = runCatching {
+                String(java.util.Base64.getUrlDecoder().decode(encoded), Charsets.UTF_8)
+            }.getOrNull() ?: return null
+            return httpUrl(decoded)?.toString()
+        }
+        if (resolved.username.isNotEmpty() || resolved.password.isNotEmpty()) return null
+        if (resolved.scheme !in setOf("http", "https")) return null
+        return resolved.toString().takeIf { it.length <= MAX_URL_CHARS }
+    }
 
     fun searchUrl(query: String, maxResults: Int = 5): String {
         validateLimit(maxResults)

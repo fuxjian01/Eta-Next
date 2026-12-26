@@ -247,6 +247,42 @@ class AgentRunMessageProjectorTest {
     }
 
     @Test
+    fun steeringSkippedToolProjectsToSkippedNotFailed() {
+        val projector = AgentRunMessageProjector(nowElapsedRealtime = { 1_000L })
+        var messages: List<AgentChatMessageUi> = listOf(
+            UserMessageUi(id = "user-run-skip", content = "排查"),
+        )
+        messages = projector.startTool(
+            "run-skip",
+            AgentEvent.ToolStarted(
+                round = 1,
+                toolCallId = "call-1",
+                name = "run_command",
+                argsPreview = "终端",
+            ),
+            messages,
+        )
+        messages = projector.finishTool(
+            "run-skip",
+            AgentEvent.ToolFinished(
+                round = 1,
+                toolCallId = "call-1",
+                name = "run_command",
+                resultSummary = "已因插话跳过",
+                imageCount = 0,
+                imageBytes = 0,
+                success = false,
+                skipped = true,
+            ),
+            messages,
+        )
+        assertEquals(
+            ToolActivityStatusUi.Skipped,
+            messages.filterIsInstance<ToolActivityMessageUi>().single().status,
+        )
+    }
+
+    @Test
     fun replayResetClearsOnlyThatRunsThinkingClockAndKeepsUnreplayedUserInputs() {
         var now = 1_000L
         val projector = AgentRunMessageProjector(nowElapsedRealtime = { now })

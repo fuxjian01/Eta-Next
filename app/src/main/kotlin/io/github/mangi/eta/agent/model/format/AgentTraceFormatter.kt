@@ -2,12 +2,20 @@ package io.github.mangi.eta.agent.model.format
 
 import androidx.annotation.StringRes
 import io.github.mangi.eta.R
+import io.github.mangi.eta.agent.deliverable.DeliverablePayload
+import io.github.mangi.eta.agent.deliverable.DeliverableToolCatalog
 import io.github.mangi.eta.agent.imagegen.GeneratedImageActivityPayload
 import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.mcp.McpCatalogTools
+import io.github.mangi.eta.agent.question.AgentUserQuestionToolCatalog
+import io.github.mangi.eta.agent.question.UserQuestionPromptSpec
 import io.github.mangi.eta.agent.subagent.AgentSubagentToolCatalog
 import io.github.mangi.eta.agent.subagent.SubagentActivitySnapshot
+import io.github.mangi.eta.agent.subagent.SubagentProfile
+import io.github.mangi.eta.agent.tasklist.AgentTaskListToolCatalog
+import io.github.mangi.eta.agent.tasklist.TaskListSnapshot
 import io.github.mangi.eta.core.AppStrings
+import io.github.mangi.eta.core.readableErrorMessage
 import java.net.URI
 import java.util.Locale
 import org.json.JSONObject
@@ -37,6 +45,7 @@ internal class AgentTraceFormatter {
         return when (toolCall.name) {
             BROWSER_TOOL_NAME -> summarizeBrowserArguments(toolCall.argumentsJson)
             "web_search" -> AppStrings.get(R.string.trace_arg_web_search, "搜索网页")
+            "image_search" -> AppStrings.get(R.string.trace_arg_image_search, "搜索图片")
             "fetch_url" -> summarizeFetchArguments(toolCall.argumentsJson)
             "open_uri" -> summarizeOpenUriArguments(toolCall.argumentsJson)
             "app_functions" -> summarizeAppFunctionsArguments(toolCall.argumentsJson)
@@ -54,6 +63,13 @@ internal class AgentTraceFormatter {
             "glob_files" -> AppStrings.get(R.string.trace_arg_glob_files, "按路径查找文件")
             "grep_files" -> AppStrings.get(R.string.trace_arg_grep_files, "搜索文件内容")
             "inspect_app" -> AppStrings.get(R.string.trace_arg_inspect_app, "检查应用")
+            "app_inspect", "runtime_inspect" -> "应用透视中……"
+            "show_widget" -> {
+                val title = runCatching {
+                    JSONObject(toolCall.argumentsJson).optString("title").trim()
+                }.getOrDefault("")
+                if (title.isBlank()) "交互图示" else "交互图示 · $title"
+            }
             "type_text" -> summarizeTypeText(toolCall.argumentsJson)
             "input_text" -> summarizeTextLength(
                 AppStrings.get(R.string.trace_arg_input_text, "输入文本"),
@@ -108,14 +124,20 @@ internal class AgentTraceFormatter {
                 withIndex = true,
             )
             "press_key" -> summarizePressKeyArguments(toolCall.argumentsJson)
+            "gui_batch" -> AppStrings.get(R.string.tool_gui_batch, "批量操作")
             "wait" -> summarizeWaitArguments(toolCall.argumentsJson)
             "wait_for_text" -> AppStrings.get(R.string.trace_arg_wait_for_text, "等待文本出现")
             "wait_for_package" -> AppStrings.get(R.string.trace_arg_wait_for_package, "等待应用就绪")
             "open_system_panel" -> AppStrings.get(R.string.trace_arg_open_system_panel, "打开系统面板")
             "read_image" -> AppStrings.get(R.string.trace_arg_read_image, "查看图片")
             ImageGenToolCatalog.TOOL_NAME -> summarizeImageGenArguments(toolCall.argumentsJson)
+            DeliverableToolCatalog.TOOL_NAME -> summarizeDeliverableArguments(toolCall.argumentsJson)
+            AgentTaskListToolCatalog.TOOL_NAME -> summarizeTaskListArguments(toolCall.argumentsJson)
+            AgentUserQuestionToolCatalog.TOOL_NAME -> summarizeUserQuestionArguments(toolCall.argumentsJson)
             AgentSubagentToolCatalog.TOOL_NAME -> summarizeSubagentArguments(toolCall.argumentsJson)
-            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
+            "handoff_to_executor" -> summarizeHandoffArguments(toolCall.argumentsJson)
+            "report_to_planner" -> "执行层回交战报"
+            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> summarizeSubagentProfileArguments(toolCall.argumentsJson)
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_arg_read_history, "读取当前会话历史")
             "memory_get", "character_memory_get", "memory_write", "character_memory_write" ->
@@ -127,12 +149,19 @@ internal class AgentTraceFormatter {
             "skills_list_curated" -> AppStrings.get(R.string.trace_arg_skills_list_curated, "浏览精选技能")
             "skills_inspect_github" -> AppStrings.get(R.string.trace_arg_skills_inspect_github, "查看技能详情")
             "skills_install_from_github" -> AppStrings.get(R.string.trace_arg_skills_install_from_github, "安装技能")
-            McpCatalogTools.SEARCH_TOOL -> summarizeQueryArguments(
-                AppStrings.get(R.string.trace_arg_mcp_search_tools, "检索 MCP 工具"),
-                toolCall.argumentsJson,
-            )
+            McpCatalogTools.SEARCH_TOOL -> AppStrings.get(R.string.trace_arg_mcp_search_tools, "检索 MCP 工具")
             McpCatalogTools.CALL_TOOL -> AppStrings.get(R.string.trace_arg_mcp_call_tool, "调用 MCP 工具")
-            else -> {
+            "skills_generate" -> "生成技能"
+            "skills_delete" -> "删除技能"
+            "app_knowledge" -> "查询应用知识"
+            "app_direct" -> "应用直达"
+            "app_knowledge_record" -> "记录成功路径"
+            "plugin_list" -> "查看已安装插件"
+            "plugin_validate" -> "校验插件代码与规范"
+            "plugin_stage_install" -> "打包暂存插件待确认"
+            else -> if (toolCall.name.startsWith("plugin_")) {
+                summarizePluginToolArguments(toolCall.name, toolCall.argumentsJson)
+            } else {
                 val label = DEVICE_ACTION_LABELS[toolCall.name]?.resolve()
                     ?: AgentPhoneToolCatalog.entries.firstOrNull { it.name == toolCall.name }?.title
                     ?: io.github.mangi.eta.agent.context.PersonalSearchTools.searches.firstOrNull { it.name == toolCall.name }?.title
@@ -156,12 +185,31 @@ internal class AgentTraceFormatter {
         }
     }
 
+    private fun summarizePluginToolArguments(modelToolName: String, argumentsJson: String): String {
+        val rawName = PLUGIN_TOOL_NAME_REGEX.matchEntire(modelToolName)?.groupValues?.getOrNull(1)
+            ?: modelToolName.removePrefix("plugin_")
+        val label = PLUGIN_TOOL_LABELS[rawName] ?: "插件 · $rawName"
+        val hint = runCatching {
+            val obj = JSONObject(argumentsJson)
+            PLUGIN_ARG_HINT_KEYS.firstNotNullOfOrNull { key ->
+                sanitizeSummaryValue(obj.optString(key), MAX_QUERY_SUMMARY_CHARS).takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
+        return if (hint != null) "$label · $hint" else label
+    }
+
     /** 命令以脱敏后的用户可见投影进入运行轨迹；日志仍只记录长度。 */
     fun displayCommand(toolCall: AgentModelClient.ToolCall): String? =
-        if (toolCall.name == AgentSubagentToolCatalog.TOOL_NAME) {
+        if (toolCall.name == io.github.mangi.eta.agent.widget.InlineWidget.TOOL_NAME) {
+            io.github.mangi.eta.agent.widget.InlineWidgetSnapshot.initial(toolCall.argumentsJson)?.encode()
+        } else if (toolCall.name == AgentSubagentToolCatalog.TOOL_NAME) {
             SubagentActivitySnapshot.initialFromArguments(toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name == ImageGenToolCatalog.TOOL_NAME) {
             GeneratedImageActivityPayload.initialFromArguments(toolCall.argumentsJson)?.encode()
+        } else if (toolCall.name == DeliverableToolCatalog.TOOL_NAME) {
+            DeliverablePayload.initialFromArguments(toolCall.argumentsJson)?.encode()
+        } else if (toolCall.name == AgentTaskListToolCatalog.TOOL_NAME) {
+            TaskListSnapshot.fromArgumentsJson(toolCall.argumentsJson)?.encode()
         } else if (toolCall.name in AgentFileToolCatalog.names) {
             FileActivityPayload.initialFromArguments(toolCall.name, toolCall.argumentsJson)?.encodeForWire()
         } else if (toolCall.name in AgentTerminalToolCatalog.names || toolCall.name == "run_command") {
@@ -321,8 +369,14 @@ internal class AgentTraceFormatter {
 
     private fun summarizeElementArguments(label: String, argumentsJson: String): String =
         runCatching {
-            val index = JSONObject(argumentsJson).optInt("index", -1)
-            if (index >= 0) "$label · #$index" else label
+            val arguments = JSONObject(argumentsJson)
+            val index = arguments.optInt("index", -1)
+            val text = arguments.optString("text").trim()
+            when {
+                index >= 0 -> "$label · #$index"
+                text.isNotEmpty() -> "$label · 「${text.take(24)}」"
+                else -> label
+            }
         }.getOrDefault(label)
 
     private fun summarizeScrollArguments(
@@ -385,6 +439,55 @@ internal class AgentTraceFormatter {
     fun isSuccessResult(result: AgentModelClient.ToolResult): Boolean =
         parseResultJson(result)?.optBoolean("ok", true) ?: true
 
+    /**
+     * 未执行/未走完但对用户不是失败死胡同：因插话跳过、分工转派指引，或
+     * app_direct 已自动改走/停在虚拟屏手动路径交模型按剩余步骤继续
+     * （模型侧 ok=false 换路，UI 按 skipped 呈现不标红）。
+     */
+    fun isSkippedResult(result: AgentModelClient.ToolResult): Boolean {
+        val json = parseResultJson(result) ?: return false
+        val code = json.optString("code")
+        // app_direct 回退已成功打开应用（ok=true）按成功呈现，不降级为跳过。
+        if (code in APP_DIRECT_MANUAL_CODES && json.optBoolean("ok")) return false
+        return code in SKIPPED_RESULT_CODES
+    }
+
+
+    /**
+     * 工具详情页的错误信息：失败时提取 code/message，终端非零退出时提取 stderr。
+     * 返回未脱敏原文，由 ToolDetailRedactor 统一脱敏限长后再进入事件。
+     */
+    fun detailErrorText(
+        toolCall: AgentModelClient.ToolCall,
+        result: AgentModelClient.ToolResult,
+    ): String? {
+        val json = parseResultJson(result) ?: return null
+        // 插话跳过/转派指引不是错误：给模型的转向说明不进用户详情。
+        if (json.optString("code") in SKIPPED_RESULT_CODES) return null
+        val resolvedName = AgentConsolidatedTools.resolveName(toolCall.name, toolCall.argumentsJson)
+            ?: toolCall.name
+        val isTerminal = resolvedName in AgentTerminalToolCatalog.names || resolvedName == "run_command"
+        if (isTerminal && json.has("exit_code") && !json.isNull("exit_code")) {
+            val exitCode = json.optInt("exit_code")
+            if (exitCode == 0 && !json.optBoolean("timed_out", false)) return null
+            val stderr = json.optString("stderr").trim()
+            val head = if (json.optBoolean("timed_out", false)) {
+                "timed_out · exit_code=$exitCode"
+            } else {
+                "exit_code=$exitCode"
+            }
+            return if (stderr.isNotEmpty()) "$head\n$stderr" else head
+        }
+        if (isSuccessResult(result)) return null
+        val code = json.optString("code").trim().takeIf { it.isNotEmpty() }
+        val message = listOf("message", "error", "detail")
+            .firstNotNullOfOrNull { key ->
+                (json.opt(key) as? String)?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        return listOfNotNull(code?.let { "code=$it" }, message).joinToString(" · ")
+            .takeIf { it.isNotEmpty() }
+    }
+
     fun summarizeResult(
         toolCall: AgentModelClient.ToolCall,
         result: AgentModelClient.ToolResult,
@@ -403,6 +506,19 @@ internal class AgentTraceFormatter {
             json?.optString("tool")?.takeIf { it.isNotBlank() } ?: toolName
         } else {
             toolName
+        }
+        if (json?.optString("code") == SKIPPED_BY_STEERING_CODE) {
+            return AppStrings.get(R.string.trace_res_skipped_by_steering, "已因插话跳过")
+        }
+        if (json?.optString("code") in COMMANDER_REDIRECT_CODES) {
+            return "已转派 coder 执行"
+        }
+        if (json?.optString("code") in APP_DIRECT_MANUAL_CODES) {
+            return if (json?.optString("code") == "APP_DIRECT_PARTIAL") {
+                "已停在虚拟屏，按剩余步骤继续"
+            } else {
+                "已改走虚拟屏手动路径"
+            }
         }
         if (effectiveName == "web_search" || effectiveName == "fetch_url") return summarizeWebResult(effectiveName, json)
         if (effectiveName == "app_functions") return summarizeAppFunctionsResult(json)
@@ -439,8 +555,21 @@ internal class AgentTraceFormatter {
                     AppStrings.get(R.string.trace_res_image_gen_done, "图片生成完成")
                 }
             }
+            "show_widget" -> json?.optString("message")?.takeIf { it.isNotBlank() } ?: "已显示交互图示"
             AgentSubagentToolCatalog.TOOL_NAME -> json?.let(::summarizeSubagentResult) ?: done
-            AgentSubagentToolCatalog.LEGACY_PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
+            "handoff_to_executor" -> json?.let(::summarizeHandoffResult) ?: done
+            "report_to_planner" -> "战报已回交规划层"
+            AgentTaskListToolCatalog.TOOL_NAME -> json?.let(::summarizeTaskListResult) ?: done
+            DeliverableToolCatalog.TOOL_NAME -> {
+                val fileName = json?.optString("file_name")?.takeIf { it.isNotBlank() }
+                if (fileName != null) {
+                    AppStrings.get(R.string.trace_res_deliverable_done, "已交付 %1\$s", fileName)
+                } else {
+                    done
+                }
+            }
+            AgentUserQuestionToolCatalog.TOOL_NAME -> json?.let(::summarizeUserQuestionResult) ?: done
+            AgentSubagentToolCatalog.PROFILE_TOOL_NAME -> json?.let(::summarizeSubagentProfileResult) ?: done
             AgentConversationToolCatalog.READ_HISTORY ->
                 AppStrings.get(R.string.trace_res_history_read, "已读取历史分页")
             "observe_screen" -> if (result.images.isNotEmpty()) {
@@ -460,6 +589,16 @@ internal class AgentTraceFormatter {
             "wait_for_text" -> AppStrings.get(R.string.trace_res_text_appeared, "已出现目标文本")
             "wait_for_package" -> AppStrings.get(R.string.trace_res_app_ready, "应用已就绪")
             "inspect_app" -> AppStrings.get(R.string.trace_res_app_inspected, "已获取应用信息")
+            // 第二行显示真实原生节点总数，不重复标题；拿不到时用实际结果摘要。
+            "app_inspect", "runtime_inspect" -> {
+                val nativeTotal = json?.firstNonNegativeInt("native_nodes_total", "native_node_count")
+                    ?: json?.optJSONArray("native_views")?.length()
+                when {
+                    nativeTotal != null -> "原生节点 $nativeTotal 个"
+                    json != null -> summarizeGenericResult(json, result)
+                    else -> done
+                }
+            }
             "get_clipboard" -> AppStrings.get(R.string.trace_res_clipboard_read, "已读取剪贴板")
             "set_clipboard" -> AppStrings.get(R.string.trace_res_clipboard_copied, "已复制到剪贴板")
             "search_apps" -> json?.let(::summarizeSearchAppsResult) ?: done
@@ -468,7 +607,7 @@ internal class AgentTraceFormatter {
             "present_to_user" -> json?.let(::summarizePresentToUserResult)
                 ?: AppStrings.get(R.string.trace_res_presented, "已呈现到主屏")
             "skills_list", "skills_list_curated", "skills_inspect_github", "skills_install_from_github" -> json?.let {
-                summarizeSkillResult(toolName, it) ?: summarizeGenericResult(it, result)
+                summarizeSkillResult(effectiveName, it) ?: summarizeGenericResult(it, result)
             } ?: done
             else -> json?.let { summarizeGenericResult(it, result) } ?: done
         }
@@ -485,13 +624,27 @@ internal class AgentTraceFormatter {
         val done = AppStrings.get(R.string.trace_res_done, "完成")
         if (json == null) return done
         if (!json.optBoolean("ok", true)) {
-            val failedLabel = if (toolName == "web_search") {
-                AppStrings.get(R.string.trace_res_web_search_failed, "网页搜索失败")
-            } else {
-                AppStrings.get(R.string.trace_res_web_fetch_failed, "网页读取失败")
+            val failedLabel = when (toolName) {
+                "web_search" -> AppStrings.get(R.string.trace_res_web_search_failed, "网页搜索失败")
+                "image_search" -> AppStrings.get(R.string.trace_res_image_search_failed, "图片搜索失败")
+                else -> AppStrings.get(R.string.trace_res_web_fetch_failed, "网页读取失败")
             }
             val code = json.optString("code").takeIf { it.matches(Regex("[A-Z][A-Z0-9_]{0,79}")) }
             return listOfNotNull(failedLabel, code?.let { "code=$it" }).joinToString(" · ")
+        }
+        if (toolName == "image_search") {
+            val count = json.optJSONArray("results")?.length() ?: json.firstNonNegativeInt("count")
+            return when (count) {
+                null -> done
+                0 -> AppStrings.get(R.string.trace_res_no_results, "未找到相关结果")
+                else -> AppStrings.quantity(
+                    R.plurals.trace_res_image_search_found,
+                    count,
+                    "找到 %1\$d 张图片",
+                    "找到 %1\$d 张图片",
+                    count,
+                )
+            }
         }
         if (toolName == "web_search") {
             val count = json.optJSONArray("results")?.length() ?: json.firstNonNegativeInt("count")
@@ -521,7 +674,9 @@ internal class AgentTraceFormatter {
     /** 失败摘要保留 code= 标记，供运行日志提取稳定错误码；message 是工具侧给出的原因。 */
     private fun summarizeFailure(json: JSONObject?): String {
         val code = json?.optString("code")?.takeIf { it.isNotBlank() }
+        // 工具行摘要同样过滤不透明代号（如 li0），不让代号上界面。
         val reason = json?.optString("message")
+            ?.let { readableErrorMessage(it, "执行异常，请重试") }
             ?.let(::sanitizeSummaryValue)
             ?.takeIf { it.isNotBlank() }
         return buildList {
@@ -531,20 +686,85 @@ internal class AgentTraceFormatter {
         }.joinToString(" · ")
     }
 
+    private fun summarizeDeliverableArguments(argumentsJson: String): String {
+        val payload = DeliverablePayload.initialFromArguments(argumentsJson)
+        val label = payload?.formatLabel ?: "文件"
+        val title = payload?.title?.takeIf { it.isNotBlank() }
+        val base = AppStrings.get(R.string.trace_arg_create_deliverable, "生成%1\$s", label)
+        return if (title != null) "$base · ${sanitizeSummaryValue(title, 40)}" else base
+    }
+
+    private fun summarizeTaskListArguments(argumentsJson: String): String {
+        val base = AppStrings.get(R.string.tool_update_task_list, "更新任务清单")
+        val snap = TaskListSnapshot.fromArgumentsJson(argumentsJson) ?: return base
+        return if (snap.title.isNullOrBlank()) {
+            "$base · ${snap.completedCount}/${snap.totalCount}"
+        } else {
+            "$base · ${snap.title} (${snap.completedCount}/${snap.totalCount})"
+        }
+    }
+
+    private fun summarizeTaskListResult(json: JSONObject): String {
+        val completed = json.optInt("completed", 0)
+        val total = json.optInt("total", 0)
+        val current = json.optString("current").trim()
+        return when {
+            total <= 0 -> AppStrings.get(R.string.trace_res_done, "完成")
+            current.isNotEmpty() -> "$completed/$total · $current"
+            else -> "$completed/$total"
+        }
+    }
+
+    private fun summarizeUserQuestionArguments(argumentsJson: String): String {
+        val base = AppStrings.get(R.string.tool_ask_user_question, "询问用户方案")
+        val spec = UserQuestionPromptSpec.fromArgumentsJson(argumentsJson) ?: return base
+        val header = spec.title.takeIf { it.isNotBlank() }
+            ?: spec.questions.firstOrNull()?.question.orEmpty()
+        return if (header.isBlank()) base else "$base · ${sanitizeSummaryValue(header, 40)}"
+    }
+
+    private fun summarizeUserQuestionResult(json: JSONObject): String {
+        val count = json.optInt("question_count", 0)
+        return if (count > 0) {
+            AppStrings.get(R.string.trace_res_awaiting_choice, "等待用户选择（%1\$d 题）", count)
+        } else {
+            AppStrings.get(R.string.trace_res_done, "完成")
+        }
+    }
+
+    private fun summarizeHandoffArguments(argumentsJson: String): String = runCatching {
+        val goal = sanitizeSummaryValue(JSONObject(argumentsJson).optString("goal"), 40)
+        if (goal.isBlank()) "交接执行层" else "交接执行层 · $goal"
+    }.getOrDefault("交接执行层")
+
+    private fun summarizeHandoffResult(json: JSONObject): String {
+        val status = json.optString("status")
+        val label = when (status) {
+            "completed" -> "执行完成"
+            "needs_decision" -> "需规划层拍板"
+            "blocked" -> "执行受阻"
+            "guard_triggered" -> "守卫触发已回交"
+            "steering_interrupted" -> "插话暂停已回交"
+            "failed" -> "执行失败"
+            "cancelled" -> "已停止"
+            else -> "执行层已回交"
+        }
+        val cycle = json.optString("cycle")
+        return if (cycle.isBlank()) label else "$label（$cycle）"
+    }
+
     private fun summarizeSubagentArguments(argumentsJson: String): String = runCatching {
         val args = JSONObject(argumentsJson)
-        val readonly = args.optBoolean("readonly", false)
-        val forked = args.optBoolean("fork", false)
-        val legacyType = sanitizeSummaryValue(args.optString("subagent_type"), 32).lowercase()
-        val modeTag = legacyType.ifBlank {
-            SubagentActivitySnapshot.modeLabel(readonly = readonly, forked = forked)
-        }
+        val resumeId = sanitizeSummaryValue(args.optString("resume"), 32)
+        val subagentType = sanitizeSummaryValue(args.optString("subagent_type"), 32)
+            .lowercase()
+            .ifBlank { if (resumeId.isNotBlank()) "subagent" else SubagentProfile.DEFAULT_TYPE }
         val description = sanitizeSummaryValue(args.optString("description"), MAX_QUERY_SUMMARY_CHARS)
         listOfNotNull(
-            modeTag,
+            subagentType,
             description.takeIf { it.isNotBlank() },
-        ).joinToString(" · ").ifBlank { "Subagent" }
-    }.getOrDefault("Subagent")
+        ).joinToString(" · ").ifBlank { AppStrings.get(R.string.ui_misc_route_subagents, "子代理") }
+    }.getOrDefault(AppStrings.get(R.string.ui_misc_route_subagents, "子代理"))
 
     private fun summarizeSubagentResult(json: JSONObject): String {
         val toolCalls = json.optInt("tool_calls", 0)
@@ -566,13 +786,13 @@ internal class AgentTraceFormatter {
         val action = args.optString("action").trim().lowercase()
         val name = sanitizeSummaryValue(args.optString("name"), 32)
         val label = when (action) {
-            "save" -> AppStrings.get(R.string.trace_arg_subagent_save, "保存 Subagent")
-            "delete" -> AppStrings.get(R.string.trace_arg_subagent_delete, "删除 Subagent")
-            "get" -> AppStrings.get(R.string.trace_arg_subagent_get, "读取 Subagent")
-            else -> AppStrings.get(R.string.trace_arg_subagent_list, "查看 Subagent 列表")
+            "save" -> AppStrings.get(R.string.trace_arg_subagent_save, "保存子代理")
+            "delete" -> AppStrings.get(R.string.trace_arg_subagent_delete, "删除子代理")
+            "get" -> AppStrings.get(R.string.trace_arg_subagent_get, "读取子代理")
+            else -> AppStrings.get(R.string.trace_arg_subagent_list, "查看子代理列表")
         }
         if (name.isNotBlank() && action != "list") "$label · $name" else label
-    }.getOrDefault(AppStrings.get(R.string.trace_arg_subagent_manage, "管理 Subagent"))
+    }.getOrDefault(AppStrings.get(R.string.trace_arg_subagent_manage, "管理子代理"))
 
     private fun summarizeSubagentProfileResult(json: JSONObject): String =
         when (json.optString("action")) {
@@ -589,8 +809,8 @@ internal class AgentTraceFormatter {
                 AppStrings.quantity(
                     R.plurals.trace_res_subagent_count,
                     count,
-                    "%1\$d 个 Subagent",
-                    "%1\$d 个 Subagent",
+                    "%1\$d 个子代理",
+                    "%1\$d 个子代理",
                     count,
                 )
             }
@@ -1038,25 +1258,25 @@ internal class AgentTraceFormatter {
 
     private fun String.browserActionLabel(): String = when (this) {
         "navigate" -> AppStrings.get(R.string.trace_browser_act_navigate, "打开网页")
-        "snapshot" -> AppStrings.get(R.string.trace_browser_act_snapshot, "扫描页面元素")
         "get_readable" -> AppStrings.get(R.string.trace_browser_act_get_readable, "提取正文")
         "get_text" -> AppStrings.get(R.string.trace_browser_act_get_text, "读取文本")
         "find_elements" -> AppStrings.get(R.string.trace_browser_act_find_elements, "查找元素")
         "click" -> AppStrings.get(R.string.trace_browser_act_click, "点击网页")
-        "fill" -> AppStrings.get(R.string.trace_browser_act_fill, "填写表单")
         "type" -> AppStrings.get(R.string.trace_browser_act_type, "输入内容")
-        "select_option" -> AppStrings.get(R.string.trace_browser_act_select_option, "选择下拉项")
-        "set_checked" -> AppStrings.get(R.string.trace_browser_act_set_checked, "切换勾选项")
-        "press_key" -> AppStrings.get(R.string.trace_browser_act_press_key, "发送按键")
         "scroll" -> AppStrings.get(R.string.trace_browser_act_scroll, "滚动网页")
-        "swipe" -> AppStrings.get(R.string.trace_browser_act_swipe, "滑动网页")
         "screenshot" -> AppStrings.get(R.string.trace_browser_act_screenshot, "网页截图")
         "get_page_info" -> AppStrings.get(R.string.trace_browser_act_get_page_info, "查看网页信息")
         "go_back" -> AppStrings.get(R.string.trace_browser_act_go_back, "网页后退")
         "go_forward" -> AppStrings.get(R.string.trace_browser_act_go_forward, "网页前进")
         "reload" -> AppStrings.get(R.string.trace_browser_act_reload, "刷新网页")
-        "wait_for" -> AppStrings.get(R.string.trace_browser_act_wait_for, "等待页面就绪")
         "wait_for_selector" -> AppStrings.get(R.string.trace_browser_act_wait_for_selector, "等待网页元素")
+        "snapshot" -> AppStrings.get(R.string.trace_browser_act_snapshot, "扫描页面元素")
+        "fill" -> AppStrings.get(R.string.trace_browser_act_fill, "填写表单")
+        "select_option" -> AppStrings.get(R.string.trace_browser_act_select_option, "选择下拉项")
+        "set_checked" -> AppStrings.get(R.string.trace_browser_act_set_checked, "切换勾选项")
+        "press_key" -> AppStrings.get(R.string.trace_browser_act_press_key, "发送按键")
+        "swipe" -> AppStrings.get(R.string.trace_browser_act_swipe, "滑动网页")
+        "wait_for" -> AppStrings.get(R.string.trace_browser_act_wait_for, "等待页面就绪")
         "handle_dialog" -> AppStrings.get(R.string.trace_browser_act_handle_dialog, "处理网页弹窗")
         "set_viewport_mode" -> AppStrings.get(R.string.trace_browser_act_set_viewport_mode, "切换浏览视口")
         else -> AppStrings.get(R.string.trace_arg_browser_action, "浏览器操作")
@@ -1064,25 +1284,25 @@ internal class AgentTraceFormatter {
 
     private fun String.browserSuccessLabel(): String = when (this) {
         "navigate" -> AppStrings.get(R.string.trace_browser_res_navigate, "已打开")
-        "snapshot" -> AppStrings.get(R.string.trace_browser_res_snapshot, "已扫描页面")
         "get_readable" -> AppStrings.get(R.string.trace_browser_res_get_readable, "已提取正文")
         "get_text" -> AppStrings.get(R.string.trace_browser_res_get_text, "已读取文本")
         "find_elements" -> AppStrings.get(R.string.trace_browser_res_find_elements, "已找到元素")
         "click" -> AppStrings.get(R.string.trace_browser_res_click, "已点击网页")
-        "fill" -> AppStrings.get(R.string.trace_browser_res_fill, "已填写表单")
         "type" -> AppStrings.get(R.string.trace_browser_res_type, "已输入内容")
-        "select_option" -> AppStrings.get(R.string.trace_browser_res_select_option, "已选择选项")
-        "set_checked" -> AppStrings.get(R.string.trace_browser_res_set_checked, "已切换状态")
-        "press_key" -> AppStrings.get(R.string.trace_browser_res_press_key, "已发送按键")
         "scroll" -> AppStrings.get(R.string.trace_browser_res_scroll, "已滚动网页")
-        "swipe" -> AppStrings.get(R.string.trace_browser_res_swipe, "已滑动网页")
         "screenshot" -> AppStrings.get(R.string.trace_browser_res_screenshot, "已截图")
         "get_page_info" -> AppStrings.get(R.string.trace_browser_res_get_page_info, "已读取页面信息")
         "go_back" -> AppStrings.get(R.string.trace_browser_res_go_back, "已后退")
         "go_forward" -> AppStrings.get(R.string.trace_browser_res_go_forward, "已前进")
         "reload" -> AppStrings.get(R.string.trace_browser_res_reload, "已刷新")
-        "wait_for" -> AppStrings.get(R.string.trace_browser_res_wait_for, "条件已满足")
         "wait_for_selector" -> AppStrings.get(R.string.trace_browser_res_wait_for_selector, "已等到目标元素")
+        "snapshot" -> AppStrings.get(R.string.trace_browser_res_snapshot, "已扫描页面")
+        "fill" -> AppStrings.get(R.string.trace_browser_res_fill, "已填写表单")
+        "select_option" -> AppStrings.get(R.string.trace_browser_res_select_option, "已选择选项")
+        "set_checked" -> AppStrings.get(R.string.trace_browser_res_set_checked, "已切换状态")
+        "press_key" -> AppStrings.get(R.string.trace_browser_res_press_key, "已发送按键")
+        "swipe" -> AppStrings.get(R.string.trace_browser_res_swipe, "已滑动网页")
+        "wait_for" -> AppStrings.get(R.string.trace_browser_res_wait_for, "条件已满足")
         "handle_dialog" -> AppStrings.get(R.string.trace_browser_res_handle_dialog, "已处理弹窗")
         "set_viewport_mode" -> AppStrings.get(R.string.trace_browser_res_set_viewport_mode, "已切换视口")
         else -> AppStrings.get(R.string.trace_res_browser_done, "浏览器操作完成")
@@ -1163,12 +1383,48 @@ internal class AgentTraceFormatter {
     }
 
     private companion object {
+        const val SKIPPED_BY_STEERING_CODE = "SKIPPED_BY_STEERING"
+        /** 分工模式转派指引回执（AgentLoop 自愈回执与执行层指挥官拦截）：非失败不标红。 */
+        val COMMANDER_REDIRECT_CODES = setOf("COMMANDER_TOOL_REDIRECT", "COMMANDER_TOOL_NOT_ALLOWED")
+        /** app_direct 自愈回执：已改走/停在虚拟屏手动路径，模型继续接手，非失败不标红。 */
+        val APP_DIRECT_MANUAL_CODES = setOf(
+            "APP_DIRECT_PARTIAL", "APP_DIRECT_FALLBACK", "APP_DIRECT_FAILED",
+        )
+        val SKIPPED_RESULT_CODES =
+            COMMANDER_REDIRECT_CODES + APP_DIRECT_MANUAL_CODES + SKIPPED_BY_STEERING_CODE
         const val BROWSER_TOOL_NAME = "browser_use"
         const val MAX_DISPLAY_COMMAND_CHARS = 4_000
         const val MAX_QUERY_SUMMARY_CHARS = 30
         const val MAX_LISTED_APP_NAMES = 3
         const val MAX_TERMINAL_PREVIEW_LINES = 10
         const val MAX_TERMINAL_PREVIEW_CHARS = 800
+        val PLUGIN_TOOL_NAME_REGEX = Regex("""^plugin_(.+)_[0-9a-f]{8}$""")
+        val PLUGIN_ARG_HINT_KEYS = listOf(
+            "keyword",
+            "query",
+            "up_name",
+            "bvid",
+            "mid",
+            "illust_id",
+            "note_url",
+            "url",
+            "path",
+            "repo",
+        )
+        val PLUGIN_TOOL_LABELS = mapOf(
+            "bili_search" to "B站搜索",
+            "bili_user_videos" to "B站 UP 主投稿",
+            "bili_video_info" to "B站视频详情",
+            "pixiv_search" to "Pixiv 搜图",
+            "pixiv_download" to "Pixiv 下载原图",
+            "xhs_fetch_note" to "小红书笔记",
+            "xhs_download_image" to "小红书保存图片",
+            "github_search_repos" to "GitHub 搜仓库",
+            "github_get_issue" to "GitHub 读 Issue",
+            "github_read_file" to "GitHub 读文件",
+            "site_fetch_page" to "抓取网页正文",
+            "site_extract_images" to "提取网页图片",
+        )
         val SENSITIVE_ASSIGNMENT = Regex(
             """(?i)\b([A-Z0-9_]*(?:API[_-]?KEY|ACCESS[_-]?TOKEN|AUTH[_-]?TOKEN|TOKEN|PASSWORD|PASSWD|SECRET)[A-Z0-9_]*)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s;&|]+)"""
         )

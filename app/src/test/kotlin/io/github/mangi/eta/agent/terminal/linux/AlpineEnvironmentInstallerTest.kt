@@ -8,9 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
-import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
-import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
 
 class AlpineEnvironmentInstallerTest {
     @get:Rule
@@ -54,6 +52,11 @@ class AlpineEnvironmentInstallerTest {
         File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).writeText("3.24.1\n")
         assertFalse(AlpineEnvironmentPaths.commonToolsReady(rootfs.absolutePath))
 
+        // Next 保持 toolset revision 1：已装环境的基础工具标记继续有效，不要求重装。
+        File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).writeText("toolset=1\n")
+        assertTrue(AlpineEnvironmentPaths.commonToolsReady(rootfs.absolutePath))
+        assertTrue(AlpineEnvironmentPaths.rootfsReady(rootfs.absolutePath))
+
         File(rootfs, AlpineEnvironmentPaths.COMMON_TOOLS_MARKER).writeText(
             "alpine=3.24.1\ntoolset=${AlpineEnvironmentPaths.TOOLSET_REVISION}\nprofiles=agent\n",
         )
@@ -87,7 +90,7 @@ class AlpineEnvironmentInstallerTest {
         assertTrue(script.indexOf("mirrors.aliyun.com") < script.indexOf("dl-cdn.alpinelinux.org"))
         assertFalse(script.contains("mirrors.ustc.edu.cn"))
         assertFalse(script.contains("mirrors.tuna.tsinghua.edu.cn"))
-        assertTrue(script.contains("apk update && apk add --no-cache"))
+        assertTrue(script.contains("apk --timeout 20 update && apk --timeout 20 add --no-cache"))
     }
 
     @Test
@@ -170,7 +173,8 @@ class AlpineEnvironmentInstallerTest {
         assertTrue(alpineUv.fileName.contains("musl"))
         assertEquals("0.12.7", debianUv.version)
         assertTrue(debianUv.fileName.contains("gnu"))
-        assertEquals("26.8.1", debianNode.version)
+        assertEquals("26.15.0", debianNode.version)
+        assertTrue(LinuxReaInstaller.reaNodeSupported(debianNode.version))
         assertTrue(debianNode.url.startsWith("https://nodejs.org/"))
         assertTrue(debianNode.preferredUrls.single().startsWith("https://cdn.npmmirror.com/"))
         assertNull(
@@ -189,6 +193,9 @@ class AlpineEnvironmentInstallerTest {
         File(rootfs, AlpineEnvironmentPaths.APK_ANALYSIS_MARKER).writeText("profile=0\n")
         assertFalse(linuxApkAnalysisReady(rootfs))
 
+        File(rootfs, AlpineEnvironmentPaths.APK_ANALYSIS_MARKER).writeText("profile=1\n")
+        assertFalse(linuxApkAnalysisReady(rootfs))
+
         File(rootfs, AlpineEnvironmentPaths.APK_ANALYSIS_MARKER).writeText(
             "profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}\n",
         )
@@ -196,41 +203,14 @@ class AlpineEnvironmentInstallerTest {
     }
 
     @Test
-    fun toolsInstallFailureClassifiesLaunchErrorsSeparatelyFromApkErrors() {
+    fun installerResultKeepsTailWhereTheErrorIs() {
         assertEquals(
-            AlpineEnvironmentInstaller.ToolsInstallFailure.StageFailure("LINUX_MOUNT_FAILED", R.string.linux_launch_mount_failed),
-            AlpineEnvironmentInstaller.classifyToolsInstallFailure(
-                InstallerCommandResult(125, "ETA_LINUX_MOUNT_FAILED:proc_mount"),
-                LinuxExecutionBackend.CHROOT,
-            ),
+            "ERROR tail",
+            InstallerCommandResult(1, "noise\nERROR tail\n").logTail(),
         )
         assertEquals(
-            AlpineEnvironmentInstaller.ToolsInstallFailure.StageFailure("PROOT_WORKSPACE_FAILED", R.string.linux_proot_workspace_failed),
-            AlpineEnvironmentInstaller.classifyToolsInstallFailure(
-                InstallerCommandResult(125, "ETA_LINUX_MOUNT_FAILED:proot_workspace"),
-                LinuxExecutionBackend.PROOT,
-            ),
-        )
-        assertEquals(
-            AlpineEnvironmentInstaller.ToolsInstallFailure.BusyBoxUnavailable,
-            AlpineEnvironmentInstaller.classifyToolsInstallFailure(
-                InstallerCommandResult(127, "ETA_LINUX_BUSYBOX_MISSING"),
-                LinuxExecutionBackend.CHROOT,
-            ),
-        )
-        assertEquals(
-            AlpineEnvironmentInstaller.ToolsInstallFailure.StageFailure("PROCESS_START_FAILED", R.string.linux_process_start_failed),
-            AlpineEnvironmentInstaller.classifyToolsInstallFailure(
-                InstallerCommandResult(-1, ""),
-                LinuxExecutionBackend.CHROOT,
-            ),
-        )
-        assertEquals(
-            AlpineEnvironmentInstaller.ToolsInstallFailure.StageFailure(null, null),
-            AlpineEnvironmentInstaller.classifyToolsInstallFailure(
-                InstallerCommandResult(70, "ERROR: unable to select packages"),
-                LinuxExecutionBackend.CHROOT,
-            ),
+            listOf("ERROR tail"),
+            InstallerCommandResult(1, "noise\nERROR tail\n").outputTail(),
         )
     }
 }

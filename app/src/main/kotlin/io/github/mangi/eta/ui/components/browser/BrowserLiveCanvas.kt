@@ -1,6 +1,9 @@
 package io.github.mangi.eta.ui.components.browser
 
 import io.github.mangi.eta.ui.components.rememberDrawPhasePulse
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Language
+
 import android.os.SystemClock
 import android.view.MotionEvent
 import androidx.compose.animation.AnimatedVisibility
@@ -83,10 +86,7 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.glassPress
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.GlobalVpn
 import top.yukonga.miuix.kmp.squircle.squircleSurface
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -287,7 +287,7 @@ internal fun BrowserLiveCanvas(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        painter = rememberSymbolPainter(MiuixIcons.Symbol.GlobalVpn),
+                        imageVector = Icons.Rounded.Language,
                         contentDescription = null,
                         modifier = Modifier.size(22.dp),
                         tint = MiuixTheme.colorScheme.outline,
@@ -438,7 +438,7 @@ internal fun BrowserMicroLens(
             )
         } else {
             Icon(
-                painter = rememberSymbolPainter(MiuixIcons.Symbol.GlobalVpn),
+                imageVector = Icons.Rounded.Language,
                 contentDescription = null,
                 modifier = Modifier.size(11.dp),
                 tint = if (snapshot.isAgentActive) accent else MiuixTheme.colorScheme.onSurfaceVariantSummary,

@@ -5,6 +5,7 @@ import io.github.mangi.eta.agent.model.AgentFileReferenceKind
 import io.github.mangi.eta.ui.model.AgentChatUiState
 import io.github.mangi.eta.ui.model.PendingFileReferenceUi
 import io.github.mangi.eta.ui.model.PendingImageUi
+import io.github.mangi.eta.ui.model.QueuedMessageStatus
 import io.github.mangi.eta.ui.model.QueuedMessageUi
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -39,25 +40,47 @@ class AgentMessageQueueReducerTest {
     }
 
     @Test
-    fun immediateInterruptPreemptsQueueHeadAndDemotesPreviousInterrupt() {
-        val state = baseState(isStreaming = true).let {
-            val s1 = AgentMessageQueueReducer.enqueue(it, QueuedMessageUi(id = "q-1", content = "普通排队"))
-            AgentMessageQueueReducer.enqueue(s1, QueuedMessageUi(id = "q-2", content = "第一次插话", immediateInterrupt = true))
-        }
-        assertEquals(listOf("q-2", "q-1"), state.queuedMessages.map { it.id })
-        assertTrue(state.queuedMessages[0].immediateInterrupt)
-
-        val next = AgentMessageQueueReducer.enqueue(
-            state = state,
-            item = QueuedMessageUi(id = "q-3", content = "第二次插话", immediateInterrupt = true),
+    fun enqueueDeduplicatesSameId() {
+        val initial = baseState(isStreaming = true)
+        val item = QueuedMessageUi(
+            id = "q-1",
+            content = "插话",
+            status = QueuedMessageStatus.STEER_SENDING,
         )
-        assertEquals(listOf("q-3", "q-2", "q-1"), next.queuedMessages.map { it.id })
-        assertTrue(next.queuedMessages[0].immediateInterrupt)
-        assertFalse(next.queuedMessages[1].immediateInterrupt)
+        val once = AgentMessageQueueReducer.enqueue(initial, item)
+        val twice = AgentMessageQueueReducer.enqueue(once, item)
+
+        assertEquals(listOf("q-1"), twice.queuedMessages.map { it.id })
     }
 
     @Test
-    fun promoteToInterruptMovesItemToFrontWhenStreamingAndPopsImmediatelyWhenIdle() {
+    fun multipleSteersStayInFlightInSubmissionOrder() {
+        val state = baseState(isStreaming = true).let {
+            val s1 = AgentMessageQueueReducer.enqueue(it, QueuedMessageUi(id = "q-1", content = "普通排队"))
+            val s2 = AgentMessageQueueReducer.enqueue(
+                s1,
+                QueuedMessageUi(id = "q-2", content = "第一次插话", status = QueuedMessageStatus.STEER_SENDING),
+            )
+            AgentMessageQueueReducer.enqueue(
+                s2,
+                QueuedMessageUi(id = "q-3", content = "第二次插话", status = QueuedMessageStatus.STEER_SENDING),
+            )
+        }
+
+        // 保持提交顺序，多条插话同时在途，后一条不把前一条降回排队。
+        assertEquals(listOf("q-1", "q-2", "q-3"), state.queuedMessages.map { it.id })
+        assertEquals(
+            listOf(
+                QueuedMessageStatus.QUEUED,
+                QueuedMessageStatus.STEER_SENDING,
+                QueuedMessageStatus.STEER_SENDING,
+            ),
+            state.queuedMessages.map { it.status },
+        )
+    }
+
+    @Test
+    fun promoteToInterruptMarksInPlaceWhenStreamingAndPopsImmediatelyWhenIdle() {
         val queued = listOf(
             QueuedMessageUi(id = "q-1", content = "第一条"),
             QueuedMessageUi(id = "q-2", content = "第二条"),
@@ -65,14 +88,54 @@ class AgentMessageQueueReducerTest {
         val streamingState = baseState(isStreaming = true).copy(queuedMessages = queued)
         val (promotedStreaming, promotedItem) = AgentMessageQueueReducer.promoteToInterrupt(streamingState, "q-2")
         assertNotNull(promotedItem)
-        assertEquals(listOf("q-2", "q-1"), promotedStreaming.queuedMessages.map { it.id })
-        assertTrue(promotedStreaming.queuedMessages.first().immediateInterrupt)
+        assertEquals(listOf("q-1", "q-2"), promotedStreaming.queuedMessages.map { it.id })
+        assertEquals(QueuedMessageStatus.STEER_SENDING, promotedStreaming.queuedMessages[1].status)
+
+        // 已在发送中：不重复提交。
+        val (unchanged, duplicate) = AgentMessageQueueReducer.promoteToInterrupt(promotedStreaming, "q-2")
+        assertNull(duplicate)
+        assertEquals(promotedStreaming.queuedMessages, unchanged.queuedMessages)
 
         val idleState = baseState(isStreaming = false).copy(queuedMessages = queued)
         val (afterIdlePop, poppedItem) = AgentMessageQueueReducer.promoteToInterrupt(idleState, "q-2")
         assertNotNull(poppedItem)
-        assertFalse(poppedItem!!.immediateInterrupt)
+        assertEquals(QueuedMessageStatus.QUEUED, poppedItem!!.status)
         assertEquals(listOf("q-1"), afterIdlePop.queuedMessages.map { it.id })
+    }
+
+    @Test
+    fun rejectedSteerDemotesToQueueHeadWithoutLosingOrder() {
+        val state = baseState(isStreaming = true).copy(
+            queuedMessages = listOf(
+                QueuedMessageUi(id = "q-1", content = "排队一"),
+                QueuedMessageUi(id = "s-1", content = "插话一", status = QueuedMessageStatus.STEER_SENDING),
+                QueuedMessageUi(id = "s-2", content = "插话二", status = QueuedMessageStatus.STEER_SENDING),
+                QueuedMessageUi(id = "q-2", content = "排队二"),
+            ),
+        )
+
+        val demoted = AgentMessageQueueReducer.demoteSteerToQueueHead(state, "s-1")
+
+        // 被拒插话退到排队队首（仍在途的 s-2 之后），不丢失、不越过在途插话。
+        assertEquals(listOf("s-2", "s-1", "q-1", "q-2"), demoted.queuedMessages.map { it.id })
+        assertEquals(QueuedMessageStatus.QUEUED, demoted.queuedMessages[1].status)
+    }
+
+    @Test
+    fun sendingSteerCannotBeRecalledOrRemovedButAcceptedRemovalWorks() {
+        val state = baseState(isStreaming = true).copy(
+            queuedMessages = listOf(
+                QueuedMessageUi(id = "s-1", content = "插话", status = QueuedMessageStatus.STEER_SENDING),
+            ),
+        )
+
+        assertNull(AgentMessageQueueReducer.recallToDraft(state, "", "s-1"))
+        assertEquals(state.queuedMessages, AgentMessageQueueReducer.remove(state, "s-1").queuedMessages)
+
+        val accepted = AgentMessageQueueReducer.removeAcceptedSteer(state, "s-1")
+        assertTrue(accepted.queuedMessages.isEmpty())
+        // 重复确认无副作用。
+        assertTrue(AgentMessageQueueReducer.removeAcceptedSteer(accepted, "s-1").queuedMessages.isEmpty())
     }
 
     @Test
@@ -117,14 +180,14 @@ class AgentMessageQueueReducerTest {
     }
 
     @Test
-    fun pollNextToSendAfterRunRespectsUserStopExceptForImmediateInterrupt() {
+    fun pollNextToSendAfterRunRespectsUserStopExceptForInFlightSteer() {
         val normalQueue = listOf(
             QueuedMessageUi(id = "q-1", content = "第一条"),
             QueuedMessageUi(id = "q-2", content = "第二条"),
         )
         val state = baseState(isStreaming = false).copy(queuedMessages = normalQueue)
 
-        // 用户主动点击停止按钮：队列保留，不自动发出
+        // 用户主动点击停止按钮：排队保留，不自动发出
         val (stoppedState, stoppedNext) = AgentMessageQueueReducer.pollNextToSendAfterRun(
             state = state,
             stoppedByUser = true,
@@ -140,44 +203,65 @@ class AgentMessageQueueReducerTest {
         assertEquals("q-1", completedNext?.id)
         assertEquals(listOf("q-2"), completedState.queuedMessages.map { it.id })
 
-        // 插话触发的中止：即使运行因取消结束，队首插话项仍立即弹出发送
-        val interruptState = state.copy(
+        // 在途插话未确认就收尾：即使因取消结束，也优先弹出作为新一轮发出，不丢失
+        val steerState = state.copy(
             queuedMessages = listOf(
-                QueuedMessageUi(id = "q-interrupt", content = "立即插话", immediateInterrupt = true),
                 QueuedMessageUi(id = "q-1", content = "第一条"),
+                QueuedMessageUi(id = "s-1", content = "立即插话", status = QueuedMessageStatus.STEER_SENDING),
             ),
         )
-        val (afterInterruptState, interruptNext) = AgentMessageQueueReducer.pollNextToSendAfterRun(
-            state = interruptState,
+        val (afterSteerState, steerNext) = AgentMessageQueueReducer.pollNextToSendAfterRun(
+            state = steerState,
             stoppedByUser = true,
         )
-        assertEquals("q-interrupt", interruptNext?.id)
-        assertFalse(interruptNext!!.immediateInterrupt)
-        assertEquals(listOf("q-1"), afterInterruptState.queuedMessages.map { it.id })
+        assertEquals("s-1", steerNext?.id)
+        assertEquals(QueuedMessageStatus.QUEUED, steerNext!!.status)
+        assertEquals(listOf("q-1"), afterSteerState.queuedMessages.map { it.id })
     }
 
     @Test
-    fun promoteToQueueHeadEnqueueAtHeadAndClearInterruptFlagPreserveQueueWithoutInterrupt() {
+    fun promoteToQueueHeadEnqueueAtHeadAndClearFlagsPreserveQueue() {
         val initial = baseState(isStreaming = true).copy(
             queuedMessages = listOf(
                 QueuedMessageUi(id = "q-1", content = "第一条"),
-                QueuedMessageUi(id = "q-2", content = "第二条", immediateInterrupt = true),
+                QueuedMessageUi(id = "s-1", content = "插话", status = QueuedMessageStatus.STEER_SENDING),
             ),
         )
-        val cleared = AgentMessageQueueReducer.clearInterruptFlag(initial, "q-2")
-        assertFalse(cleared.queuedMessages[1].immediateInterrupt)
+        val cleared = AgentMessageQueueReducer.clearInterruptFlags(initial)
+        assertFalse(cleared.queuedMessages.any { it.immediateInterrupt })
 
-        val promotedHead = AgentMessageQueueReducer.promoteToQueueHead(cleared, "q-2")
-        assertEquals(listOf("q-2", "q-1"), promotedHead.queuedMessages.map { it.id })
-        assertFalse(promotedHead.queuedMessages.any { it.immediateInterrupt })
+        val promotedHead = AgentMessageQueueReducer.promoteToQueueHead(cleared, "s-1")
+        assertEquals(listOf("s-1", "q-1"), promotedHead.queuedMessages.map { it.id })
 
         val enqueuedHead = AgentMessageQueueReducer.enqueueAtHead(
             state = promotedHead.copy(input = "带图插话"),
-            item = QueuedMessageUi(id = "q-3", content = "带图插话", immediateInterrupt = true),
+            item = QueuedMessageUi(
+                id = "q-3",
+                content = "带图插话",
+                status = QueuedMessageStatus.STEER_SENDING,
+            ),
         )
         assertEquals("", enqueuedHead.input)
-        assertEquals(listOf("q-3", "q-2", "q-1"), enqueuedHead.queuedMessages.map { it.id })
-        assertFalse(enqueuedHead.queuedMessages.first().immediateInterrupt)
+        assertEquals(listOf("q-3", "s-1", "q-1"), enqueuedHead.queuedMessages.map { it.id })
+        assertEquals(QueuedMessageStatus.QUEUED, enqueuedHead.queuedMessages.first().status)
+    }
+
+    @Test
+    fun mergeRestoredDeduplicatesAndDemotesInFlightSteerToQueued() {
+        val state = baseState(isStreaming = false).copy(
+            queuedMessages = listOf(QueuedMessageUi(id = "q-new", content = "新排队")),
+        )
+        val restored = listOf(
+            QueuedMessageUi(id = "s-old", content = "旧插话", status = QueuedMessageStatus.STEER_SENDING),
+            QueuedMessageUi(id = "q-new", content = "重复条目"),
+            QueuedMessageUi(id = "q-old", content = "旧排队"),
+        )
+
+        val merged = AgentMessageQueueReducer.mergeRestored(state, restored)
+
+        assertEquals(listOf("s-old", "q-old", "q-new"), merged.queuedMessages.map { it.id })
+        assertTrue(merged.queuedMessages.none { it.immediateInterrupt })
+        assertEquals("新排队", merged.queuedMessages.last().content)
     }
 
     private fun baseState(

@@ -242,4 +242,172 @@ class CanvasRoutingPolicyTest {
             ).reason,
         )
     }
+
+    @Test
+    fun forcedLaunchAlwaysRoutesToVirtualDisplayAndNeverFallsBackToMain() {
+        // 虚拟屏已存在/自动创建成功：使用其 displayId。
+        val plan = CanvasRoutingPolicy.decideLaunchPlan(
+            virtualDisplayEnabled = true,
+            backendAvailable = true,
+            requested = RequestedDisplay.AUTO,
+            targetPackage = "com.sankuai.meituan",
+            foregroundPackageOnMainDisplay = "com.tencent.mm",
+            forceVirtualDisplay = true,
+        )
+        assertEquals(CanvasTarget.VIRTUAL_DISPLAY, plan.target)
+        assertFalse(plan.blocked)
+        assertEquals(
+            CanvasRoutingPolicy.LaunchOutcome.Virtual(7),
+            CanvasRoutingPolicy.resolveLaunchOutcome(plan, virtualDisplayId = 7),
+        )
+        // 虚拟屏不存在且创建/启动失败（null 或非虚拟 id）：阻断，绝不回退主屏。
+        assertEquals(
+            CanvasRoutingPolicy.LaunchOutcome.Blocked("virtual_create_failed"),
+            CanvasRoutingPolicy.resolveLaunchOutcome(plan, virtualDisplayId = null),
+        )
+        assertEquals(
+            CanvasRoutingPolicy.LaunchOutcome.Blocked("virtual_create_failed"),
+            CanvasRoutingPolicy.resolveLaunchOutcome(plan, virtualDisplayId = Display.DEFAULT_DISPLAY),
+        )
+        // display=main 与目标已在主屏前台都不构成例外，一律改走虚拟屏。
+        assertEquals(
+            "forced_virtual_overrides_main",
+            CanvasRoutingPolicy.decideLaunchPlan(
+                virtualDisplayEnabled = true, backendAvailable = true,
+                requested = RequestedDisplay.MAIN, targetPackage = "com.jingdong.app.mall",
+                foregroundPackageOnMainDisplay = "io.github.mangi.eta", forceVirtualDisplay = true,
+            ).reason,
+        )
+        val alreadyOnMain = CanvasRoutingPolicy.decideLaunchPlan(
+            virtualDisplayEnabled = true, backendAvailable = true,
+            requested = RequestedDisplay.AUTO, targetPackage = "com.xingin.xhs",
+            foregroundPackageOnMainDisplay = "com.xingin.xhs", forceVirtualDisplay = true,
+        )
+        assertEquals(CanvasTarget.VIRTUAL_DISPLAY, alreadyOnMain.target)
+        assertEquals("forced_virtual_already_on_main", alreadyOnMain.reason)
+    }
+
+    @Test
+    fun forcedLaunchBlocksWhenVirtualDisplayDisabledUnavailableOrMainOnly() {
+        val disabled = CanvasRoutingPolicy.decideLaunchPlan(
+            virtualDisplayEnabled = false, backendAvailable = true,
+            targetPackage = "com.sankuai.meituan", forceVirtualDisplay = true,
+        )
+        assertTrue(disabled.blocked)
+        assertEquals(
+            CanvasRoutingPolicy.LaunchOutcome.Blocked("forced_virtual_disabled"),
+            CanvasRoutingPolicy.resolveLaunchOutcome(disabled, virtualDisplayId = 7),
+        )
+        val noBackend = CanvasRoutingPolicy.decideLaunchPlan(
+            virtualDisplayEnabled = true, backendAvailable = false,
+            targetPackage = "com.sankuai.meituan", forceVirtualDisplay = true,
+        )
+        assertTrue(noBackend.blocked)
+        assertEquals("forced_backend_unavailable", noBackend.reason)
+        // 桌面/SystemUI 不能在虚拟屏打开，也不为它切主屏。
+        listOf("com.android.systemui", "com.miui.home").forEach { pkg ->
+            val mainOnly = CanvasRoutingPolicy.decideLaunchPlan(
+                virtualDisplayEnabled = true, backendAvailable = true,
+                targetPackage = pkg, forceVirtualDisplay = true,
+            )
+            assertTrue(pkg, mainOnly.blocked)
+            assertEquals("forced_main_only_package", mainOnly.reason)
+        }
+        // Next 自身不是其他应用，仍走主屏。
+        val own = CanvasRoutingPolicy.decideLaunchPlan(
+            virtualDisplayEnabled = true, backendAvailable = true,
+            targetPackage = "io.github.mangi.eta", ownPackage = "io.github.mangi.eta",
+            forceVirtualDisplay = true,
+        )
+        assertEquals(CanvasTarget.MAIN_DISPLAY, own.target)
+        assertFalse(own.blocked)
+    }
+
+    @Test
+    fun switchOffRestoresLegacyRoutingAndMainFallback() {
+        val plan = CanvasRoutingPolicy.decideLaunchPlan(
+            virtualDisplayEnabled = true, backendAvailable = true,
+            requested = RequestedDisplay.AUTO, targetPackage = "com.sankuai.meituan",
+            foregroundPackageOnMainDisplay = "com.tencent.mm", forceVirtualDisplay = false,
+        )
+        assertEquals(CanvasTarget.VIRTUAL_DISPLAY, plan.target)
+        // 关：虚拟屏创建失败回退主屏（原行为）。
+        assertEquals(
+            CanvasRoutingPolicy.LaunchOutcome.Main,
+            CanvasRoutingPolicy.resolveLaunchOutcome(plan, virtualDisplayId = null),
+        )
+        assertEquals(
+            CanvasTarget.MAIN_DISPLAY,
+            CanvasRoutingPolicy.decideLaunchTarget(
+                virtualDisplayEnabled = true, backendAvailable = true,
+                requested = RequestedDisplay.MAIN, targetPackage = "com.jingdong.app.mall",
+                forceVirtualDisplay = false,
+            ),
+        )
+    }
+
+    @Test
+    fun presentToMainRequiresUserConfirmationOnlyWhenForced() {
+        // 用户明确要求/确认移交：允许；Agent 自行移交：拒绝。
+        assertTrue(CanvasRoutingPolicy.canPresentToMain(forceVirtualDisplay = true, confirmedByUser = true))
+        assertFalse(CanvasRoutingPolicy.canPresentToMain(forceVirtualDisplay = true, confirmedByUser = false))
+        // 开关关：恢复原行为。
+        assertTrue(CanvasRoutingPolicy.canPresentToMain(forceVirtualDisplay = false, confirmedByUser = false))
+    }
+
+    @Test
+    fun guiMutationOnMainDisplayBlockedOnlyWhenForced() {
+        assertFalse(CanvasRoutingPolicy.canMutateDisplay(forceVirtualDisplay = true, displayId = Display.DEFAULT_DISPLAY))
+        assertTrue(CanvasRoutingPolicy.canMutateDisplay(forceVirtualDisplay = true, displayId = 7))
+        assertTrue(CanvasRoutingPolicy.canMutateDisplay(forceVirtualDisplay = false, displayId = Display.DEFAULT_DISPLAY))
+    }
+
+    @Test
+    fun guiMutationOnOwnSettingsAllowedButOtherMainAppsStillBlocked() {
+        // 自检/设置合法路径：主屏前台是 Next 自身时允许操作自身界面。
+        assertTrue(
+            CanvasRoutingPolicy.canMutateDisplay(
+                forceVirtualDisplay = true,
+                displayId = Display.DEFAULT_DISPLAY,
+                foregroundPackageOnMainDisplay = "io.github.mangi.eta",
+                ownPackage = "io.github.mangi.eta",
+            ),
+        )
+        assertTrue(
+            CanvasRoutingPolicy.canMutateDisplay(
+                forceVirtualDisplay = true,
+                displayId = Display.DEFAULT_DISPLAY,
+                foregroundPackageOnMainDisplay = "io.github.mangi.eta",
+                ownPackage = "io.github.mangi.eta",
+            ),
+        )
+        // 前台是其他应用/桌面/未知：仍拦截，不放开主屏。
+        assertFalse(
+            CanvasRoutingPolicy.canMutateDisplay(
+                forceVirtualDisplay = true,
+                displayId = Display.DEFAULT_DISPLAY,
+                foregroundPackageOnMainDisplay = "com.ss.android.ugc.aweme",
+                ownPackage = "io.github.mangi.eta",
+            ),
+        )
+        assertFalse(
+            CanvasRoutingPolicy.canMutateDisplay(
+                forceVirtualDisplay = true,
+                displayId = Display.DEFAULT_DISPLAY,
+                foregroundPackageOnMainDisplay = "com.oppo.launcher",
+                ownPackage = "io.github.mangi.eta",
+            ),
+        )
+        assertFalse(
+            CanvasRoutingPolicy.canMutateDisplay(
+                forceVirtualDisplay = true,
+                displayId = Display.DEFAULT_DISPLAY,
+                foregroundPackageOnMainDisplay = null,
+                ownPackage = "io.github.mangi.eta",
+            ),
+        )
+        assertFalse(CanvasRoutingPolicy.isOwnPackage("io.github.mangi.eta.evil", ownPackage = "io.github.mangi.eta"))
+        assertFalse(CanvasRoutingPolicy.isOwnPackage("", ownPackage = "io.github.mangi.eta"))
+        assertFalse(CanvasRoutingPolicy.isOwnPackage(null, ownPackage = "io.github.mangi.eta"))
+    }
 }

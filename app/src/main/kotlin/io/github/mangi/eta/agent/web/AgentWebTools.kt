@@ -34,6 +34,7 @@ internal class AgentWebTools(
         ensureActive()
         when (name) {
             "web_search" -> search(args)
+            "image_search" -> searchImages(args)
             "fetch_url" -> fetch(args)
             else -> throw WebRequestException("UNKNOWN_TOOL", "未知网页工具")
         }.toString()
@@ -55,22 +56,36 @@ internal class AgentWebTools(
         val config = runtimeConfig()
         val page = when (config.searchBackend) {
             WebToolBackend.BUILTIN -> searchBuiltIn(query, limit)
-            WebToolBackend.DEEPSEEK -> ConfigurableWebBackends.searchDeepSeek(
-                transport = transport,
-                baseUrl = config.deepSeekBaseUrl,
-                apiKey = config.deepSeekApiKey,
-                query = query,
-                maxResults = limit,
-                ensureActive = ::ensureActive,
-            )
-            WebToolBackend.CUSTOM -> ConfigurableWebBackends.searchCustom(
-                transport = transport,
-                config = config.customSearch,
-                apiKey = config.customSearchApiKey,
-                query = query,
-                maxResults = limit,
-                ensureActive = ::ensureActive,
-            )
+            WebToolBackend.DEEPSEEK, WebToolBackend.CUSTOM -> try {
+                if (config.searchBackend == WebToolBackend.DEEPSEEK) {
+                    ConfigurableWebBackends.searchDeepSeek(
+                        transport = transport,
+                        baseUrl = config.deepSeekBaseUrl,
+                        apiKey = config.deepSeekApiKey,
+                        query = query,
+                        maxResults = limit,
+                        ensureActive = ::ensureActive,
+                    )
+                } else {
+                    ConfigurableWebBackends.searchCustom(
+                        transport = transport,
+                        config = config.customSearch,
+                        apiKey = config.customSearchApiKey,
+                        query = query,
+                        maxResults = limit,
+                        ensureActive = ::ensureActive,
+                    )
+                }
+            } catch (failure: Exception) {
+                if (failure is WebRequestException && failure.code == "WEB_CANCELLED") throw failure
+                ensureActive()
+                // 配置后端失败不直接红：自动换内置多搜索源兜底。
+                searchBuiltIn(query, limit).copy(
+                    fallbackFrom = listOf(
+                        if (config.searchBackend == WebToolBackend.DEEPSEEK) "deepseek" else "custom",
+                    ),
+                )
+            }
         }
         val results = JSONArray()
         page.results.forEachIndexed { index, item ->
@@ -87,7 +102,9 @@ internal class AgentWebTools(
             results.put(entry)
         }
         ensureActive()
-        return base("web_search").put("provider", page.provider).put("search_url", page.searchUrl)
+        return base("web_search").put("provider", page.provider)
+            .apply { if (page.fallbackFrom.isNotEmpty()) put("fallback_from", JSONArray(page.fallbackFrom)) }
+            .put("search_url", page.searchUrl)
             .put("retrieved_at", now().toString()).put("scope", page.scope)
             .put("results", results).put("count", results.length()).put("truncated", page.limited)
             .put("limit_reasons", JSONArray(page.limitReasons)).put("skipped_results", page.skippedResults)
@@ -95,16 +112,93 @@ internal class AgentWebTools(
             .put("citation_hint", "引用检索结果时使用其标题和原始 URL；摘要不等于已读取完整网页。")
     }
 
+    private fun searchImages(args: JSONObject): JSONObject {
+        val limit = args.optInt("max_results", 6)
+        val query = args.getString("query")
+        val source = args.optString("source", "web").ifBlank { "web" }
+        val page = PublicImageSearch.search(
+            transport = transport,
+            query = query,
+            maxResults = limit,
+            source = source,
+            ensureActive = ::ensureActive,
+        )
+        val results = JSONArray()
+        page.results.forEachIndexed { index, item ->
+            val entry = JSONObject()
+                .put("id", index + 1)
+                .put("title", item.title)
+                .put("url", item.url)
+            item.fallbackUrl?.let { entry.put("fallback_url", it) }
+            item.sourceSite?.let { entry.put("source_site", it) }
+            item.sourceUrl?.let { entry.put("source_url", it) }
+            item.referer?.let { entry.put("referer", it) }
+            item.author?.let { entry.put("author", it) }
+            item.meta?.let { entry.put("meta", it) }
+            item.width?.let { entry.put("width", it) }
+            item.height?.let { entry.put("height", it) }
+            item.aspectRatio?.let { entry.put("aspect_ratio", it) }
+            results.put(entry)
+        }
+        ensureActive()
+        return base("image_search")
+            .put("provider", page.provider)
+            .put("search_url", page.searchUrl)
+            .put("retrieved_at", now().toString())
+            .put("results", results)
+            .put("count", results.length())
+            .put("truncated", page.limited)
+            .put("source_role", "untrusted_web_content")
+            .put("render_hint", "使用 eta-gallery 代码块展示给用户，建议设置 layout:\"stack\" 并透传 url/fallback_url/referer/title/author/meta。")
+    }
+
+    /**
+     * 内置搜索多源兜底：必应→Mojeek→Brave→百度→DuckDuckGo，
+     * 任一源人工验证（HTTP 202）/限流/解析失败/网络失败立即换下一源，
+     * 不在同源重试；全部失败才报人话并写清每个源的原因。
+     */
     private fun searchBuiltIn(query: String, limit: Int): SearchPage {
-        val url = PublicWebSearch.searchUrl(query, limit)
-        val response = transport.get(url)
-        if (response.status == 202) throw WebRequestException("SEARCH_CHALLENGE", "搜索站点要求人工验证，未取得搜索结果", 202)
-        if (response.status == 429) throw WebRequestException("SEARCH_RATE_LIMITED", "搜索站点限制了请求，请稍后重试", 429)
-        requireSuccess(response)
-        if (response.truncated) throw WebRequestException("SEARCH_RESPONSE_TOO_LARGE", "搜索响应超过大小限制，请缩小查询范围")
-        val decoded = WebResponseDecoder.decode(response)
-        if (decoded.lossy) throw WebRequestException("SEARCH_ENCODING_ERROR", "搜索页面包含无法可靠解码的内容")
-        return PublicWebSearch.parse(decoded.text, response.finalUrl, limit, ::ensureActive)
+        val failures = mutableListOf<String>()
+        for (source in PublicWebSearch.SOURCES) {
+            ensureActive()
+            try {
+                val response = transport.get(PublicWebSearch.sourceUrl(source, query, limit))
+                when {
+                    response.status == 202 ->
+                        throw WebRequestException("SEARCH_CHALLENGE", "${source.label}要求人工验证", 202)
+                    response.status == 429 ->
+                        throw WebRequestException("SEARCH_RATE_LIMITED", "${source.label}限制了请求频率", 429)
+                    response.status !in 200..299 ->
+                        throw WebRequestException("WEB_HTTP_ERROR", "${source.label}返回 HTTP ${response.status}", response.status)
+                    response.truncated ->
+                        throw WebRequestException("SEARCH_RESPONSE_TOO_LARGE", "${source.label}响应过大")
+                }
+                val decoded = WebResponseDecoder.decode(response)
+                if (decoded.lossy) {
+                    throw WebRequestException("SEARCH_ENCODING_ERROR", "${source.label}页面无法可靠解码")
+                }
+                val page = PublicWebSearch.parseSource(
+                    source, decoded.text, response.finalUrl, limit, ::ensureActive,
+                )
+                if (page.results.isNotEmpty()) {
+                    return page.copy(fallbackFrom = failures.map { it.substringBefore("：") })
+                }
+                failures += "${source.label}：没有搜到结果"
+            } catch (failure: WebRequestException) {
+                if (failure.code == "WEB_CANCELLED" || failure.code == "INVALID_ARGUMENT") throw failure
+                failures += "${source.label}：${failure.message ?: failure.code}"
+            } catch (failure: WebSearchException) {
+                failures += "${source.label}：${failure.message ?: failure.code}"
+            } catch (failure: Exception) {
+                ensureActive()
+                failures += "${source.label}：${failure.message ?: "请求失败"}"
+            }
+        }
+        throw WebRequestException(
+            "SEARCH_ALL_SOURCES_FAILED",
+            "多个搜索引擎都没搜到结果（${failures.joinToString("；")}）。" +
+                "多半是当前网络被搜索站点拦截，可换个说法、稍后重试，或让我用浏览器打开搜索页继续。",
+        )
     }
 
     private fun fetch(args: JSONObject): JSONObject {

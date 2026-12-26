@@ -18,6 +18,8 @@ internal object AppStrings {
     @Volatile
     private var appContext: Context? = null
 
+    fun contextOrNull(): Context? = appContext
+
     fun init(context: Context) {
         appContext = context.applicationContext ?: context
     }

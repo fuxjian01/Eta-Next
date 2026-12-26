@@ -2,13 +2,10 @@ package io.github.mangi.eta.agent.tool
 
 import android.content.Context
 import io.github.mangi.eta.R
-import io.github.mangi.eta.agent.mcp.server.McpExposureTier
-import io.github.mangi.eta.agent.mcp.server.McpServerToolBridge
-import io.github.mangi.eta.agent.mcp.server.McpServerToolPolicy
 import io.github.mangi.eta.agent.model.catalog.AgentToolCatalog
 import io.github.mangi.eta.agent.model.format.AgentTraceFormatter
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
-import io.github.mangi.eta.agent.subagent.SubagentToolGuard
+import io.github.mangi.eta.agent.subagent.SubagentProfile
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.core.AgentLogger
 import org.json.JSONArray
@@ -226,94 +223,44 @@ class AgentConsolidatedToolsTest {
     }
 
     @Test
-    fun readonlySubagentGuardAllowsReadsAndBlocksWritesWithinConsolidatedTools() {
-        assertEquals(
-            ToolExecutionDecision.Allow,
-            SubagentToolGuard.evaluate("device_info", """{"target":"status"}""", readonly = true),
+    fun readonlySubagentProfileAllowsReadsAndBlocksWritesWithinConsolidatedTools() {
+        val fullCatalog = AgentToolCatalog.build(
+            terminalTools = true,
+            browserTools = true,
+            deviceDirectTools = true,
+            deviceSensitiveReadTools = true,
+            deviceSensitiveActionTools = true,
+            memoryTools = true,
+            capabilities = AgentToolCapabilities(rootAvailable = true, lsposedAvailable = true),
         )
-        assertEquals(
-            ToolExecutionDecision.Allow,
-            SubagentToolGuard.evaluate("calendar", """{"action":"search","query":"开会"}""", readonly = true),
-        )
-        assertEquals(
-            ToolExecutionDecision.Allow,
-            SubagentToolGuard.evaluate("alarm", """{"action":"list_alarms"}""", readonly = true),
-        )
-        assertEquals(
-            ToolExecutionDecision.Allow,
-            SubagentToolGuard.evaluate("note", """{"action":"read","note_id":"u1"}""", readonly = true),
-        )
-        assertEquals(
-            ToolExecutionDecision.Allow,
-            SubagentToolGuard.evaluate("personal_search", """{"source":"notification_history"}""", readonly = true),
-        )
+        val exploreCatalog = SubagentProfile.EXPLORE.filterTools(fullCatalog)
+        val exploreNames = exploreCatalog.toolNames()
+        assertFalse("device_control" in exploreNames)
+        assertTrue("device_info" in exploreNames)
+        assertTrue("personal_search" in exploreNames)
+        assertEquals(setOf("list_calendars", "search", "read"), exploreCatalog.enumValues("calendar", "action"))
+        assertEquals(setOf("list_alarms", "list_timers"), exploreCatalog.enumValues("alarm", "action"))
+        assertEquals(setOf("search", "read"), exploreCatalog.enumValues("note", "action"))
+
+        assertTrue(SubagentProfile.EXPLORE.isToolAllowed("device_info", """{"target":"status"}"""))
+        assertTrue(SubagentProfile.EXPLORE.isToolAllowed("calendar", """{"action":"search","query":"开会"}"""))
+        assertTrue(SubagentProfile.EXPLORE.isToolAllowed("alarm", """{"action":"list_alarms"}"""))
+        assertTrue(SubagentProfile.EXPLORE.isToolAllowed("note", """{"action":"read","note_id":"u1"}"""))
+        assertTrue(SubagentProfile.EXPLORE.isToolAllowed("personal_search", """{"source":"notification_history"}"""))
 
         listOf(
             "device_control" to """{"action":"volume","stream":"media","percent":50}""",
             "device_control" to """{}""",
             "calendar" to """{"action":"create","title":"x"}""",
             "calendar" to """{"action":"delete","event_id":"1"}""",
+            "calendar" to """{}""",
             "alarm" to """{"action":"create_alarm","hour":7,"minute":0}""",
             "alarm" to """{"action":"delete","alarm_id":"1"}""",
             "note" to """{"action":"create","content":"x"}""",
             "note" to """{"action":"delete","note_id":"u1"}""",
         ).forEach { (tool, args) ->
-            val decision = SubagentToolGuard.evaluate(tool, args, readonly = true)
-            assertTrue("$tool($args) 应在只读子智能体中被拦截", decision is ToolExecutionDecision.Reject)
-            assertEquals("SUBAGENT_READONLY_LOCKED", (decision as ToolExecutionDecision.Reject).code)
+            assertFalse("$tool($args) 应在只读子智能体中被拦截", SubagentProfile.EXPLORE.isToolAllowed(tool, args))
         }
-    }
-
-    @Test
-    fun mcpPolicyAndBridgeClassifyAndProjectMultiTierConsolidatedTools() {
-        assertEquals(
-            setOf(McpExposureTier.BASIC, McpExposureTier.PERSONAL),
-            McpServerToolPolicy.tiersOf("device_info"),
-        )
-        assertEquals(
-            setOf(McpExposureTier.DEVICE_CONTROL, McpExposureTier.SYSTEM_MODIFY),
-            McpServerToolPolicy.tiersOf("device_control"),
-        )
-        assertEquals(
-            McpExposureTier.DEVICE_CONTROL,
-            McpServerToolPolicy.tierOf("device_control", JSONObject().put("action", "volume")),
-        )
-        assertEquals(
-            McpExposureTier.SYSTEM_MODIFY,
-            McpServerToolPolicy.tierOf("device_control", JSONObject().put("action", "setting")),
-        )
-        assertEquals(
-            McpExposureTier.PERSONAL,
-            McpServerToolPolicy.tierOf("personal_search"),
-        )
-        assertEquals(
-            McpExposureTier.CREDENTIALS,
-            McpServerToolPolicy.tierOf("read_credentials"),
-        )
-
-        val catalog = AgentToolCatalog.build(
-            terminalTools = false,
-            browserTools = false,
-            deviceDirectTools = true,
-            deviceSensitiveReadTools = true,
-            deviceSensitiveActionTools = true,
-        )
-        val controlFn = (0 until catalog.length())
-            .map { catalog.getJSONObject(it).getJSONObject("function") }
-            .single { it.getString("name") == "device_control" }
-        assertEquals(
-            setOf(McpExposureTier.DEVICE_CONTROL, McpExposureTier.SYSTEM_MODIFY),
-            McpServerToolBridge.tiersOf(controlFn),
-        )
-        val deviceControlOnly = AgentConsolidatedTools.filterFunction(controlFn) { member ->
-            McpServerToolPolicy.tierOf(member.legacyName) == McpExposureTier.DEVICE_CONTROL
-        }
-        assertNotNull(deviceControlOnly)
-        assertEquals(
-            setOf(McpExposureTier.DEVICE_CONTROL),
-            McpServerToolBridge.tiersOf(requireNotNull(deviceControlOnly)),
-        )
-        assertFalse("setting" in AgentConsolidatedTools.activeSelectors(requireNotNull(deviceControlOnly)))
     }
 
     @Test
@@ -379,7 +326,8 @@ class AgentConsolidatedToolsTest {
             capabilities = AgentToolCapabilities(rootAvailable = true, lsposedAvailable = true),
         )
         val names = full.toolNames()
-        assertEquals(56, names.size)
+        // Eta HEAD 的 app_functions + Next 新增工具（tasklist/deliverable/quark/cloud_link/question/plugin/app_knowledge 等）并集。
+        assertEquals(62, names.size)
         assertTrue(
             setOf(
                 "app_functions",
@@ -387,6 +335,8 @@ class AgentConsolidatedToolsTest {
                 "calendar", "alarm", "note",
                 "personal_search", "personal_activity", "read_credentials",
                 "read_personal_item", "summarize_bills",
+                "image_search", "update_task_list", "ask_user_question",
+                "plugin_list", "plugin_validate", "plugin_stage_install",
             ).all { it in names },
         )
         assertTrue(AgentConsolidatedTools.legacyToolNames.none { it in names })

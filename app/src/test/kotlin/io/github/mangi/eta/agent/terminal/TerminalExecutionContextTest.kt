@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -14,6 +15,9 @@ import io.github.mangi.eta.agent.terminal.linux.SharedFolderMount
 
 class TerminalExecutionContextTest {
     @get:Rule val temporary = TemporaryFolder()
+
+    private fun posixTempPath(relative: String): String =
+        if (temporary.root.path.startsWith("/")) File(temporary.root, relative).path else "/eta-test/$relative"
 
     @Test fun withoutLinuxEnvironmentBothIdentitiesUseThePrivateWorkspace() {
         val context = TerminalExecutionContext(TerminalEnvironment.DEBIAN, null, "/eta/workspace")
@@ -26,10 +30,10 @@ class TerminalExecutionContextTest {
     }
 
     @Test fun ordinaryAndroidAndProotShareThePrivateWorkspace() {
-        val workspace = File(temporary.root, "terminal-user/workspace").path
+        val workspace = posixTempPath("terminal-user/workspace")
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.DEBIAN,
-            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").path,
+            linuxRootfsPath = posixTempPath("terminal-user/proot/debian/rootfs"),
             userWorkspacePath = workspace,
         )
 
@@ -60,10 +64,10 @@ class TerminalExecutionContextTest {
     }
 
     @Test fun legacyProotKeepsTheExistingPrivateWorkspace() {
-        val workspace = File(temporary.root, "terminal/workspace").path
+        val workspace = posixTempPath("terminal/workspace")
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.DEBIAN,
-            linuxRootfsPath = File(temporary.root, "terminal/proot/debian/rootfs").path,
+            linuxRootfsPath = posixTempPath("terminal/proot/debian/rootfs"),
             userWorkspacePath = workspace,
         )
 
@@ -74,6 +78,7 @@ class TerminalExecutionContextTest {
 
     @Test fun descriptionReportsSelectedEnvironmentAndEscapesPaths() {
         val rootfs = File(temporary.root, "terminal-user/proot/debian/rootfs").apply { mkdirs() }
+        assumeTrue("Requires POSIX host temp path for rootfs/workspace validation", rootfs.path.startsWith("/"))
         File(rootfs, LinuxEnvironmentPaths.READY_MARKER).writeText("ready")
         val workspace = File(temporary.root, "work\n\"space").path
         val context = TerminalExecutionContext(TerminalEnvironment.DEBIAN, rootfs.path, workspace)
@@ -82,7 +87,7 @@ class TerminalExecutionContextTest {
         assertTrue(context.linuxReady)
         assertFalse(context.linuxCommonToolsReady)
         assertTrue(context.linuxInstalledProfiles.isEmpty())
-        assertTrue(description.contains("linux: debian (backend=proot, identity=user, ready=true, common_tools=false, profiles=none"))
+        assertTrue(description.contains("debian，backend=proot，identity=user，ready=true，common_tools=false，profiles=none"))
         assertTrue(description.contains(JSONObject.quote(workspace)))
         assertFalse(description.contains(workspace))
         assertFalse(description.contains(rootfs.path))
@@ -94,14 +99,14 @@ class TerminalExecutionContextTest {
         assertEquals(listOf("python", "apk_analysis"), context.linuxInstalledProfiles)
         assertTrue(
             context.description(rootAvailable = false)
-                .contains("ready=true, common_tools=true, profiles=python/apk_analysis"),
+                .contains("ready=true，common_tools=true，profiles=python/apk_analysis"),
         )
     }
 
     @Test fun descriptionIncludesConfiguredSharedFolderMappings() {
         val context = TerminalExecutionContext(
             linuxEnvironment = TerminalEnvironment.DEBIAN,
-            linuxRootfsPath = File(temporary.root, "terminal-user/proot/debian/rootfs").path,
+            linuxRootfsPath = posixTempPath("terminal-user/proot/debian/rootfs"),
             userWorkspacePath = "/eta/workspace",
             sharedMounts = listOf(
                 SharedFolderMount(name = "Download", sourcePath = "/sdcard/Download"),
@@ -111,7 +116,7 @@ class TerminalExecutionContextTest {
         val description = context.description(rootAvailable = false)
         assertTrue(description.contains("\"/workspace/mounts/Download\" <-> \"/sdcard/Download\""))
         assertTrue(description.contains("\"/workspace/mounts/repos\" <-> \"/sdcard/Projects\""))
-        assertTrue(description.contains("shared_mounts:"))
+        assertTrue(description.contains("同一物理文件夹"))
     }
 
     @Test fun chrootDescriptionExplainsTheSharedWorkspaceAndPrivateFallback() {
@@ -121,60 +126,8 @@ class TerminalExecutionContextTest {
             userWorkspacePath = "/eta/workspace",
         )
         val rooted = context.description(rootAvailable = true)
-        assertTrue(rooted.contains("android (default): identity=root, cwd=\"/data/local/tmp/eta\""))
-        assertTrue(rooted.contains("workspace_bind: Linux \"/workspace\" <-> Android \"/data/local/tmp/eta\""))
-        assertTrue(context.description(rootAvailable = false).contains("android (default): identity=user, cwd=\"/eta/workspace\""))
-    }
-
-    @Test fun linuxEnvironmentHintsFireOnlyWhenAndroidFailsOnLinuxCommandOrPath() {
-        assertTrue(
-            RootShellTerminalController.androidCommandNotFoundHint(
-                TerminalEnvironment.ANDROID,
-                exitCode = 127,
-                linuxReady = true,
-            )!!.contains("environment=\"linux\""),
-        )
-        assertEquals(
-            null,
-            RootShellTerminalController.androidCommandNotFoundHint(
-                TerminalEnvironment.ANDROID,
-                exitCode = 127,
-                linuxReady = false,
-            ),
-        )
-        assertEquals(
-            null,
-            RootShellTerminalController.androidCommandNotFoundHint(
-                TerminalEnvironment.DEBIAN,
-                exitCode = 127,
-                linuxReady = true,
-            ),
-        )
-
-        val notFound = JSONObject()
-            .put("ok", false)
-            .put("tool", "read_file")
-            .put("code", "FILE_NOT_FOUND")
-            .put("message", "文件或目录不存在")
-            .toString()
-        val withHint = JSONObject(
-            RootShellTerminalController.attachLinuxPathHintIfNeeded(
-                rawResult = notFound,
-                environment = TerminalEnvironment.ANDROID,
-                args = JSONObject().put("path", "/workspace/app.py"),
-                linuxReady = true,
-            ),
-        )
-        assertTrue(withHint.optString("hint").contains("environment=\"linux\""))
-
-        val androidPathUnchanged = JSONObject(
-            RootShellTerminalController.attachLinuxPathHintIfNeeded(
-                rawResult = notFound,
-                environment = TerminalEnvironment.ANDROID,
-                args = JSONObject().put("path", "/sdcard/missing.txt"),
-                linuxReady = true,
-            ),
-        )
-        assertFalse(androidPathUnchanged.has("hint"))
+        assertTrue(rooted.contains("environment=android（工具默认）identity=root，默认 cwd=\"/data/local/tmp/eta\""))
+        assertTrue(rooted.contains("Linux \"/workspace\" 与 Android \"/data/local/tmp/eta\" 是同一物理文件夹"))
+        assertTrue(context.description(rootAvailable = false).contains("identity=user，默认 cwd=\"/eta/workspace\""))
     }
 }

@@ -8,8 +8,8 @@ import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.overlay.AgentOverlayPhase
 import io.github.mangi.eta.agent.overlay.AgentOverlayState
 import io.github.mangi.eta.agent.overlay.AgentOverlayStatus
+import io.github.mangi.eta.agent.overlay.OverlaySettingsStore
 import io.github.mangi.eta.config.Prefs
-import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -27,12 +27,6 @@ import io.github.mangi.eta.agent.runtime.ipc.AgentRuntimeWire
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36], application = Application::class)
 class AgentRuntimeScreenOnTest {
-    /** 操作权协调器是进程级的：正常结束的运行不会被服务销毁时取消，需在此关闭，否则后续测试会一直排队等待。 */
-    private val guiRuns = mutableListOf<GuiControlCoordinator.RunControl>()
-
-    @After
-    fun closeGuiRuns() = guiRuns.forEach { it.close() }
-
     @Test
     fun pauseResumeAndCancellationUpdateWindowAndWakeLockState() {
         ShadowPowerManager.reset()
@@ -121,6 +115,8 @@ class AgentRuntimeScreenOnTest {
     @Test
     fun anyActiveRunKeepsScreenOnRegardlessOfGuiOwnership() {
         ShadowPowerManager.reset()
+        // 这两个用例验证流体云模式的互斥/恢复，显式 opt-in；默认胶囊模式见下方用例。
+        setUseLiveUpdate(true)
         val serviceController = Robolectric.buildService(AgentRuntimeService::class.java).create()
         try {
             val service = serviceController.get()
@@ -163,6 +159,7 @@ class AgentRuntimeScreenOnTest {
             assertFalse(AgentRuntimeService.keepScreenOn.value)
             assertFalse(wakeLock.isHeld)
         } finally {
+            setUseLiveUpdate(false)
             serviceController.destroy()
         }
     }
@@ -246,19 +243,19 @@ class AgentRuntimeScreenOnTest {
         } finally {
             serviceController.destroy()
         }
-        assertFalse(GuiControlCoordinator.shared.state.value.userPaused)
     }
 
     @Test
     fun guiRunReleasingControlOrFinalizingDoesNotFlashLiveUpdateBeforeResultCard() {
         val serviceController = Robolectric.buildService(AgentRuntimeService::class.java).create()
+        var guiControl: GuiControlCoordinator.RunControl? = null
         try {
             val service = serviceController.get()
             val guiCoordinator = service.field<GuiControlCoordinator>("guiControl")
             val guiRun = service.registerRun("gui-only-run", ownsGui = false).apply {
                 overlayState = overlayState.copy(status = AgentOverlayStatus.GeneratingAnswer)
             }
-            val guiControl = guiCoordinator.openRun(guiRun.runId, guiRun.session.controller).also(guiRuns::add)
+            guiControl = guiCoordinator.openRun(guiRun.runId, guiRun.session.controller)
             guiControl.withAction { }
             service.assertExecutionStatus(AgentOverlayStatus.GeneratingAnswer, 1)
             assertTrue(executionSuppressed())
@@ -276,6 +273,7 @@ class AgentRuntimeScreenOnTest {
             guiRun.session.complete(AgentRuntimeWire.RunResult(guiRun.runId, true, "完成"))
             service.assertExecutionStatus(null, 0)
         } finally {
+            guiControl?.close()
             serviceController.destroy()
         }
     }
@@ -283,6 +281,9 @@ class AgentRuntimeScreenOnTest {
     @Test
     fun resultCardSuppressesLiveUpdateAndRestoresConcurrentBackgroundRunOnDismiss() {
         val serviceController = Robolectric.buildService(AgentRuntimeService::class.java).create()
+        // 这两个用例验证流体云模式的互斥/恢复，显式 opt-in；默认胶囊模式见下方用例。
+        setUseLiveUpdate(true)
+        var guiControl: GuiControlCoordinator.RunControl? = null
         try {
             val service = serviceController.get()
             val guiCoordinator = service.field<GuiControlCoordinator>("guiControl")
@@ -293,7 +294,7 @@ class AgentRuntimeScreenOnTest {
             val background = service.registerRun("background-second", ownsGui = false).apply {
                 overlayState = overlayState.copy(status = AgentOverlayStatus.RunningTool("terminal_job"))
             }
-            val guiControl = guiCoordinator.openRun(guiRun.runId, guiRun.session.controller).also(guiRuns::add)
+            guiControl = guiCoordinator.openRun(guiRun.runId, guiRun.session.controller)
             guiControl.withAction { }
             service.assertExecutionStatus(AgentOverlayStatus.GeneratingAnswer, 2)
             assertTrue(executionSuppressed())
@@ -322,7 +323,47 @@ class AgentRuntimeScreenOnTest {
             background.session.complete(AgentRuntimeWire.RunResult(background.runId, true, "完成"))
             service.assertExecutionStatus(null, 0)
         } finally {
+            setUseLiveUpdate(false)
+            guiControl?.close()
             serviceController.destroy()
+        }
+    }
+
+    @Test
+    fun capsuleModeBindsBackgroundRunForCapsuleAndSettingToggleAppliesImmediately() {
+        setUseLiveUpdate(false)
+        val serviceController = Robolectric.buildService(AgentRuntimeService::class.java).create()
+        try {
+            val service = serviceController.get()
+            val background = service.registerRun("capsule-background", ownsGui = false).apply {
+                overlayState = overlayState.copy(status = AgentOverlayStatus.RunningTool("terminal_job"))
+            }
+            // 胶囊模式：纯后台任务也被绑定为胶囊展示对象（真机上随即挂胶囊窗口），
+            // 且流体云恒被抑制，不等取得 GUI 控制权。
+            service.invoke("syncCapsuleVisibility")
+            assertEquals(background, service.field<RuntimeRunRegistry.Run?>("displayedRun"))
+            service.assertExecutionStatus(background.overlayState.status, 1)
+            assertTrue(executionSuppressed())
+
+            // 设置页改用流体云：运行中任务立即换渠道，后台进度改走提升通知。
+            setUseLiveUpdate(true)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertFalse(executionSuppressed())
+
+            // 改回胶囊：立即撤销提升，恢复胶囊展示绑定。
+            setUseLiveUpdate(false)
+            shadowOf(Looper.getMainLooper()).idle()
+            assertTrue(executionSuppressed())
+            assertEquals(background, service.field<RuntimeRunRegistry.Run?>("displayedRun"))
+        } finally {
+            setUseLiveUpdate(false)
+            serviceController.destroy()
+        }
+    }
+
+    private fun setUseLiveUpdate(enabled: Boolean) {
+        OverlaySettingsStore.update(RuntimeEnvironment.getApplication()) {
+            it.copy(useLiveUpdate = enabled)
         }
     }
 
@@ -351,7 +392,7 @@ class AgentRuntimeScreenOnTest {
         )
         val run = (registry.admit(request) { RuntimeRunRegistry.Run(request, session) } as RuntimeRunRegistry.Admission.Accepted).run
         run.prepared(request)
-        if (ownsGui) field<GuiControlCoordinator>("guiControl").openRun(runId, session.controller).also(guiRuns::add).withAction { }
+        if (ownsGui) field<GuiControlCoordinator>("guiControl").openRun(runId, session.controller).withAction { }
         shadowOf(Looper.getMainLooper()).idle()
         return run
     }

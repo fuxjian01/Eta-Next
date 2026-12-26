@@ -1,6 +1,8 @@
 package io.github.mangi.eta.ui.screens.skills
 
 import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ImportContacts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.padding
@@ -21,14 +23,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.mangi.eta.R
+import io.github.mangi.eta.ui.components.coui.CouiIconTile
 import io.github.mangi.eta.ui.components.ItemDescriptionDialog
 import io.github.mangi.eta.ui.components.TopLayer
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.SkillItemUi
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.Switch
+import io.github.mangi.eta.ui.components.coui.Switch
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
@@ -36,12 +39,10 @@ import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
-import io.github.mangi.eta.ui.components.rememberSymbolVector
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Delete
-import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.More
-import top.yukonga.miuix.kmp.symbol.rememberSymbolPainter
+import top.yukonga.miuix.kmp.icon.glass.Delete
+import top.yukonga.miuix.kmp.icon.glass.Info
+import top.yukonga.miuix.kmp.icon.glass.More
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -60,6 +61,7 @@ internal fun SkillSwitchRow(
     BasicComponent(
         enabled = enabled,
         onClick = { onToggle(!skill.enabled) },
+        startAction = { CouiIconTile(icon = Icons.Rounded.ImportContacts, enabled = skill.enabled) },
         endActions = {
             Box(
                 modifier = Modifier
@@ -74,7 +76,7 @@ internal fun SkillSwitchRow(
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                    imageVector = MiuixIcons.Glass.More,
                     contentDescription = stringResource(R.string.skills_more_named, skill.name),
                     modifier = Modifier
                         .size(20.dp)
@@ -114,7 +116,7 @@ internal fun SkillSwitchRow(
             backdrop = overlayBackdrop,
             anchorContent = {
                 Icon(
-                    painter = rememberSymbolPainter(MiuixIcons.Symbol.More),
+                    imageVector = MiuixIcons.Glass.More,
                     contentDescription = null,
                     modifier = Modifier.size(20.dp),
                     tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
@@ -123,7 +125,7 @@ internal fun SkillSwitchRow(
         ) {
             GlassPopupItem(
                 text = stringResource(R.string.ui_view_description),
-                icon = rememberSymbolVector(MiuixIcons.Symbol.Info),
+                icon = MiuixIcons.Glass.Info,
                 onClick = {
                     showMenu = false
                     showDescription = true
@@ -139,7 +141,7 @@ internal fun SkillSwitchRow(
                 )
                 GlassPopupItem(
                     text = stringResource(R.string.ui_delete_3755f5),
-                    icon = rememberSymbolVector(MiuixIcons.Symbol.Delete),
+                    icon = MiuixIcons.Glass.Delete,
                     enabled = enabled,
                     contentColor = MiuixTheme.colorScheme.error,
                     onClick = {

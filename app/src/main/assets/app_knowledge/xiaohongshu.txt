@@ -1,0 +1,28 @@
+# Next 内置应用知识：纯文本，可被用户知识文件整体覆盖。深链为候选，失败降级路径复跑。
+id: xiaohongshu
+name: 小红书
+package: com.xingin.xhs
+aliases: xhs, RED, 红薯
+keywords: 笔记, 博主, 种草, 攻略, 探店
+notes: 博主主页需用户 id 走深链；只有名字时走搜索路径。
+
+route: profile
+title: 博主主页
+keywords: 博主, 主页, 作者
+deeplink: xhsdiscover://user/{id}
+path: 搜索 > 输入:{query} > 用户 > {query}
+verify: 关注, 粉丝, 获赞与收藏
+
+route: search
+title: 搜索笔记
+keywords: 搜索, 搜, 攻略, 笔记
+deeplink: xhsdiscover://search/result?keyword={query}
+path: 搜索 > 输入:{query}
+verify: 全部, 图文, 视频
+
+route: home
+title: 首页发现
+keywords: 首页, 发现, 刷笔记
+deeplink: xhsdiscover://home
+path: 首页
+verify: 发现, 关注

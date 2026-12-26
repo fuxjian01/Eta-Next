@@ -9,7 +9,7 @@ import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import io.github.mangi.eta.agent.terminal.LinuxDistribution
 import io.github.mangi.eta.agent.terminal.LinuxExecutionBackend
@@ -39,45 +39,50 @@ internal sealed interface ApkAnalysisInstallResult {
     data object EnvironmentNotReady : ApkAnalysisInstallResult
     data class InsufficientSpace(val requiredBytes: Long, val availableBytes: Long) : ApkAnalysisInstallResult
     data object Installed : ApkAnalysisInstallResult
-    data class Failed(val stage: ApkAnalysisInstallStage) : ApkAnalysisInstallResult
+
+    /** [cause] 是真实原因（HTTP 状态、退出码与输出尾部），由界面层组织成文案。 */
+    data class Failed(val stage: ApkAnalysisInstallStage, val cause: InstallFailure? = null) : ApkAnalysisInstallResult
 }
 
 internal fun linuxApkAnalysisReady(rootfs: File): Boolean {
     val marker = File(rootfs, AlpineEnvironmentPaths.APK_ANALYSIS_MARKER)
     if (!marker.isFile) return false
-    return marker.useLines { lines ->
-        lines.any { line -> line.trim() == "profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}" }
-    }
+    // 标记不可读（权限变化/文件损坏）按未就绪处理，不能让状态查询直接抛异常（Next 既有）。
+    return runCatching {
+        marker.useLines { lines ->
+            lines.any { line -> line.trim() == "profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}" }
+        }
+    }.getOrDefault(false)
 }
 
-internal fun linuxApkJavaInstallCommand(distribution: LinuxDistribution): String =
+internal fun linuxApkDependenciesInstallCommand(distribution: LinuxDistribution): String =
     when (distribution) {
-        LinuxDistribution.ALPINE -> "/usr/local/bin/eta-apk install openjdk25-jdk"
-        LinuxDistribution.DEBIAN -> "/usr/local/bin/eta-apt install openjdk-25-jdk-headless"
+        LinuxDistribution.ALPINE -> "/usr/local/bin/eta-apk install openjdk25-jdk python3 py3-capstone binutils"
+        LinuxDistribution.DEBIAN -> "/usr/local/bin/eta-apt install openjdk-25-jdk-headless python3 capstone-tool binutils aapt apksigner zipalign dexdump"
     }
 
-/** 为当前 Linux 发行版安装 Java 分析工具；APK 资源回编译仍需 ARM64 AAPT2 支持。 */
+/** 安装 APK、DEX、资源与 ELF 分析工具；Debian 同时安装原生资源编译、签名与对齐工具。 */
 internal class LinuxApkAnalysisInstaller(
     private val context: Context,
     private val distribution: LinuxDistribution,
-    private val artifactDownloader: VerifiedArtifactDownloader = VerifiedArtifactDownloader(),
+    private val artifactDownloader: VerifiedArtifactDownloader =
+        VerifiedArtifactDownloader(VerifiedArtifactDownloader.defaultHttpClient(context)),
 ) {
     private val rootfs = LinuxEnvironmentPaths.rootfsDir(context, distribution)
 
     fun isReady(): Boolean = linuxApkAnalysisReady(rootfs)
 
     suspend fun install(
+        log: InstallLogSink = InstallLogSink.None,
         onProgress: suspend (ApkAnalysisInstallProgress) -> Unit = {},
     ): ApkAnalysisInstallResult {
-        installMutex.lock()
-        return try {
-            installLocked(onProgress)
-        } finally {
-            installMutex.unlock()
+        return LinuxInstallMutex.mutex.withLock {
+            installLocked(log, onProgress)
         }
     }
 
     private suspend fun installLocked(
+        log: InstallLogSink,
         onProgress: suspend (ApkAnalysisInstallProgress) -> Unit,
     ): ApkAnalysisInstallResult = withContext(Dispatchers.IO) {
         if (isReady()) return@withContext ApkAnalysisInstallResult.AlreadyReady
@@ -88,6 +93,7 @@ internal class LinuxApkAnalysisInstaller(
             return@withContext ApkAnalysisInstallResult.EnvironmentNotReady
         }
         val availableBytes = rootfs.parentFile?.usableSpace ?: context.filesDir.usableSpace
+        log.line("free space ${availableBytes / (1024 * 1024)} MB, required ${MIN_AVAILABLE_BYTES / (1024 * 1024)} MB")
         if (availableBytes < MIN_AVAILABLE_BYTES) {
             return@withContext ApkAnalysisInstallResult.InsufficientSpace(
                 requiredBytes = MIN_AVAILABLE_BYTES,
@@ -106,7 +112,7 @@ internal class LinuxApkAnalysisInstaller(
                     totalBytes = artifact.sizeBytes,
                 ),
             )
-            val downloaded = artifactDownloader.download(artifact, target) { downloadedBytes, totalBytes ->
+            val downloaded = artifactDownloader.fetch(artifact, target, log) { downloadedBytes, totalBytes ->
                 onProgress(
                     ApkAnalysisInstallProgress(
                         stage = ApkAnalysisInstallStage.DOWNLOADING,
@@ -116,8 +122,8 @@ internal class LinuxApkAnalysisInstaller(
                     ),
                 )
             }
-            if (!downloaded) {
-                return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.DOWNLOADING)
+            if (downloaded is ArtifactDownloadResult.Failed) {
+                return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.DOWNLOADING, downloaded.failure)
             }
             downloadedArtifacts[artifact] = target
         }
@@ -125,27 +131,27 @@ internal class LinuxApkAnalysisInstaller(
         coroutineContext.ensureActive()
         onProgress(ApkAnalysisInstallProgress(ApkAnalysisInstallStage.PREPARING))
         val staging = AlpineEnvironmentPaths.profileStagingDir(context, PROFILE_ID)
-        if (!prepareStaging(staging, downloadedArtifacts)) {
-            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.PREPARING)
+        prepareStaging(staging, downloadedArtifacts, log)?.let { failure ->
+            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.PREPARING, failure)
         }
 
         coroutineContext.ensureActive()
         onProgress(ApkAnalysisInstallProgress(ApkAnalysisInstallStage.INSTALLING_JAVA))
-        if (!installJava(rootfs)) {
-            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.INSTALLING_JAVA)
+        installDependencies(rootfs, log)?.let { failure ->
+            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.INSTALLING_JAVA, failure)
         }
 
         coroutineContext.ensureActive()
         onProgress(ApkAnalysisInstallProgress(ApkAnalysisInstallStage.ACTIVATING))
-        if (!activateStaging(rootfs, staging)) {
-            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.ACTIVATING)
+        activateStaging(rootfs, staging, log)?.let { failure ->
+            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.ACTIVATING, failure)
         }
 
         coroutineContext.ensureActive()
         onProgress(ApkAnalysisInstallProgress(ApkAnalysisInstallStage.VERIFYING))
-        if (!verifyAndMark(rootfs)) {
+        verifyAndMark(rootfs, log)?.let { failure ->
             rollback(rootfs)
-            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.VERIFYING)
+            return@withContext ApkAnalysisInstallResult.Failed(ApkAnalysisInstallStage.VERIFYING, failure)
         }
 
         cleanupAfterSuccess(rootfs, downloadedArtifacts.values)
@@ -156,21 +162,35 @@ internal class LinuxApkAnalysisInstaller(
     private fun prepareStaging(
         staging: File,
         artifacts: Map<VerifiedArtifact, File>,
-    ): Boolean = try {
+        log: InstallLogSink,
+    ): InstallFailure? = try {
+        log.line("prepare ${staging.name}: unpack JADX, copy Apktool / APKEditor / smali / baksmali, write CLI tools")
         staging.deleteRecursively()
         check(staging.mkdirs())
         val jadxArchive = artifacts.getValue(JADX_ARTIFACT)
-        check(extractJadx(jadxArchive, staging))
+        check(extractJadx(jadxArchive, staging)) { "JADX archive is missing expected entries" }
         val libraryDir = File(staging, "lib").apply { check(mkdirs()) }
         artifacts.getValue(APKTOOL_ARTIFACT).copyTo(File(libraryDir, "apktool.jar"), overwrite = true)
+        artifacts.getValue(APKEDITOR_ARTIFACT).copyTo(File(libraryDir, "apkeditor.jar"), overwrite = true)
         artifacts.getValue(SMALI_ARTIFACT).copyTo(File(libraryDir, "smali.jar"), overwrite = true)
         artifacts.getValue(BAKSMALI_ARTIFACT).copyTo(File(libraryDir, "baksmali.jar"), overwrite = true)
         val binDir = File(staging, "bin").apply { check(mkdirs()) }
         File(binDir, "java").writeText(JAVA_WRAPPER)
         File(binDir, "apktool").writeText(APKTOOL_WRAPPER)
+        File(binDir, "apkeditor").writeText(javaJarWrapper("apkeditor.jar"))
         File(binDir, "smali").writeText(javaJarWrapper("smali.jar"))
         File(binDir, "baksmali").writeText(javaJarWrapper("baksmali.jar"))
-        true
+        File(binDir, "cstool").writeText(CSTOOL_WRAPPER)
+        context.assets.open("linux/apk-analysis/cstool.py").use { input ->
+            File(libraryDir, "cstool.py").outputStream().use(input::copyTo)
+        }
+        context.assets.open("linux/apk-analysis/file_editor.py").use { input ->
+            File(binDir, "file_editor").outputStream().use(input::copyTo)
+        }
+        context.assets.open("licenses/APKEditor-LICENSE").use { input ->
+            File(staging, "licenses/APKEditor-LICENSE").outputStream().use(input::copyTo)
+        }
+        null
     } catch (cancellation: CancellationException) {
         throw cancellation
     } catch (throwable: Throwable) {
@@ -178,7 +198,7 @@ internal class LinuxApkAnalysisInstaller(
             "APK analysis profile action=prepare outcome=failed errorType=${throwable.safeLogType()}",
         )
         staging.deleteRecursively()
-        false
+        throwable.asInstallFailure().also { log.line(it.message) }
     }
 
     private fun extractJadx(archive: File, staging: File): Boolean {
@@ -213,25 +233,33 @@ internal class LinuxApkAnalysisInstaller(
         return extracted == targets.keys
     }
 
-    private suspend fun installJava(rootfs: File): Boolean {
+    private suspend fun installDependencies(rootfs: File, log: InstallLogSink): InstallFailure? {
+        val dependenciesCommand = linuxApkDependenciesInstallCommand(distribution)
+        val command = if (distribution == LinuxDistribution.DEBIAN) {
+            "${DebianEnvironmentInstaller.aptWrapperRefreshCommand()} && $dependenciesCommand"
+        } else {
+            dependenciesCommand
+        }
         val result = InstallerShellRunner.run(
-            command = linuxApkJavaInstallCommand(distribution),
-            timeoutSeconds = 900,
+            command = command,
+            timeoutSeconds = JAVA_TIMEOUT_SECONDS,
             environment = distribution.terminalEnvironment,
             linuxRootfsPath = rootfs.absolutePath,
+            log = log,
+            logLabel = command.removePrefix("/usr/local/bin/"),
         )
-        val launchFailure = LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)
         AndroidAgentLogger.info(
-            "APK analysis profile action=install_java " +
+            "APK analysis profile action=install_dependencies " +
                 "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
                 "exitCode=${result.exitCode} outputChars=${result.output.length}" +
-                (launchFailure?.let { " failure=$it" }.orEmpty()),
+                (LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)?.let { " failure=$it" }.orEmpty()),
         )
-        return result.exitCode == 0
+        return if (result.exitCode == 0) null else result.failure(JAVA_TIMEOUT_SECONDS)
     }
 
-    private suspend fun activateStaging(rootfs: File, staging: File): Boolean {
+    private suspend fun activateStaging(rootfs: File, staging: File, log: InstallLogSink): InstallFailure? {
         if (LinuxEnvironmentPaths.backendOf(rootfs.absolutePath) == LinuxExecutionBackend.PROOT) {
+            log.line("activate /opt/eta/apk-analysis/current and link commands into /usr/local/bin")
             return activateRootless(rootfs, staging)
         }
         val profileRoot = File(rootfs, "opt/eta/apk-analysis")
@@ -248,18 +276,21 @@ internal class LinuxApkAnalysisInstaller(
               ${shellQuote(File(installing, "jadx/bin/jadx").absolutePath)} \
               ${shellQuote(File(installing, "bin/java").absolutePath)} \
               ${shellQuote(File(installing, "bin/apktool").absolutePath)} \
+              ${shellQuote(File(installing, "bin/apkeditor").absolutePath)} \
               ${shellQuote(File(installing, "bin/smali").absolutePath)} \
-              ${shellQuote(File(installing, "bin/baksmali").absolutePath)} || exit 72
+              ${shellQuote(File(installing, "bin/baksmali").absolutePath)} \
+              ${shellQuote(File(installing, "bin/cstool").absolutePath)} \
+              ${shellQuote(File(installing, "bin/file_editor").absolutePath)} || exit 72
             eta_link_commands() {
               "${'$'}eta_busybox" mkdir -p ${shellQuote(File(rootfs, "usr/local/bin").absolutePath)} || return 1
-              for eta_command in java jadx apktool smali baksmali; do
+              for eta_command in ${COMMANDS.joinToString(" ")}; do
                 "${'$'}eta_busybox" rm -f ${shellQuote(File(rootfs, "usr/local/bin").absolutePath)}/"${'$'}eta_command"
               done
               "${'$'}eta_busybox" ln -s ../../../opt/eta/apk-analysis/current/bin/java \
                 ${shellQuote(File(rootfs, "usr/local/bin/java").absolutePath)} || return 1
               "${'$'}eta_busybox" ln -s ../../../opt/eta/apk-analysis/current/jadx/bin/jadx \
                 ${shellQuote(File(rootfs, "usr/local/bin/jadx").absolutePath)} || return 1
-              for eta_command in apktool smali baksmali; do
+              for eta_command in ${COMMANDS.filterNot { it == "java" || it == "jadx" }.joinToString(" ")}; do
                 "${'$'}eta_busybox" ln -s ../../../opt/eta/apk-analysis/current/bin/"${'$'}eta_command" \
                   ${shellQuote(File(rootfs, "usr/local/bin").absolutePath)}/"${'$'}eta_command" || return 1
               done
@@ -286,44 +317,36 @@ internal class LinuxApkAnalysisInstaller(
         """.trimIndent()
         val result = InstallerShellRunner.run(
             command = command,
-            timeoutSeconds = 60,
+            timeoutSeconds = ACTIVATE_TIMEOUT_SECONDS,
             environment = TerminalEnvironment.ANDROID,
+            log = log,
+            logLabel = "activate /opt/eta/apk-analysis/current and link commands into /usr/local/bin (root)",
         )
         AndroidAgentLogger.info(
             "APK analysis profile action=activate " +
                 "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} exitCode=${result.exitCode}",
         )
-        return result.exitCode == 0
+        return if (result.exitCode == 0) null else result.failure(ACTIVATE_TIMEOUT_SECONDS)
     }
 
-    private suspend fun verifyAndMark(rootfs: File): Boolean {
-        val command = """
-            rm -f /${AlpineEnvironmentPaths.APK_ANALYSIS_MARKER}
-            java -version >/dev/null 2>&1 || exit 81
-            jadx --version >/dev/null 2>&1 || exit 82
-            apktool --version >/dev/null 2>&1 || exit 83
-            smali --version >/dev/null 2>&1 || exit 84
-            baksmali --version >/dev/null 2>&1 || exit 85
-            cat > /${AlpineEnvironmentPaths.APK_ANALYSIS_MARKER} <<'ETA_APK_ANALYSIS_EOF'
-            profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}
-            jadx=$JADX_VERSION
-            apktool=$APKTOOL_VERSION
-            smali=$SMALI_VERSION
-            ETA_APK_ANALYSIS_EOF
-            chmod 0644 /${AlpineEnvironmentPaths.APK_ANALYSIS_MARKER} || exit 86
-        """.trimIndent()
+    private suspend fun verifyAndMark(rootfs: File, log: InstallLogSink): InstallFailure? {
+        val command = VERIFY_SCRIPT + "\n" +
+            (if (distribution == LinuxDistribution.DEBIAN) DEBIAN_VERIFY_SCRIPT else "") + "\n" + MARKER_SCRIPT
         val result = InstallerShellRunner.run(
             command = command,
-            timeoutSeconds = 90,
+            timeoutSeconds = VERIFY_TIMEOUT_SECONDS,
             environment = distribution.terminalEnvironment,
             linuxRootfsPath = rootfs.absolutePath,
+            log = log,
+            logLabel = "verify APK analysis commands, Capstone disassembly and native APK alignment",
         )
         AndroidAgentLogger.info(
             "APK analysis profile action=verify " +
                 "outcome=${if (result.exitCode == 0) "succeeded" else "failed"} " +
-                "exitCode=${result.exitCode} outputChars=${result.output.length}",
+                "exitCode=${result.exitCode} outputChars=${result.output.length}" +
+                (LinuxLaunchDiagnostics.extractFailureTag(result.exitCode, result.output)?.let { " failure=$it" }.orEmpty()),
         )
-        return result.exitCode == 0
+        return if (result.exitCode == 0) null else result.failure(VERIFY_TIMEOUT_SECONDS)
     }
 
     private suspend fun rollback(rootfs: File) {
@@ -363,30 +386,30 @@ internal class LinuxApkAnalysisInstaller(
         InstallerShellRunner.run(command, 30, TerminalEnvironment.ANDROID)
     }
 
-    private fun activateRootless(rootfs: File, staging: File): Boolean {
+    private fun activateRootless(rootfs: File, staging: File): InstallFailure? {
         val profileRoot = File(rootfs, "opt/eta/apk-analysis").apply { mkdirs() }
         val current = File(profileRoot, "current")
         val previous = File(profileRoot, "previous")
-        if (previous.exists() && !previous.deleteRecursively()) return false
-        if (current.exists() && !current.renameTo(previous)) return false
+        if (previous.exists() && !previous.deleteRecursively()) return InstallFailure.Error("cannot remove ${previous.path}")
+        if (current.exists() && !current.renameTo(previous)) return InstallFailure.Error("cannot move ${current.path} aside")
         try {
-            if (!staging.renameTo(current)) throw java.io.IOException("无法激活工具目录")
-            listOf("jadx/bin/jadx", "bin/java", "bin/apktool", "bin/smali", "bin/baksmali").forEach {
-                if (!File(current, it).setExecutable(true, false)) throw java.io.IOException("无法设置工具权限")
+            if (!staging.renameTo(current)) throw java.io.IOException("cannot move ${staging.path} to ${current.path}")
+            (listOf("jadx/bin/jadx") + COMMANDS.filterNot { it == "jadx" }.map { "bin/$it" }).forEach {
+                if (!File(current, it).setExecutable(true, false)) throw java.io.IOException("cannot mark $it executable")
             }
             val localBin = File(rootfs, "usr/local/bin").apply { mkdirs() }
-            listOf("java", "jadx", "apktool", "smali", "baksmali").forEach { name ->
+            COMMANDS.forEach { name ->
                 val path = File(localBin, name).toPath()
                 java.nio.file.Files.deleteIfExists(path)
                 val relative = if (name == "jadx") "jadx/bin/jadx" else "bin/$name"
                 java.nio.file.Files.createSymbolicLink(path, java.nio.file.Paths.get("../../../opt/eta/apk-analysis/current/$relative"))
             }
             File(rootfs, AlpineEnvironmentPaths.APK_ANALYSIS_MARKER).delete()
-            return true
-        } catch (_: java.io.IOException) {
+            return null
+        } catch (failure: java.io.IOException) {
             current.deleteRecursively()
             if (previous.exists()) previous.renameTo(current)
-            return false
+            return failure.asInstallFailure()
         }
     }
 
@@ -394,14 +417,15 @@ internal class LinuxApkAnalysisInstaller(
         private const val PROFILE_ID = "apk-analysis"
         private const val JADX_VERSION = "1.5.6"
         private const val APKTOOL_VERSION = "3.0.3"
+        private const val APKEDITOR_VERSION = "1.4.9"
         private const val SMALI_VERSION = "3.0.10"
         private const val MAX_JADX_EXTRACTED_BYTES = 128L * 1024L * 1024L
+        private const val JAVA_TIMEOUT_SECONDS = 900L
+        private const val ACTIVATE_TIMEOUT_SECONDS = 60L
+        private const val VERIFY_TIMEOUT_SECONDS = 90L
         internal const val MIN_AVAILABLE_BYTES = 768L * 1024L * 1024L
 
-        private val installMutex = Mutex()
-        private val GITHUB_PROXY_PREFIXES = listOf(
-            "https://gh-proxy.com/",
-        )
+        internal val COMMANDS = listOf("java", "jadx", "apktool", "apkeditor", "smali", "baksmali", "cstool", "file_editor")
 
         internal val JADX_ARTIFACT = githubReleaseArtifact(
             id = "jadx",
@@ -420,6 +444,15 @@ internal class LinuxApkAnalysisInstaller(
             tag = "v$APKTOOL_VERSION",
             sha256 = "dbf930b076c6b9be08d57c449cacefc3bdd6b71ebd59b3066fc0e1f5b14f9423",
             sizeBytes = 15_478_013L,
+        )
+        internal val APKEDITOR_ARTIFACT = githubReleaseArtifact(
+            id = "apkeditor",
+            version = APKEDITOR_VERSION,
+            fileName = "APKEditor-$APKEDITOR_VERSION.jar",
+            repository = "REAndroid/APKEditor",
+            tag = "V$APKEDITOR_VERSION",
+            sha256 = "a9cd40df818845456be6d696de6110c89edf4b0a0580cb83438ed6b25a366e67",
+            sizeBytes = 7_733_037L,
         )
         internal val SMALI_ARTIFACT = githubReleaseArtifact(
             id = "smali",
@@ -442,6 +475,7 @@ internal class LinuxApkAnalysisInstaller(
         internal val ARTIFACTS = listOf(
             JADX_ARTIFACT,
             APKTOOL_ARTIFACT,
+            APKEDITOR_ARTIFACT,
             SMALI_ARTIFACT,
             BAKSMALI_ARTIFACT,
         )
@@ -463,7 +497,7 @@ internal class LinuxApkAnalysisInstaller(
                 url = officialUrl,
                 sha256 = sha256,
                 sizeBytes = sizeBytes,
-                preferredUrls = GITHUB_PROXY_PREFIXES.map { prefix -> prefix + officialUrl },
+                preferredUrls = GithubReleaseMirrors.candidates(officialUrl),
             )
         }
 
@@ -471,8 +505,12 @@ internal class LinuxApkAnalysisInstaller(
             #!/bin/sh
             case "${'$'}{1:-}" in
               b|build)
-                echo "APKTOOL_BUILD_UNAVAILABLE: Eta APK 分析档案暂不包含 ARM64 AAPT2，仅支持解码与检查。" >&2
-                exit 64
+                next_aapt2=${'$'}(command -v aapt2) || {
+                  echo "APKTOOL_AAPT2_MISSING: install APK analysis in Debian for native resource rebuilding; use apkeditor d/b in Alpine." >&2
+                  exit 64
+                }
+                shift
+                exec java -jar /opt/eta/apk-analysis/current/lib/apktool.jar build --aapt "${'$'}next_aapt2" "${'$'}@"
                 ;;
             esac
             exec java -jar /opt/eta/apk-analysis/current/lib/apktool.jar "${'$'}@"
@@ -482,6 +520,72 @@ internal class LinuxApkAnalysisInstaller(
             #!/bin/sh
             exec /usr/bin/java "${'$'}@"
         """.trimIndent() + "\n"
+
+        internal val CSTOOL_WRAPPER = """
+            #!/bin/sh
+            if [ -x /usr/bin/cstool ]; then
+              exec /usr/bin/cstool "${'$'}@"
+            fi
+            exec /usr/bin/python3 /opt/eta/apk-analysis/current/lib/cstool.py "${'$'}@"
+        """.trimIndent() + "\n"
+
+        /**
+         * 逐个命令验证；失败时先把“哪一步”写进日志再以自设退出码退出，界面据退出码给出下一步。
+         * APKEditor 的 `-version`/`-help` 是非执行命令，按其约定打印版本后以 2 退出（不是失败），
+         * 所以这里接受 0 或 2，并核对打印出的版本与清单一致；只看退出码会把装好的工具误判为失败。
+         */
+        internal val VERIFY_SCRIPT = """
+            rm -f /${AlpineEnvironmentPaths.APK_ANALYSIS_MARKER}
+            next_verify_failed() {
+              echo "verify failed: ${'$'}1 (exit ${'$'}2); tap Retry to reinstall, or open Log for details" >&2
+              exit "${'$'}2"
+            }
+            java -version >/dev/null 2>&1 || next_verify_failed java 81
+            jadx --version >/dev/null 2>&1 || next_verify_failed jadx 82
+            apktool --version >/dev/null 2>&1 || next_verify_failed apktool 83
+            smali --version >/dev/null 2>&1 || next_verify_failed smali 84
+            baksmali --version >/dev/null 2>&1 || next_verify_failed baksmali 85
+            next_apkeditor_output=${'$'}(apkeditor -version 2>&1)
+            next_apkeditor_status=${'$'}?
+            printf '%s\n' "${'$'}next_apkeditor_output"
+            if [ "${'$'}next_apkeditor_status" -ne 0 ] && [ "${'$'}next_apkeditor_status" -ne 2 ]; then
+              next_verify_failed apkeditor 87
+            fi
+            case "${'$'}next_apkeditor_output" in
+              *"APKEditor version $APKEDITOR_VERSION,"*|*"APKEditor version $APKEDITOR_VERSION "*|*"APKEditor version $APKEDITOR_VERSION") ;;
+              *)
+                echo "apkeditor version mismatch: expected $APKEDITOR_VERSION" >&2
+                next_verify_failed apkeditor 87
+                ;;
+            esac
+            cstool arm64 c0035fd6 1000 || next_verify_failed cstool 88
+            file_editor --help >/dev/null || next_verify_failed file_editor 89
+        """.trimIndent()
+
+        internal val DEBIAN_VERIFY_SCRIPT = """
+            for next_command in aapt aapt2 apksigner zipalign dexdump; do
+              command -v "${'$'}next_command" >/dev/null 2>&1 || { echo "verify failed: missing command ${'$'}next_command (exit 90); tap Retry to reinstall, or open Log for details" >&2; exit 90; }
+            done
+            aapt2 version || { echo "verify failed: aapt2 (exit 91); tap Retry to reinstall, or open Log for details" >&2; exit 91; }
+            apksigner version || { echo "verify failed: apksigner (exit 92); tap Retry to reinstall, or open Log for details" >&2; exit 92; }
+            next_probe=${'$'}(mktemp -d) || { echo "verify failed: zipalign probe directory (exit 93); tap Retry to reinstall, or open Log for details" >&2; exit 93; }
+            trap 'rm -rf "${'$'}next_probe"' EXIT
+            /usr/bin/python3 -c 'import sys, zipfile; z = zipfile.ZipFile(sys.argv[1], "w"); z.writestr("probe", b"next"); z.close()' "${'$'}next_probe/input.apk" || { echo "verify failed: zipalign probe file (exit 94); tap Retry to reinstall, or open Log for details" >&2; exit 94; }
+            zipalign 4 "${'$'}next_probe/input.apk" "${'$'}next_probe/aligned.apk" || { echo "verify failed: zipalign (exit 95); tap Retry to reinstall, or open Log for details" >&2; exit 95; }
+            zipalign -c 4 "${'$'}next_probe/aligned.apk" || { echo "verify failed: zipalign check (exit 96); tap Retry to reinstall, or open Log for details" >&2; exit 96; }
+        """.trimIndent()
+
+        // 多行脚本分别 trim 后再拼接，避免中间脚本的缩进改变 heredoc 结束行。
+        internal val MARKER_SCRIPT = """
+            cat > /${AlpineEnvironmentPaths.APK_ANALYSIS_MARKER} <<'ETA_APK_ANALYSIS_EOF'
+            profile=${AlpineEnvironmentPaths.APK_ANALYSIS_REVISION}
+            jadx=$JADX_VERSION
+            apktool=$APKTOOL_VERSION
+            apkeditor=$APKEDITOR_VERSION
+            smali=$SMALI_VERSION
+            ETA_APK_ANALYSIS_EOF
+            chmod 0644 /${AlpineEnvironmentPaths.APK_ANALYSIS_MARKER} || { echo "verify failed: completion marker (exit 86); tap Retry to reinstall, or open Log for details" >&2; exit 86; }
+        """.trimIndent()
 
         private fun javaJarWrapper(fileName: String): String =
             "#!/bin/sh\nexec java -jar /opt/eta/apk-analysis/current/lib/$fileName \"${'$'}@\"\n"

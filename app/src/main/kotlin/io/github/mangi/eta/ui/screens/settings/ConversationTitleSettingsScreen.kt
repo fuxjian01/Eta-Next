@@ -26,13 +26,12 @@ import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.model.AgentModelPickerProjector
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.basic.BasicComponent
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.BasicComponent
+import io.github.mangi.eta.ui.components.coui.Card
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
-import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import io.github.mangi.eta.ui.components.coui.GlassDropdownPreference
+import io.github.mangi.eta.ui.components.coui.ArrowPreference
 
 @Composable
 internal fun ConversationTitleSettingsScreen(
@@ -96,6 +95,7 @@ internal fun ConversationTitleSettingsScreen(
     }
 
     var showModelSheet by remember { mutableStateOf(false) }
+    var childrenExpanded by remember { mutableStateOf(true) }
 
     val onToggleEnabled: (Boolean) -> Unit = { checked ->
         scope.launch {
@@ -165,14 +165,22 @@ internal fun ConversationTitleSettingsScreen(
             SmallTitle(groupTitle)
             Card(
                 modifier = Modifier
-                    .padding(horizontal = 12.dp)
-                    .padding(bottom = 12.dp),
+                    .padding(horizontal = SettingsDimens.PageHorizontal)
+                    .padding(bottom = 16.dp),
             ) {
-                SwitchPreference(
+                // 母项：启用自动生成标题（开关）+ 子项生成模型 / 推理强度。
+                SettingsMotherRow(
                     title = enabledTitle,
-                    checked = titleSettings.enabled,
-                    onCheckedChange = onToggleEnabled,
+                    icon = null,
+                    expanded = childrenExpanded,
+                    onToggleExpanded = { childrenExpanded = !childrenExpanded },
+                    switchChecked = titleSettings.enabled,
+                    onSwitchChange = { enabled ->
+                        onToggleEnabled(enabled)
+                        if (enabled) childrenExpanded = true
+                    },
                 )
+                SettingsChildGroup(expanded = childrenExpanded) {
                 ArrowPreference(
                     title = modelTitle,
                     summary = modelSummary,
@@ -194,6 +202,7 @@ internal fun ConversationTitleSettingsScreen(
                         summary = unsupportedSummary,
                         enabled = false,
                     )
+                }
                 }
             }
             FooterHint(text = noteText)

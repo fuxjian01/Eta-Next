@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -19,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
@@ -31,7 +33,11 @@ import androidx.compose.ui.unit.sp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskRunner
 import io.github.mangi.eta.agent.scheduler.ScheduledTaskScheduleCalculator
+import io.github.mangi.eta.config.Prefs
+import io.github.mangi.eta.data.model.ScheduledCapabilityKind
+import io.github.mangi.eta.data.model.ScheduledCapabilitySource
 import io.github.mangi.eta.data.model.ScheduledTask
+import io.github.mangi.eta.data.model.ScheduledTaskEffectiveCapabilities
 import io.github.mangi.eta.data.model.ScheduledTaskRun
 import io.github.mangi.eta.data.model.ScheduledTaskRunStatus
 import io.github.mangi.eta.data.model.enabledModel
@@ -41,20 +47,22 @@ import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.ScaffoldPage
 import io.github.mangi.eta.ui.components.TopBarActionButton
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
+import io.github.mangi.eta.ui.markdown.MarkdownTone
+import io.github.mangi.eta.ui.markdown.StaticMarkdown
 import io.github.mangi.eta.ui.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.basic.BasicComponent
+import io.github.mangi.eta.ui.components.coui.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
-import top.yukonga.miuix.kmp.basic.Card
-import top.yukonga.miuix.kmp.basic.SmallTitle
+import io.github.mangi.eta.ui.components.coui.Card
+import io.github.mangi.eta.ui.components.coui.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Edit
-import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.icon.glass.Edit
+import io.github.mangi.eta.ui.components.coui.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
@@ -169,7 +177,7 @@ internal fun ScheduledTaskDetailScreen(
         actions = {
             if (currentTask != null) {
                 TopBarActionButton(
-                    icon = MiuixIcons.Symbol.Edit,
+                    icon = MiuixIcons.Glass.Edit,
                     contentDescription = stringResource(R.string.route_scheduled_task_edit),
                     onClick = { onNavigate(AppRoute.ScheduledTaskEditor(taskId = taskId)) },
                 )
@@ -202,7 +210,7 @@ internal fun ScheduledTaskDetailScreen(
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp)
+                        .padding(horizontal = 16.dp)
                         .padding(bottom = 12.dp),
                 ) {
                     Column(
@@ -233,14 +241,7 @@ internal fun ScheduledTaskDetailScreen(
                             fontSize = 12.sp,
                             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         )
-                        Text(
-                            text = stringResource(
-                                R.string.scheduled_detail_capabilities_meta,
-                                buildCapabilitiesSummary(currentTask),
-                            ),
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                        )
+                        EffectiveCapabilitiesMatrix(task = currentTask)
                     }
                 }
             }
@@ -252,7 +253,7 @@ internal fun ScheduledTaskDetailScreen(
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
+                            .padding(horizontal = 16.dp)
                             .padding(bottom = 12.dp),
                     ) {
                         Column(
@@ -261,13 +262,11 @@ internal fun ScheduledTaskDetailScreen(
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
-                            Text(
-                                text = currentTask.memo,
-                                fontSize = 13.sp,
-                                lineHeight = 19.sp,
-                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                                maxLines = 8,
-                                overflow = TextOverflow.Ellipsis,
+                            // 1.5.7：任务小记事本按 Markdown 格式显示。
+                            StaticMarkdown(
+                                content = currentTask.memo,
+                                tone = MarkdownTone.Answer,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                             TextButton(
                                 text = stringResource(R.string.scheduled_action_clear_memo),
@@ -381,7 +380,7 @@ private fun TaskControlCard(
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
+            .padding(horizontal = 16.dp)
             .padding(top = 8.dp, bottom = 12.dp),
     ) {
         Column(
@@ -487,16 +486,77 @@ private fun RunTimelineItem(
     }
 }
 
+/**
+ * 生效能力矩阵：逐项显示实际生效值（任务开关与全局开关取交集，MCP/GUI 仅任务开关）
+ * 及来源，避免只看任务开关误以为终端/浏览器已可用。
+ */
 @Composable
-private fun buildCapabilitiesSummary(task: ScheduledTask): String {
-    val caps = task.capabilities
-    val list = buildList {
-        if (caps.browserTools) add(stringResource(R.string.scheduled_cap_short_browser))
-        if (caps.deviceReadTools) add(stringResource(R.string.scheduled_cap_device_read_title))
-        if (caps.deviceActionTools) add(stringResource(R.string.scheduled_cap_device_action_title))
-        if (caps.terminalTools) add(stringResource(R.string.scheduled_cap_short_terminal))
-        if (caps.mcpTools) add("MCP")
-        if (caps.guiTools) add(stringResource(R.string.scheduled_cap_short_gui))
+private fun EffectiveCapabilitiesMatrix(task: ScheduledTask) {
+    val rows = remember(task) {
+        ScheduledTaskEffectiveCapabilities.resolve(
+            task = task.capabilities,
+            globalBrowserTools = Prefs.isEnabled(Prefs.Keys.AGENT_BROWSER_TOOLS),
+            globalTerminalTools = Prefs.isEnabled(Prefs.Keys.AGENT_TERMINAL_TOOLS),
+            globalDeviceSensitiveReadTools =
+                Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_SENSITIVE_READ_TOOLS),
+            globalDeviceSensitiveActionTools =
+                Prefs.isEnabled(Prefs.Keys.AGENT_DEVICE_SENSITIVE_ACTION_TOOLS),
+        )
     }
-    return if (list.isEmpty()) stringResource(R.string.scheduled_cap_none) else list.joinToString(" · ")
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = stringResource(R.string.scheduled_detail_effective_capabilities_title),
+            fontSize = 13.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MiuixTheme.colorScheme.onSurface,
+        )
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = stringResource(capabilityTitleRes(row.kind)),
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = stringResource(
+                        if (row.effectiveEnabled) {
+                            R.string.scheduled_detail_capability_effective_on
+                        } else {
+                            R.string.scheduled_detail_capability_effective_off
+                        },
+                    ) + " · " + stringResource(capabilitySourceRes(row.source)),
+                    fontSize = 12.sp,
+                    fontWeight = if (row.effectiveEnabled) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (row.effectiveEnabled) {
+                        MiuixTheme.colorScheme.onSurface
+                    } else {
+                        MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    },
+                )
+            }
+        }
+    }
+}
+
+private fun capabilityTitleRes(kind: ScheduledCapabilityKind): Int = when (kind) {
+    ScheduledCapabilityKind.TERMINAL -> R.string.scheduled_cap_terminal_title
+    ScheduledCapabilityKind.BROWSER -> R.string.scheduled_cap_browser_title
+    ScheduledCapabilityKind.DEVICE_READ -> R.string.scheduled_cap_device_read_title
+    ScheduledCapabilityKind.DEVICE_ACTION -> R.string.scheduled_cap_device_action_title
+    ScheduledCapabilityKind.MCP -> R.string.scheduled_cap_mcp_title
+    ScheduledCapabilityKind.GUI -> R.string.scheduled_cap_gui_title
+}
+
+private fun capabilitySourceRes(source: ScheduledCapabilitySource): Int = when (source) {
+    ScheduledCapabilitySource.TASK_AND_GLOBAL_ON -> R.string.scheduled_cap_source_task_global_on
+    ScheduledCapabilitySource.TASK_OFF -> R.string.scheduled_cap_source_task_off
+    ScheduledCapabilitySource.GLOBAL_OFF -> R.string.scheduled_cap_source_global_off
+    ScheduledCapabilitySource.TASK_AND_GLOBAL_OFF -> R.string.scheduled_cap_source_task_global_off
+    ScheduledCapabilitySource.TASK_ONLY_ON -> R.string.scheduled_cap_source_task_only_on
+    ScheduledCapabilitySource.TASK_ONLY_OFF -> R.string.scheduled_cap_source_task_only_off
 }

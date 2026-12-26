@@ -26,7 +26,11 @@ internal class VirtualDisplaySessionResources(
     val manager: DisplayManager?,
     val listener: DisplayManager.DisplayListener?,
 ) {
+    private val closed = AtomicBoolean(false)
+
+    /** 幂等：创建失败回收、显式释放、显示移除回调可能并发触发，只真正回收一次。 */
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
         fun closePart(block: () -> Unit) {
             try {
                 block()
@@ -37,11 +41,17 @@ internal class VirtualDisplaySessionResources(
             }
         }
         closePart { listener?.let { manager?.unregisterDisplayListener(it) } }
-        closePart { reader?.setOnImageAvailableListener(null, null) }
-        closePart { reader?.close() }
-        closePart { frameWorker?.quitSafely() }
+        // 先停生产者（虚拟屏/桥进程）再关 ImageReader。
         closePart { virtualDisplay?.release() }
         closePart { bridge?.close() }
+        closePart { reader?.setOnImageAvailableListener(null, null) }
+        closePart { reader?.close() }
+        closePart {
+            frameWorker?.quitSafely()
+            if (frameWorker != null && Thread.currentThread() !== frameWorker) {
+                frameWorker.join(400L)
+            }
+        }
     }
 }
 
@@ -54,7 +64,21 @@ internal class RootVirtualDisplayBridge private constructor(
     val isAlive: Boolean
         get() = !disconnected.get() && process.isAlive
 
+    private val closed = AtomicBoolean(false)
+
+    /** 向特权桥进程发一行命令（如 ime_local/ime_hide），失败静默（键盘不显示时仍可剪贴板粘贴）。 */
+    fun sendCommand(command: String) {
+        if (closed.get() || !isAlive) return
+        runCatching {
+            synchronized(process.outputStream) {
+                process.outputStream.write("$command\n".toByteArray(Charsets.UTF_8))
+                process.outputStream.flush()
+            }
+        }
+    }
+
     fun close() {
+        if (!closed.compareAndSet(false, true)) return
         try {
             process.outputStream.write("release\n".toByteArray(Charsets.UTF_8))
             process.outputStream.flush()
@@ -62,6 +86,8 @@ internal class RootVirtualDisplayBridge private constructor(
         } catch (_: Exception) {
             // 断开的管道交给下面的进程树回收处理。
         }
+        // 给子进程留出释放 VirtualDisplay 并自行退出的窗口。
+        runCatching { process.waitFor(300L, TimeUnit.MILLISECONDS) }
         supervisor.beginClosing()
         try {
             if (process.isAlive) supervisor.terminateAndReap(process) else supervisor.reapProcess(process)

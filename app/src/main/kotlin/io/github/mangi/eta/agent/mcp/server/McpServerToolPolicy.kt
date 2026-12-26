@@ -7,7 +7,7 @@ import io.github.mangi.eta.agent.model.catalog.AgentTerminalToolCatalog
 import io.github.mangi.eta.agent.tool.AgentConsolidatedTools
 import org.json.JSONObject
 
-/** Eta MCP 服务对外开放的能力分级；默认值即设置页首次展示的状态。 */
+/** Next MCP 服务对外开放的能力分级；默认值即设置页首次展示的状态。 */
 internal enum class McpExposureTier(val wireValue: String, val defaultEnabled: Boolean, val requiresConfirmation: Boolean) {
     BASIC("basic", defaultEnabled = true, requiresConfirmation = false),
     DEVICE_CONTROL("device_control", defaultEnabled = true, requiresConfirmation = false),
@@ -27,7 +27,7 @@ internal enum class McpExposureTier(val wireValue: String, val defaultEnabled: B
 
 /**
  * 本地工具到对外分级的唯一映射。未登记的工具（记忆、Skills、Subagent、定时任务、生图、远程 MCP 等）
- * 一律不对外：新增工具必须在这里显式归类后才会出现在 Eta MCP 服务中。
+ * 一律不对外：新增工具必须在这里显式归类后才会出现在 Next MCP 服务中。
  */
 internal object McpServerToolPolicy {
     private val tiers: Map<String, McpExposureTier> = buildMap {
@@ -56,7 +56,7 @@ internal object McpServerToolPolicy {
                 "observe_screen", "release_gui", "present_to_user", "tap", "tap_area", "tap_element",
                 "long_press", "long_press_element", "swipe", "scroll", "scroll_element", "type_text",
                 "input_text", "replace_text", "clear_text", "paste_text", "press_key", "set_clipboard",
-                "wait", "wait_for_text", "wait_for_package", "open_system_panel",
+                "wait", "wait_for_text", "wait_for_package", "open_system_panel", "gui_batch",
             ),
         )
         assign(McpExposureTier.CREDENTIALS, listOf("read_sms_code", "wifi_credentials"))
