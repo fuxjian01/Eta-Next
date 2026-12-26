@@ -66,9 +66,10 @@ class SpeechDictationGestureTest {
         assertFalse(isInHoldCancelZone(Offset(50f, 50f), width = 100f, height = 100f, cancelMarginPx = 90f))
         assertFalse(isInHoldCancelZone(Offset(50f, -80f), width = 100f, height = 100f, cancelMarginPx = 90f))
         assertTrue(isInHoldCancelZone(Offset(50f, -95f), width = 100f, height = 100f, cancelMarginPx = 90f))
-        assertTrue(isInHoldCancelZone(Offset(-95f, 50f), width = 100f, height = 100f, cancelMarginPx = 90f))
-        assertTrue(isInHoldCancelZone(Offset(195f, 50f), width = 100f, height = 100f, cancelMarginPx = 90f))
-        assertTrue(isInHoldCancelZone(Offset(50f, 195f), width = 100f, height = 100f, cancelMarginPx = 90f))
+        // 2.0 起取消区只在上方：左右/下方离开按钮不算取消，避免误触。
+        assertFalse(isInHoldCancelZone(Offset(-95f, 50f), width = 100f, height = 100f, cancelMarginPx = 90f))
+        assertFalse(isInHoldCancelZone(Offset(195f, 50f), width = 100f, height = 100f, cancelMarginPx = 90f))
+        assertFalse(isInHoldCancelZone(Offset(50f, 195f), width = 100f, height = 100f, cancelMarginPx = 90f))
     }
 
     @Test
@@ -136,8 +137,8 @@ class SpeechDictationGestureTest {
         val session = harness.sessions.last()
         assertTrue(harness.controller.state.value.holdToTalk)
 
-        // 向上滑动 80dp（超过 36dp 取消阈值）进入取消区
-        val cancelY = center.y - harness.dp(80f)
+        // 向上滑动 120dp（超过 72dp 取消阈值）进入取消区
+        val cancelY = center.y - harness.dp(120f)
         harness.dispatchTouch(MotionEvent.ACTION_MOVE, downTime, center.x, cancelY)
         harness.advance(6)
         assertTrue(harness.holdCancelling)
@@ -161,7 +162,7 @@ class SpeechDictationGestureTest {
         harness.advance(14)
         val session = harness.sessions.last()
 
-        val cancelY = center.y - harness.dp(80f)
+        val cancelY = center.y - harness.dp(120f)
         harness.dispatchTouch(MotionEvent.ACTION_MOVE, downTime, center.x, cancelY)
         harness.advance(4)
         assertTrue(harness.holdCancelling)

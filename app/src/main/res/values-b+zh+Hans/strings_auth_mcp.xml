@@ -21,8 +21,8 @@
     <string name="auth_err_codex_account_missing">Codex 凭据缺少工作区信息，请重新登录</string>
     <string name="auth_err_key_unavailable">登录凭据的密钥不可用，请退出后重新登录</string>
     <string name="auth_err_storage_failed">无法读写登录凭据，请退出后重新登录</string>
-    <string name="auth_callback_success_html">授权已返回，请回到 Next 完成登录。</string>
-    <string name="auth_callback_failed_html">授权未完成，请回到 Next 重试。</string>
+    <string name="auth_callback_success_html">授权已返回，请回到 Eta 完成登录。</string>
+    <string name="auth_callback_failed_html">授权未完成，请回到 Eta 重试。</string>
     <string name="auth_err_login_timeout">登录已超时，请重试</string>
     <string name="auth_err_callback_unavailable">无法接收登录回调，请重试</string>
     <string name="auth_err_callback_invalid">登录回调无效</string>
@@ -71,7 +71,7 @@
   <string name="mcp_oauth_status_reauth">授权已失效，请重新授权</string>
   <string name="mcp_oauth_status_title">OAuth 授权</string>
   <string name="mcp_oauth_status_unauthorized">尚未授权，点击下方按钮通过浏览器完成授权</string>
-  <string name="mcp_oauth_waiting_browser">正在等待浏览器完成授权，授权完成后请回到 Next。</string>
+  <string name="mcp_oauth_waiting_browser">正在等待浏览器完成授权，授权完成后请回到 Eta。</string>
   <string name="mcp_auth_method">认证方式</string>
   <string name="mcp_oauth_add_hint">自动发现 OAuth 2.1 端点并通过浏览器完成授权（支持动态客户端注册与 PKCE）。</string>
   <string name="mcp_oauth_detected_hint">该服务器需要 OAuth 授权，已自动切换为 OAuth 2.1，点击下方按钮前往浏览器授权。</string>

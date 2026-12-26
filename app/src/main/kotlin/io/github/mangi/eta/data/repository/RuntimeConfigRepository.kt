@@ -343,7 +343,9 @@ internal object RuntimeConfigRepository {
             providerType = effectiveProtocol.runtimeProviderType,
             providerSourceType = sourceType,
             baseUrl = effectiveBaseUrl,
-            apiKey = provider.apiKey,
+            apiKey = provider.apiKey.trim()
+                .takeIf { provider.authMode == ProviderAuthModes.API_KEY }
+                .orEmpty(),
             extraApiKeys = if (provider.authMode == ProviderAuthModes.API_KEY) {
                 normalizeExtraApiKeys(provider.apiKey, provider.extraApiKeys)
             } else {

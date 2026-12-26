@@ -706,7 +706,7 @@ class AgentRuntimeWireTest {
             toolName = "browser_use",
             result = AgentModelClient.ToolResult(content = content.format("false")),
         )
-        assertEquals("Failed", failure)
+        assertEquals("Failed · 执行异常，请重试", failure)
 
         val success = AgentModelClient.summarizeToolResult(
             toolName = "browser_use",

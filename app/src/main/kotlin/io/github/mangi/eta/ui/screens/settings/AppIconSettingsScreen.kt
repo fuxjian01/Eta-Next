@@ -289,7 +289,7 @@ internal fun AppIconSettingsScreen(
                             }
                         }
                         Text(
-                            text = shortcutNameState.text.toString().ifBlank { "Next" },
+                            text = shortcutNameState.text.toString().ifBlank { "Eta" },
                             style = MiuixTheme.textStyles.footnote1,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
@@ -330,7 +330,7 @@ internal fun AppIconSettingsScreen(
                     )
                     Text(
                         text = "真换桌面主图标和名字，不改桌面数据库。需先在 LSPosed 里把系统桌面" +
-                            "勾进 Next 模块作用域；应用后会重启桌面一次。恢复默认随时可点。",
+                            "勾进 Eta 模块作用域；应用后会重启桌面一次。恢复默认随时可点。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     )
@@ -455,10 +455,10 @@ internal fun AppIconSettingsScreen(
         show = showApplyConfirm,
         backdrop = currentGlassOverlayBackdrop(),
         title = "应用为主图标？",
-        summary = "将通过 LSPosed 桌面 Hook 把 Next 桌面主图标换成所选图片、名字改成所填名字，" +
+        summary = "将通过 LSPosed 桌面 Hook 把 Eta 桌面主图标换成所选图片、名字改成所填名字，" +
             "并用 root 重启桌面一次（桌面会闪一下）。不改桌面数据库，其他图标不受影响；" +
             "应用前会备份当前配置，点恢复默认即可还原。" +
-            "请先确认已在 LSPosed 里把系统桌面勾进 Next 模块作用域。",
+            "请先确认已在 LSPosed 里把系统桌面勾进 Eta 模块作用域。",
         onDismissRequest = { showApplyConfirm = false },
     ) {
         DialogActions(

@@ -1220,18 +1220,21 @@ internal class AppKnowledgeTools(
                             looksLikeUserList(observedTexts, queryParam) ->
                                 inspectTapUserCard(
                                     entry, queryParam, mainTriedCardKeys, diagnostics, route, params,
+                                    observationId = observationId,
                                 ) ?: JSONObject().put("ok", true)
                                     .put("code", "CARD_DEFERRED_TO_RESELECTION")
                                     .put("message", "用户列表无昵称精确候选，延后重选")
                             observedTexts.any { it.trim() in setOf("综合", "视频") } ->
                                 inspectTapUserCard(
                                     entry, queryParam, mainTriedCardKeys, diagnostics, route, params,
+                                    observationId = observationId,
                                 ) ?: JSONObject().put("ok", true)
                                     .put("code", "CARD_DEFERRED_TO_RESELECTION")
                                     .put("message", "综合页无用户卡候选，延后重选")
                             else ->
                                 inspectTapUserCard(
                                     entry, queryParam, mainTriedCardKeys, diagnostics, route, params,
+                                    observationId = observationId,
                                 ) ?: JSONObject().put("ok", true)
                                     .put("code", "CARD_DEFERRED_TO_RESELECTION")
                                     .put("message", "无昵称精确候选，延后重选，不点包含匹配作品")
@@ -1259,8 +1262,9 @@ internal class AppKnowledgeTools(
             if (actionJson?.optBoolean("ok") != true) {
                 val code = actionJson?.optString("code").orEmpty()
                 // 1.6.6：搜索框清不掉/污染词未提交是终局失败，不继续切标签选卡。
-                if (code in setOf("SEARCH_BOX_CLEAR_FAILED", "QUERY_POLLUTED_NOT_SUBMITTED",
-                        "SEARCH_BOX_UNREADABLE_NOT_PASTED")) {
+                // 读不到搜索框导致未粘贴不是污染提交：可能已有默认结果卡，
+                // 继续走「用户/选卡 + verify」仍可能到达目标页，由 verify 把关。
+                if (code in setOf("SEARCH_BOX_CLEAR_FAILED", "QUERY_POLLUTED_NOT_SUBMITTED")) {
                     return partialResult(entry, route, method, completed,
                         route.pathSteps.drop(index), params,
                         "搜索框残留文本未能真清空，已停在虚拟屏当前页，未提交污染搜索词；" +
@@ -1402,7 +1406,10 @@ internal class AppKnowledgeTools(
                     }
                 }
                 var inspectResult = if (query.isNotBlank()) {
-                    inspectTapUserCard(entry, query, triedCardKeys, diagnostics, route, params)
+                    inspectTapUserCard(
+                        entry, query, triedCardKeys, diagnostics, route, params,
+                        observationId = observationId,
+                    )
                 } else {
                     null
                 }
@@ -1423,6 +1430,7 @@ internal class AppKnowledgeTools(
                     Thread.sleep(700)
                     inspectResult = inspectTapUserCard(
                         entry, query, triedCardKeys, diagnostics, route, params,
+                        observationId = observationId,
                     )
                     if (inspectResult == null &&
                         !looksLikeUserList(observedTexts, query)
@@ -1575,10 +1583,17 @@ internal class AppKnowledgeTools(
         diagnostics: MutableList<String>,
         route: AppRoute? = null,
         params: Map<String, String> = emptyMap(),
+        observationId: String = "",
     ): JSONObject? {
         val tree = inspectTreeJson(entry)
         if (tree == null) {
             diagnostics += "透视选卡不可用，退回节点选卡"
+            // 无障碍节点选卡兜底：透视不可用（未开启/被拦）时仍按同一次观察
+            // 的节点文本点卡；点位结果照旧由 verify_texts 与重选自愈把关，
+            // 不因透视缺失把整条路径停在用户列表。
+            if (observationId.isNotBlank()) {
+                return tapStep(query, observationId, triedCardKeys)
+            }
             return null
         }
         val nodes = parseInspectNodes(tree)
@@ -1720,8 +1735,9 @@ internal class AppKnowledgeTools(
             "nickname" to (picked.nickname.centerX to picked.nickname.centerY),
             "fans_row" to (fansNode?.let { it.centerX to it.centerY }
                 ?: (picked.row.centerX to picked.nickname.centerY + 40)),
-        ).distinctBy { it.second }
+        )
         var lastResult: JSONObject? = null
+        val tappedCoordinates = mutableSetOf<Pair<Int, Int>>()
         for ((spotName, spot) in spots) {
             val spotKey = "${picked.key}#$spotName"
             if (spotKey in triedCardKeys) {
@@ -1729,6 +1745,13 @@ internal class AppKnowledgeTools(
                 continue
             }
             triedCardKeys += spotKey
+            // 同坐标点位（row_frame 与 nickname 常重合）只真点一次，但四个
+            // 点位键都要记账，否则 CARD_TAP_SPOTS 永远凑不齐导致同一张卡
+            // 被反复选中、重选空转。
+            if (!tappedCoordinates.add(spot)) {
+                diagnostics += "点卡点位 $spotName 与已试点位同坐标，跳过重复点击"
+                continue
+            }
             diagnostics += "点卡点位 $spotName (${spot.first},${spot.second})" +
                 " 候选「${picked.nickname.label}」"
             val tapped = runCatching {
@@ -1890,7 +1913,7 @@ internal class AppKnowledgeTools(
                 nodes, texts, params["query"]?.trim().orEmpty(),
                 route.verifyTexts, isProfileRoute(route),
             )
-            diagnostics += "$label 透视判定：节点 ${nodes.size}、页面=${judgment.label}、" +
+            diagnostics += "$label 透视验证：节点 ${nodes.size}、页面=${judgment.label}、" +
                 "verified=${judgment.verified}、证据=${judgment.evidence}、" +
                 "缺=${judgment.missing}" +
                 (judgment.veto?.let { "、否决=$it" } ?: "")
@@ -2529,7 +2552,12 @@ internal class AppKnowledgeTools(
             Thread.sleep(500)
             val retried = writeExactQuery(text, entry, diagnostics, false) { attempt() }
             if (retried.optBoolean("ok") || terminal(retried)) return retried
-            val pasted = pasteInput(text, entry, diagnostics)
+            val pasted = pasteInput(
+                text, entry, diagnostics,
+                // 空节点树（自绘搜索页）读不到框，只能坐标聚焦后粘贴；
+                // 有节点树时仍坚持先验证为空，绝不在残留文本上追加。
+                allowUnreadableBox = observedNodeCount() == 0,
+            )
             if (pasted != null && (pasted.optBoolean("ok") || terminal(pasted))) return pasted
         }
         if (first.optBoolean("ok")) return first
@@ -2539,14 +2567,18 @@ internal class AppKnowledgeTools(
         }
         val last = writeExactQuery(text, entry, diagnostics, false) { attempt() }
         return if (last.optBoolean("ok") || terminal(last)) last
-        else pasteInput(text, entry, diagnostics) ?: last
+        else pasteInput(
+            text, entry, diagnostics,
+            allowUnreadableBox = observedNodeCount() == 0,
+        ) ?: last
     }
 
-    /** 剪贴板粘贴输入：追加语义，粘贴前必须真清空并验证框为空。 */
+    /** 剪贴板粘贴输入：追加语义，默认粘贴前必须真清空并验证框为空；空节点树（allowUnreadableBox）时允许框读不到。 */
     private fun pasteInput(
         text: String,
         entry: AppKnowledgeEntry? = null,
         diagnostics: MutableList<String>? = null,
+        allowUnreadableBox: Boolean = false,
     ): JSONObject? {
         fun pasteOnce(): JSONObject? {
             val copied = runCatching {
@@ -2567,7 +2599,10 @@ internal class AppKnowledgeTools(
                 runCatching { device.restoreClipboard() }
             }
         }
-        val result = writeExactQuery(text, entry, diagnostics, true) { pasteOnce() }
+        val result = writeExactQuery(
+            text, entry, diagnostics,
+            requireVerifiedEmpty = !allowUnreadableBox,
+        ) { pasteOnce() }
         if (result.optBoolean("ok")) result.put("code", "PASTE_INPUT_EXACT")
         return result
     }

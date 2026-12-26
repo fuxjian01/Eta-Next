@@ -152,7 +152,7 @@ class CrashOverlayService : Service() {
         pathBox.addView(pathLabel)
         pathBox.addView(pathText)
         pathBox.setOnClickListener {
-            copyText("Next Crash Log Path", logPath, getString(R.string.crash_path_copied_toast))
+            copyText("Eta Crash Log Path", logPath, getString(R.string.crash_path_copied_toast))
         }
 
         val stackScroll = ScrollView(this).apply {
@@ -210,7 +210,7 @@ class CrashOverlayService : Service() {
             fg = Color.WHITE,
             weight = 1.2f,
         ) {
-            copyText("Next Crash Report", reportText, getString(R.string.crash_copied_toast))
+            copyText("Eta Crash Report", reportText, getString(R.string.crash_copied_toast))
         }
         val detailBtn = makeActionBtn(
             label = getString(R.string.crash_overlay_open_detail),

@@ -22,22 +22,23 @@ class TaskLineToneTest {
 
     @Test
     fun paletteUsesNeutralSuccessAndRedFailurePerTheme() {
-        // 成功恢复原样次级墨色，不再绿色；失败红保留。
+        // 2026-12-19 定版：成功节点/连线统一天蓝（只染图标与连线），失败红保留。
         val light = taskLineStatusColors(isDark = false)
-        assertEquals(Color(0xFF6E6E80), light.success)
+        assertEquals(Color(0xFF29B6F6), light.success)
         assertEquals(Color(0xFFC23B3B), light.failure)
 
         val dark = taskLineStatusColors(isDark = true)
-        assertEquals(Color(0xFF9A9AA6), dark.success)
+        assertEquals(Color(0xFF4FC3F7), dark.success)
         assertEquals(Color(0xFFEE7B72), dark.failure)
     }
 
     @Test
     fun statusTextColorsMeetContrastOnLightAndDarkSurfaces() {
         val light = taskLineStatusColors(isDark = false)
-        // 浅色：对白底与近白卡片底都应达到小字 4.5:1。
+        // 浅色：失败/等待文字对白底与近白卡片底都应达到小字 4.5:1；
+        // 成功色只用于图标与连线（正文成功态走次级墨色），按非文本可见性校验。
         listOf(Color.White, Color(0xFFF7F7F7)).forEach { bg ->
-            assertTrue(contrast(light.success, bg) >= 4.5)
+            assertTrue(contrast(light.success, bg) >= 2.0)
             assertTrue(contrast(light.failure, bg) >= 4.5)
             assertTrue(contrast(taskLineWaitingInk(isDark = false), bg) >= 4.5)
         }

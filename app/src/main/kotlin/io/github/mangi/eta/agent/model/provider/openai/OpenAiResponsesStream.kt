@@ -460,54 +460,7 @@ internal object OpenAiResponsesStream {
 
         val completedClaimed = mutableSetOf<Int>()
         finalResult.contentParts.forEach { part -> reconcileContentPart(part, completedClaimed) }
-       fun reconcileFinalPart(part: FinalContentPart) {
-           val matchingBlocks = contentBlocks.filter { block ->
-               block.kind == part.kind && block.identity.matches(part.identity)
-           }
-           if (matchingBlocks.size == 1) {
-               val block = matchingBlocks.single()
-               if (block.ended && part.content == block.content.toString() && part.sources.isEmpty()) return
-               if (!block.ended && part.rawContent.startsWith(block.content.toString())) {
-                   val suffix = part.rawContent.substring(block.content.length)
-                   if (suffix.isNotEmpty()) {
-                       block.content.append(suffix)
-                       onEvent(ProviderEvent.BlockDelta(block.kind, block.contentIndex, suffix))
-                   }
-               }
-               finishContentBlock(block, content = part.content, sources = part.sources, force = true)
-               return
-           }
-
-           if (matchingBlocks.isNotEmpty()) {
-               matchingBlocks.filter { !it.ended }.forEach(::finishContentBlock)
-               if (part.sources.isNotEmpty()) {
-                   finishContentBlock(matchingBlocks.last(), content = matchingBlocks.last().content.toString(), sources = part.sources, force = true)
-               }
-               return
-           }
-
-           finishActiveVisibleBlock()
-           val block = StreamingContentBlock(
-               kind = part.kind,
-               contentIndex = nextBlockIndex++,
-               identity = part.identity,
-           ).also(contentBlocks::add)
-           onEvent(
-               ProviderEvent.BlockStart(
-                   kind = part.kind,
-                   index = block.contentIndex,
-                   blockId = part.identity.itemId.ifBlank { null },
-               )
-           )
-           if (part.content.isNotEmpty()) {
-               block.content.append(part.content)
-               onEvent(ProviderEvent.BlockDelta(part.kind, block.contentIndex, part.content))
-           }
-           finishContentBlock(block, content = part.content, sources = part.sources)
-       }
-
-       finalResult.contentParts.forEach(::reconcileFinalPart)
-       finishActiveVisibleBlock()
+        finishActiveVisibleBlock()
         contentBlocks.filter { !it.ended }.forEach(::finishContentBlock)
 
         toolCalls.values.forEach { call ->
@@ -549,10 +502,8 @@ internal object OpenAiResponsesStream {
             .put("role", "assistant")
             .put("content", assistantText)
             .put("finish_reason", finishReason)
-        // 空白思考不下发：HEAD 的空 thinking 过滤语义在 JSON 协议层保留。
-        if (finalResult.reasoning.isNotBlank()) {
-            assistant.put("reasoning_content", finalResult.reasoning)
-        }
+        // 空白思考只过滤流式事件与展示，消息字段保持稳定（空白为 ""），与 Chat/Next 协议一致。
+        assistant.put("reasoning_content", finalResult.reasoning)
         if (finalResult.toolCalls.isNotEmpty()) {
             assistant.put(
                 "tool_calls",

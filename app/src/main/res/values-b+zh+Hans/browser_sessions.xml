@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="browser_stage_running">Next 正在浏览</string>
+    <string name="browser_stage_running">Eta 正在浏览</string>
     <string name="browser_stage_user_controlling">你正在接管浏览器</string>
     <string name="browser_stage_takeover">接管</string>
-    <string name="browser_stage_resume_ai">交还 Next</string>
+    <string name="browser_stage_resume_ai">交还 Eta</string>
     <string name="browser_stage_expand">展开浏览器舞台</string>
     <string name="browser_stage_collapse">收起为微缩胶囊</string>
     <string name="browser_stage_fullscreen">全屏打开浏览器</string>

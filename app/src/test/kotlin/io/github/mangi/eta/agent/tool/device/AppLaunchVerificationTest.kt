@@ -63,7 +63,8 @@ class AppLaunchVerificationTest {
 
         assertFalse(result.confirmed)
         assertEquals("unconfirmed", result.launchStatus)
-        assertEquals(1_500L, now)
+        // 2.2.0 起冷启动确认窗口 6s（抖音等渲染慢，1.5s 常误报）。
+        assertEquals(6_000L, now)
     }
 
     @Test

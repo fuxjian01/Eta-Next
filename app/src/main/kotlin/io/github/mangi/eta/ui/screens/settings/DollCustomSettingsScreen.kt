@@ -190,7 +190,7 @@ internal fun DollCustomSettingsScreen(onBack: () -> Unit) {
                         DollStatePreview(state = DollState.Idle, revision = revision)
                     }
                     Text(
-                        text = appearance.dollName.ifBlank { "Next" },
+                        text = appearance.dollName.ifBlank { "Eta" },
                         style = MiuixTheme.textStyles.body1.copy(fontWeight = FontWeight.SemiBold),
                         color = MiuixTheme.colorScheme.onSurface,
                         maxLines = 1,
@@ -311,7 +311,7 @@ internal fun DollCustomSettingsScreen(onBack: () -> Unit) {
                     onClick = {
                         val name = appearance.dollName
                         packExporter.launch(
-                            if (name.isBlank()) "Next形象包.zip" else "Next形象包-$name.zip",
+                            if (name.isBlank()) "Eta形象包.zip" else "Eta形象包-$name.zip",
                         )
                     },
                 )

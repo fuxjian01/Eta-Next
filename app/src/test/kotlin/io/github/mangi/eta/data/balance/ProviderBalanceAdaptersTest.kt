@@ -300,16 +300,17 @@ class ProviderBalanceAdaptersTest {
     }
 
     @Test
-    fun resolveKindOfficialWithoutBalanceApi() {
+    fun resolveKindOfficialFallsBackToGenericRelayBalance() {
+        // 1.7.5 起官方直连也依次尝试通用余额接口（RELAY），读不到再提示，不再直接判不支持。
         assertEquals(
-            BalanceAdapterKind.UNSUPPORTED_OFFICIAL,
+            BalanceAdapterKind.RELAY,
             ProviderBalanceAdapters.resolveKind(
                 openAiCompatible("https://api.openai.com/v1", ProviderSourceTypes.OPENAI),
                 null,
             ),
         )
         assertEquals(
-            BalanceAdapterKind.UNSUPPORTED_OFFICIAL,
+            BalanceAdapterKind.RELAY,
             ProviderBalanceAdapters.resolveKind(
                 AnthropicProviderSetting(
                     id = "p-anthropic",
@@ -322,13 +323,13 @@ class ProviderBalanceAdaptersTest {
             ),
         )
         assertEquals(
-            BalanceAdapterKind.UNSUPPORTED_OFFICIAL,
+            BalanceAdapterKind.RELAY,
             ProviderBalanceAdapters.resolveKind(
                 GeminiProviderSetting(id = "p-gemini", name = "Gemini", apiKey = "test"),
                 null,
             ),
         )
-        // 账号登录（订阅）同样无余额接口
+        // 账号登录（订阅）无 API Key 余额概念，仍按官方不支持处理
         assertEquals(
             BalanceAdapterKind.UNSUPPORTED_OFFICIAL,
             ProviderBalanceAdapters.resolveKind(
@@ -388,9 +389,9 @@ class ProviderBalanceAdaptersTest {
                 custom,
             ),
         )
-        // 未填完整的自定义配置不生效
+        // 未填完整的自定义配置不生效，官方直连回落通用余额探测（RELAY）
         assertEquals(
-            BalanceAdapterKind.UNSUPPORTED_OFFICIAL,
+            BalanceAdapterKind.RELAY,
             ProviderBalanceAdapters.resolveKind(
                 openAiCompatible("https://api.openai.com/v1", ProviderSourceTypes.OPENAI),
                 CustomBalanceEndpoint(url = "https://relay.example.com/balance"),

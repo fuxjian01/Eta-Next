@@ -228,7 +228,7 @@ internal fun AgentHomeScreen(
                     isStreaming = state.isStreaming,
                     displayName = state.roleplay?.characterName
                         ?: state.conversationCharacterName
-                        ?: "Next",
+                        ?: "Eta",
                     visible = !isDrawerOpen,
                     topInset = topInset,
                 )

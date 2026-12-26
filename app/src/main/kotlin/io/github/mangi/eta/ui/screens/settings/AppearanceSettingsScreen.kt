@@ -351,7 +351,7 @@ internal fun AppearanceSettingsScreen(
                     .padding(bottom = 16.dp),
             ) {
                 SwitchPreference(
-                    title = "Next 形象",
+                    title = "Eta 形象",
                     checked = appearance.dollEnabled,
                     onCheckedChange = { enabled ->
                         update { current -> current.copy(dollEnabled = enabled) }

@@ -361,7 +361,7 @@ internal fun deriveDollTerminalState(messages: List<AgentChatMessageUi>): DollSt
 internal fun DollOverlay(
     messages: List<AgentChatMessageUi>,
     isStreaming: Boolean,
-    displayName: String = "Next",
+    displayName: String = "Eta",
     visible: Boolean = true,
     /** 顶栏（标题+模型选择胶囊）底边位置，圆圈顶边锚定在其下方 5dp。 */
     topInset: Dp = 0.dp,
@@ -996,7 +996,7 @@ internal fun DollOverlay(
                     modifier = Modifier.fillMaxHeight().padding(top = 5.dp, bottom = 5.dp),
                 ) {
                     Text(
-                        text = shownName.ifBlank { "Next" },
+                        text = shownName.ifBlank { "Eta" },
                         color = Color.Black,
                         fontSize = 14.sp,
                         fontWeight = FontWeight.SemiBold,

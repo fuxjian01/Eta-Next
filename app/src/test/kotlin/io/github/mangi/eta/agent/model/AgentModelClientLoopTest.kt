@@ -3,6 +3,7 @@ package io.github.mangi.eta.agent.model
 import io.github.mangi.eta.agent.runtime.ipc.AgentEvent
 import io.github.mangi.eta.agent.runtime.AgentRunController
 import io.github.mangi.eta.agent.tool.AgentToolCapabilities
+import io.github.mangi.eta.agent.armor.ArmorConfig
 import io.github.mangi.eta.data.model.OpenAiEndpointMode
 import io.github.mangi.eta.data.model.ProviderTypes
 import java.util.concurrent.atomic.AtomicInteger
@@ -255,7 +256,8 @@ class AgentModelClientLoopTest {
                         }
                         assistant(content = "完成", finishReason = "stop")
                     }))
-                    AgentModelClient.complete(config, "查询公开信息", AgentModelClient.ToolExecutor { error("不应执行本地请求") }, provider = provider)
+                    // 任务型提示词避开 Next 闲聊核心工具集裁剪，保留完整 Web 工具面。
+                    AgentModelClient.complete(config, "帮我查询公开信息", AgentModelClient.ToolExecutor { error("不应执行本地请求") }, provider = provider)
                 }
             }
         }
@@ -305,7 +307,7 @@ class AgentModelClientLoopTest {
         ))
         AgentModelClient.complete(
             config = modelConfig().copy(terminalTools = true, deviceSensitiveActionTools = true),
-            prompt = "开始",
+            prompt = "帮我开始",
             provider = provider,
             capabilitiesProvider = {
                 captures++
@@ -353,7 +355,7 @@ class AgentModelClientLoopTest {
 
         AgentModelClient.complete(
             config = modelConfig().copy(terminalTools = true, deviceSensitiveActionTools = true),
-            prompt = "开始",
+            prompt = "帮我开始",
             provider = provider,
             capabilitiesProvider = {
                 captures++
@@ -447,7 +449,8 @@ class AgentModelClientLoopTest {
                 finishReason = "tool_calls",
                 toolCalls = listOf(
                     toolCall("call-1", "get_current_context", "{}"),
-                    toolCall("call-2", "get_current_context", "{}"),
+                    // 第二个调用必须是串行写工具：只读批量会并发执行，无法在中途插话时跳过。
+                    toolCall("call-2", "tap", "{\"x\":1,\"y\":2}"),
                 ),
             ),
             assistant(content = "已按补充完成", finishReason = "stop"),
@@ -860,18 +863,18 @@ class AgentModelClientLoopTest {
     @Test
     fun refusalEndsRunWithoutReplayingPartialAssistantOrExecutingTools() {
         listOf("content_filter", "refusal").forEach { finishReason ->
-            val provider = ScriptedProvider(
-                assistant(
-                    content = "半截回复",
-                    reasoning = "半截思考",
-                    finishReason = finishReason,
-                    toolCalls = listOf(toolCall("call-1", "tap", "{\"x\":1,\"y\":2}")),
-                ).put(
-                    "stop_details",
-                    JSONObject().put("type", "refusal").put("category", "cyber").put("explanation", "服务商说明文本"),
-                ),
-                assistant(content = "不应再请求", finishReason = "stop"),
+            val refusal = assistant(
+                content = "半截回复",
+                reasoning = "半截思考",
+                finishReason = finishReason,
+                toolCalls = listOf(toolCall("call-1", "tap", "{\"x\":1,\"y\":2}")),
+            ).put(
+                "stop_details",
+                JSONObject().put("type", "refusal").put("category", "cyber").put("explanation", "服务商说明文本"),
             )
+            // 破甲重投会丢弃拒答轮并按预算重发；持续拒答时最终仍以 MODEL_CONTENT_FILTER 结束。
+            val scriptedRefusals = (0..ArmorConfig.retryLimit()).map { refusal }.toTypedArray()
+            val provider = ScriptedProvider(*scriptedRefusals)
             var executed = false
 
             val failure = assertThrows(AgentModelExecutionException::class.java) {
@@ -887,7 +890,8 @@ class AgentModelClientLoopTest {
             }
 
             assertFalse(executed)
-            assertEquals(1, provider.requests.size)
+            val expectedAttempts = if (ArmorConfig.retryEnabled()) ArmorConfig.retryLimit() + 1 else 1
+            assertEquals(expectedAttempts, provider.requests.size)
             val cause = failure.cause as AgentModelFailure
             assertEquals("MODEL_CONTENT_FILTER", cause.code)
             assertFalse(cause.retryable)
@@ -955,7 +959,7 @@ class AgentModelClientLoopTest {
     }
 
     @Test
-    fun loopContinuesPastFormerLocalLimitsUntilProviderFinishes() {
+    fun loopGuardPausesAtFortyRoundsInsteadOfFormerLocalLimits() {
         val toolRounds = 257
         val responses = List<(ProviderRequest, AgentRunController) -> JSONObject>(toolRounds) { index ->
             { _, _ ->
@@ -985,9 +989,10 @@ class AgentModelClientLoopTest {
             onEvent = {},
         ).run()
 
-        assertEquals("完成", result.content)
-        assertEquals(toolRounds, executions)
-        assertEquals(toolRounds + 1, provider.requests.size)
+        // Next 的 AgentLoopGuard 以 40 轮硬熔断替换旧本地上限：无有效推进的重复工具轮次到 40 轮暂停。
+        assertTrue(result.content.startsWith("已自动暂停（第 40 轮）"))
+        assertEquals(40, executions)
+        assertEquals(40, provider.requests.size)
     }
 
     @Test

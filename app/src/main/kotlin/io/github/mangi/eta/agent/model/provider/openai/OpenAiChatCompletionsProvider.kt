@@ -117,6 +117,13 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
                 existingToolCallIds = existingToolCallIds,
                 onEvent = onEvent,
             )
+            if (OpenAiChatEphemeralState.hasReplayState(assistantMessage)) {
+                OpenAiChatEphemeralState.attachOrigin(
+                    message = assistantMessage,
+                    sourceType = config.providerSourceType,
+                    model = config.model,
+                )
+            }
             onEvent(ProviderEvent.Completed(assistantMessage.optString("finish_reason").ifBlank { null }))
             ProviderResponse(assistantMessage)
         }
@@ -133,6 +140,8 @@ internal object OpenAiChatCompletionsProvider : AgentProviderClient {
             source = messages,
             compat = compat,
             reasoningReplayField = config.reasoningReplayField,
+            targetSourceType = config.providerSourceType,
+            targetModel = config.model,
         )
         val wireTools = normalizeTools(tools)
         if (compat.cacheControlFormat == OpenAiChatCacheControlFormat.ANTHROPIC) {

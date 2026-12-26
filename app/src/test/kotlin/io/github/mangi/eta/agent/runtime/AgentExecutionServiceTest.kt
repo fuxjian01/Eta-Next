@@ -141,6 +141,7 @@ class AgentExecutionServiceTest {
             assertTrue(demoted.flags and Notification.FLAG_ONGOING_EVENT != 0)
         } finally {
             setUseLiveUpdate(context, false)
+            AgentExecutionService.updateRunStatus(context, null, activeRunCount = 0)
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()
@@ -177,6 +178,7 @@ class AgentExecutionServiceTest {
             assertEquals(TASK_TITLE, activeNotification(context).title())
         } finally {
             setUseLiveUpdate(context, false)
+            AgentExecutionService.updateRunStatus(context, null, activeRunCount = 0)
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()
@@ -208,6 +210,8 @@ class AgentExecutionServiceTest {
     fun backgroundCommandsDescribeThemselvesAndOpenTheTerminal() {
         val context = RuntimeEnvironment.getApplication()
         val leaseId = "test:background-commands"
+        AgentExecutionService.updateRunStatus(context, null, activeRunCount = 0)
+        shadowOf(Looper.getMainLooper()).idle()
         assertTrue(AgentExecutionService.acquire(context, leaseId) {})
         AgentExecutionService.updateBackgroundCommands(listOf("抓取系统日志", "logcat -b all\n-f /data/local/tmp/eta/test.log"))
         shadowOf(Looper.getMainLooper()).idle()
@@ -280,6 +284,7 @@ class AgentExecutionServiceTest {
             assertFalse(requireNotNull(demoted.publicVersion).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
         } finally {
             setUseLiveUpdate(context, false)
+            AgentExecutionService.updateRunStatus(context, null, activeRunCount = 0)
             AgentExecutionService.release(leaseId)
             shadowOf(Looper.getMainLooper()).idle()
             controller.destroy()

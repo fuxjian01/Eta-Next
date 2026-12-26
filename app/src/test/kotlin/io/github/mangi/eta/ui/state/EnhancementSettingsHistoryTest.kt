@@ -37,7 +37,8 @@ class EnhancementSettingsHistoryTest {
         val restored = EnhancementSettingsHistory(context)
         assertTrue(restored.hasConnected)
         assertFalse(restored.checked(Prefs.Keys.ASSISTANT_AUTO_CONFIG, true))
-        assertEquals(PowerAssistantTarget.GEMINI, restored.powerTarget())
+        // 电源键长按接管已删除，目标恒为系统默认（OEM），历史快照也不保留旧 Gemini 选择。
+        assertEquals(PowerAssistantTarget.OEM, restored.powerTarget())
         assertTrue(source.getBoolean(Prefs.Keys.ASSISTANT_AUTO_CONFIG, false))
     }
 }

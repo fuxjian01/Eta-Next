@@ -45,6 +45,12 @@ class AppKnowledgeToolsTest {
         AppKnowledgeStore.invalidate()
     }
 
+    /** step_diagnostics 原始文本：JSONArray.toString() 会把 / 转义成 \/，不能直接断言 URL/路径。 */
+    private fun diagnosticsText(json: JSONObject): String =
+        json.optJSONArray("step_diagnostics")?.let { array ->
+            (0 until array.length()).joinToString("\n") { array.optString(it) }
+        }.orEmpty()
+
     private fun tools(
         device: AppDirectDevice = FakeDouyinDevice(),
         ctx: Context = context,
@@ -267,7 +273,7 @@ class AppKnowledgeToolsTest {
         assertFalse(result.toString(), result.toString().contains("组件版本不兼容"))
         // 1.6.9：深链抛异常进手动回退，深链诊断不许丢失，
         // direct_error_reason 写具体失败环节而非笼统暂时不可用。
-        val diag = result.optJSONArray("step_diagnostics")?.toString().orEmpty()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("深链发起 snssdk1128://user/profile/123456"))
         assertTrue(diag, diag.contains("uid解析结果：uid=123456"))
         val reason = result.optString("direct_error_reason")
@@ -399,8 +405,8 @@ class AppKnowledgeToolsTest {
         assertTrue(result.toString(), result.optBoolean("ok"))
         assertTrue(device.actions.toString(), device.actions.any { it.startsWith("inspect:") })
         assertTrue(
-            result.optJSONArray("step_diagnostics").toString(),
-            result.optJSONArray("step_diagnostics").toString().contains("透视选卡"),
+            diagnosticsText(result),
+            diagnosticsText(result).contains("透视选卡"),
         )
     }
 
@@ -420,8 +426,8 @@ class AppKnowledgeToolsTest {
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
         assertTrue(
-            result.optJSONArray("step_diagnostics").toString(),
-            result.optJSONArray("step_diagnostics").toString()
+            diagnosticsText(result),
+            diagnosticsText(result)
                 .contains("透视点「用户」"),
         )
         assertFalse(device.actions.toString(), device.actions.contains("tap:work"))
@@ -442,8 +448,8 @@ class AppKnowledgeToolsTest {
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
         assertTrue(
-            result.optJSONArray("step_diagnostics").toString(),
-            result.optJSONArray("step_diagnostics").toString()
+            diagnosticsText(result),
+            diagnosticsText(result)
                 .contains("返回未落搜索页"),
         )
     }
@@ -461,7 +467,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
-        val diag = result.optJSONArray("step_diagnostics").toString()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("搜索框与 query 不一致，清空重输"))
         assertTrue(diag, diag.contains("候选昵称"))
         assertTrue(diag, diag.contains("人民日报曲阜王声相声"))
@@ -485,7 +491,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
-        val diag = result.optJSONArray("step_diagnostics").toString()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("输入前搜索框实际文本：「曲阜王声相声」"))
         assertTrue(diag, diag.contains("清空法[set_text_empty]"))
         assertTrue(diag, diag.contains("已验证为空"))
@@ -509,7 +515,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertFalse(result.toString(), result.optBoolean("ok"))
-        val diag = result.optJSONArray("step_diagnostics").toString()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("四法清空均未验证为空"))
         assertFalse(device.actions.toString(), device.actions.contains("key:ENTER"))
         assertFalse(device.actions.toString(), device.actions.contains("paste:"))
@@ -532,7 +538,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertTrue(json.toString(), json.optBoolean("ok"))
-        val diagnostics = json.optJSONArray("step_diagnostics")?.toString().orEmpty()
+        val diagnostics = diagnosticsText(json)
         assertTrue(diagnostics, diagnostics.contains("点卡点位 row_frame"))
         assertTrue(diagnostics, diagnostics.contains("点卡点位 avatar"))
         assertTrue(diagnostics, diagnostics.contains("透视验证"))
@@ -549,7 +555,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertTrue(json.toString(), json.optBoolean("ok"))
-        val diagnostics = json.optJSONArray("step_diagnostics")?.toString().orEmpty()
+        val diagnostics = diagnosticsText(json)
         assertTrue(diagnostics, diagnostics.contains("透视候选丢弃"))
         assertTrue(diagnostics, diagnostics.contains("搜索输入框本身"))
         // 搜索框中心 (470,120) 绝不能作为点卡坐标发出。
@@ -575,7 +581,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
-        val diag = result.optJSONArray("step_diagnostics").toString()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("清空法[clear_button]"))
         assertFalse(diag, diag.contains("清空法[set_text_empty]"))
     }
@@ -594,7 +600,7 @@ class AppKnowledgeToolsTest {
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
         assertTrue(result.toString(), result.optString("method") == "deeplink_search")
-        val diag = result.optJSONArray("step_diagnostics").toString()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("uid 解析不到"))
         assertTrue(diag, diag.contains("深链发起 snssdk1128://search?keyword="))
         assertTrue(diag, diag.contains("已落搜索结果页"))
@@ -694,7 +700,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
-        val diag = result.optJSONArray("step_diagnostics")?.toString().orEmpty()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("三件套 昵称=tb_ 抖音号=5ji 头像=avatar"))
         assertTrue(diag, diag.contains("行框 FrameLayout"))
         assertTrue(diag, diag.contains("点卡点位 row_frame (540,580)"))
@@ -712,7 +718,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertFalse(result.toString(), result.optBoolean("ok"))
-        val diag = result.optJSONArray("step_diagnostics")?.toString().orEmpty()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("粉丝指数页"))
         assertTrue(diag, diag.contains("一票否决"))
         assertTrue(
@@ -739,7 +745,7 @@ class AppKnowledgeToolsTest {
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
         assertEquals("deeplink", result.optString("method"))
-        val diag = result.optJSONArray("step_diagnostics")?.toString().orEmpty()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("uid解析结果：uid=123456"))
         assertTrue(diag, diag.contains("iesdouyin接口昵称精确匹配"))
         assertTrue(diag, diag.contains("深链发起 snssdk1128://user/profile/123456"))
@@ -762,7 +768,7 @@ class AppKnowledgeToolsTest {
             ),
         )
         assertFalse(result.toString(), result.optBoolean("ok"))
-        val diag = result.optJSONArray("step_diagnostics")?.toString().orEmpty()
+        val diag = diagnosticsText(result)
         assertTrue(diag, diag.contains("HTTP 403"))
         assertTrue(diag, diag.contains("uid 解析不到") || diag.contains("uid解析结果：uid=(无)"))
         assertTrue(diag, diag.contains("深链发起 snssdk1128://search?keyword="))

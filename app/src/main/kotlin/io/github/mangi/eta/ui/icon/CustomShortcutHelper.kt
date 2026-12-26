@@ -62,7 +62,7 @@ internal object CustomShortcutHelper {
         if (!ShortcutManagerCompat.isRequestPinShortcutSupported(appContext)) {
             return false
         }
-        val cleanLabel = label.trim().ifBlank { "Next" }
+        val cleanLabel = label.trim().ifBlank { "Eta" }
         val launchIntent = Intent(appContext, MainActivity::class.java).apply {
             action = Intent.ACTION_MAIN
             addCategory(Intent.CATEGORY_LAUNCHER)

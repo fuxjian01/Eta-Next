@@ -147,7 +147,7 @@ internal fun CloudDrivesScreen(
     ScaffoldPage(title = "网盘", onBack = onBack, modifier = modifier) {
         item(key = "cloud_intro") {
             Text(
-                text = "不用装网盘插件：把分享链接（含提取码）直接发给 Next 即可下载。" +
+                text = "不用装网盘插件：把分享链接（含提取码）直接发给 Eta 即可下载。" +
                     "需要登录的网盘先在这里登录一次，登录态加密存本机；免登录的直接发链接。",
                 style = MiuixTheme.textStyles.footnote1,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -240,7 +240,7 @@ private fun CloudLoginWebView(
                 } else {
                     loadError = "${entry.provider.label}登录页加载卡住（停在 $progress%）。" +
                         "可能是对方页面改版、拦截内置浏览器或网络不稳。点重试；" +
-                        "一直卡住请告诉 Next 哪一家。"
+                        "一直卡住请告诉 Eta 哪一家。"
                     progress = 0
                 }
             }
@@ -443,7 +443,7 @@ private fun CloudLoginWebView(
                                                     loadError = "${entry.provider.label}登录页打开后是空白" +
                                                         "（落地页 ${finishedUrl ?: "未知"}）。" +
                                                         "可能是对方手机版页面改版或拦截了内置浏览器，点重试；" +
-                                                        "一直空白请告诉 Next 哪一家。"
+                                                        "一直空白请告诉 Eta 哪一家。"
                                                 }
                                             }
                                         }, 2_500)
@@ -480,7 +480,7 @@ private fun CloudLoginWebView(
                                         // VizWebView 原生崩溃防崩（1.7.6）：渲染进程没了
                                         // 不带崩整个 App，提示重试。
                                         loadError = "登录页渲染进程异常退出，点刷新重试；" +
-                                            "反复出现请重启 Next 再登录。"
+                                            "反复出现请重启 Eta 再登录。"
                                         progress = 0
                                         return true
                                     }
@@ -573,7 +573,7 @@ private fun CloudNativePage(
             ) {
                 BasicComponent(
                     title = "已登录",
-                    summary = "登录态加密存本机，下载走 Next 原生引擎",
+                    summary = "登录态加密存本机，下载走 Eta 原生引擎",
                     startAction = { CouiIconTile(Icons.Rounded.Cloud) },
                     endActions = { CouiRowValue(entry.provider.support) },
                 )

@@ -340,7 +340,7 @@ class AgentRuntimeScreenOnTest {
             }
             // 胶囊模式：纯后台任务也被绑定为胶囊展示对象（真机上随即挂胶囊窗口），
             // 且流体云恒被抑制，不等取得 GUI 控制权。
-            service.invoke("syncCapsuleVisibility")
+            service.invoke("syncCapsuleVisibility", java.lang.Boolean.TYPE, false)
             assertEquals(background, service.field<RuntimeRunRegistry.Run?>("displayedRun"))
             service.assertExecutionStatus(background.overlayState.status, 1)
             assertTrue(executionSuppressed())
@@ -418,5 +418,11 @@ class AgentRuntimeScreenOnTest {
         AgentRuntimeService::class.java.getDeclaredMethod(name).apply {
             isAccessible = true
         }.invoke(this)
+    }
+
+    private fun AgentRuntimeService.invoke(name: String, parameterType: Class<*>, value: Any) {
+        AgentRuntimeService::class.java.getDeclaredMethod(name, parameterType).apply {
+            isAccessible = true
+        }.invoke(this, value)
     }
 }

@@ -39,6 +39,7 @@ internal object McpServerToolPolicy {
             listOf(
                 "get_current_context", "search_apps", "device_status", "inspect_app", "network_info",
                 "top_memory_apps", "top_storage_apps", "list_alarms", "list_active_timers",
+                "app_knowledge",
             ) + AgentPhoneToolCatalog.entries.filter { it.direct && !it.write }.map { it.name },
         )
         assign(
@@ -57,6 +58,7 @@ internal object McpServerToolPolicy {
                 "long_press", "long_press_element", "swipe", "scroll", "scroll_element", "type_text",
                 "input_text", "replace_text", "clear_text", "paste_text", "press_key", "set_clipboard",
                 "wait", "wait_for_text", "wait_for_package", "open_system_panel", "gui_batch",
+                "app_direct",
             ),
         )
         assign(McpExposureTier.CREDENTIALS, listOf("read_sms_code", "wifi_credentials"))
@@ -84,6 +86,8 @@ internal object McpServerToolPolicy {
                         "search_coloros_recordings", "search_recording_summaries", "search_system_memories",
                         "search_saved_places", "search_personal_orders", "search_qq_chat_images",
                         "search_wechat_chat_images",
+                        // Root 只读运行时透视：读取其他应用界面与对象，按敏感个人数据处理。
+                        "app_inspect", "runtime_inspect",
                     )
                 ).toSet(),
         )

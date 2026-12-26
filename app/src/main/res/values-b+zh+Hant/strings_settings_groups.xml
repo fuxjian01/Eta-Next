@@ -28,7 +28,7 @@
     <string name="overlay_completion_dwell_immediate">立即消失</string>
     <string name="overlay_live_update_title">改用狀態列流體雲顯示進度</string>
     <string name="overlay_live_update_summary">關閉（預設）：任務執行時顯示懸浮膠囊；開啟：後台進度改在狀態列即時活動/流體雲顯示，不顯示膠囊</string>
-    <string name="overlay_return_when_done_title">完成後回到 Next</string>
+    <string name="overlay_return_when_done_title">完成後回到 Eta</string>
     <string name="overlay_return_when_done_summary">任務結束後開啟對應對話並發出完成通知</string>
     <string name="overlay_dock_group">停靠位置</string>
     <string name="overlay_dock_title">懸浮球停靠位置</string>

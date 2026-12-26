@@ -97,7 +97,7 @@ class CrashReportActivity : Activity() {
             ).apply { bottomMargin = dp(10) }
             setOnClickListener {
                 val cm = getSystemService(ClipboardManager::class.java)
-                cm?.setPrimaryClip(ClipData.newPlainText("Next Crash Log Path", logPath))
+                cm?.setPrimaryClip(ClipData.newPlainText("Eta Crash Log Path", logPath))
                 Toast.makeText(this@CrashReportActivity, getString(R.string.crash_path_copied_toast), Toast.LENGTH_SHORT).show()
             }
         }
@@ -180,13 +180,13 @@ class CrashReportActivity : Activity() {
             CrashReportStore.markUnreadCrashHandled(this)
             val safeReport = CrashReportStore.sanitizeSensitiveText(reportText).take(3_200)
             val cm = getSystemService(ClipboardManager::class.java)
-            cm?.setPrimaryClip(ClipData.newPlainText("Next Crash Report", safeReport))
+            cm?.setPrimaryClip(ClipData.newPlainText("Eta Crash Report", safeReport))
             val analyzeIntent = Intent(this, MainActivity::class.java).apply {
                 action = Intent.ACTION_SEND
                 type = "text/plain"
                 putExtra(
                     Intent.EXTRA_TEXT,
-                    "\$next-doctor 请帮我分析以下刚刚发生的 Next 崩溃日志并给出排查建议：\n\n```\n$safeReport\n```",
+                    "\$next-doctor 请帮我分析以下刚刚发生的 Eta 崩溃日志并给出排查建议：\n\n```\n$safeReport\n```",
                 )
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
             }
@@ -200,7 +200,7 @@ class CrashReportActivity : Activity() {
             fg = textPrimary,
         ) {
             val cm = getSystemService(ClipboardManager::class.java)
-            cm?.setPrimaryClip(ClipData.newPlainText("Next Crash Report", reportText))
+            cm?.setPrimaryClip(ClipData.newPlainText("Eta Crash Report", reportText))
             Toast.makeText(this, getString(R.string.crash_copied_toast), Toast.LENGTH_SHORT).show()
         }
 

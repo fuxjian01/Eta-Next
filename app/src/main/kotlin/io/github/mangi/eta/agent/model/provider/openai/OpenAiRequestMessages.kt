@@ -21,6 +21,8 @@ internal object OpenAiRequestMessages {
         source: JSONArray,
         compat: OpenAiChatProtocolCompat = DEFAULT_CHAT_COMPAT,
         reasoningReplayField: String? = null,
+        targetSourceType: String = "",
+        targetModel: String = "",
     ): JSONArray {
         val system = collectInstructions(source, SYSTEM_ROLES)
         val copied = JSONArray().also { messages ->
@@ -58,11 +60,19 @@ internal object OpenAiRequestMessages {
                         remove("_eta_vertex_parts")
                         remove("_eta_gemini_run_start")
                         if (optString("role") == "assistant") {
-                            applyReasoningReplay(this, compat, reasoningReplayField)
+                            applyReasoningReplay(
+                                message = this,
+                                compat = compat,
+                                reasoningReplayField = reasoningReplayField,
+                                targetSourceType = targetSourceType,
+                                targetModel = targetModel,
+                            )
                         } else {
                             remove(OpenAiChatEphemeralState.REASONING_FIELD_KEY)
                             remove(OpenAiChatEphemeralState.REASONING_DETAILS_KEY)
                             remove(OpenAiChatEphemeralState.CONTENT_THINKING_CHUNKS_KEY)
+                            remove(OpenAiChatEphemeralState.ORIGIN_SOURCE_KEY)
+                            remove(OpenAiChatEphemeralState.ORIGIN_MODEL_KEY)
                         }
                     },
                 )
@@ -97,6 +107,8 @@ internal object OpenAiRequestMessages {
         message: JSONObject,
         compat: OpenAiChatProtocolCompat,
         reasoningReplayField: String?,
+        targetSourceType: String,
+        targetModel: String,
     ) {
         val streamedField = message.optString(OpenAiChatEphemeralState.REASONING_FIELD_KEY)
             .takeIf(String::isNotBlank)
@@ -104,11 +116,38 @@ internal object OpenAiRequestMessages {
             .takeIf(String::isNotBlank)
         val contentThinkingChunks =
             message.optBoolean(OpenAiChatEphemeralState.CONTENT_THINKING_CHUNKS_KEY)
+        // 读取原始思考要在剥离字段之前完成；message 上的同名字段只用于白名单回放。
+        val reasoning = (message.opt("reasoning_content") as? String).orEmpty()
+        val originSource = message.optString(OpenAiChatEphemeralState.ORIGIN_SOURCE_KEY).trim()
+        val originModel = message.optString(OpenAiChatEphemeralState.ORIGIN_MODEL_KEY).trim()
+        val replayStatePresent = streamedField != null || detailsJson != null || contentThinkingChunks
+        // 目标端点或流式来源已知时按 Eta ProviderReplayOrigin 语义剥离跨源思考；
+        // 两者都未知（例如直接投影白名单消息）时沿用历史字段不动，避免破坏调用方输入。
+        val originKnown = targetSourceType.isNotBlank() || targetModel.isNotBlank() ||
+            originSource.isNotBlank() || originModel.isNotBlank() || replayStatePresent
+        val sameOrigin = originSource.isBlank() || targetSourceType.isBlank() ||
+            originSource.equals(targetSourceType.trim(), ignoreCase = true)
+        val sameModel = originModel.isBlank() || targetModel.isBlank() ||
+            originModel.equals(targetModel.trim(), ignoreCase = true)
         message.remove(OpenAiChatEphemeralState.REASONING_FIELD_KEY)
         message.remove(OpenAiChatEphemeralState.REASONING_DETAILS_KEY)
         message.remove(OpenAiChatEphemeralState.CONTENT_THINKING_CHUNKS_KEY)
+        message.remove(OpenAiChatEphemeralState.ORIGIN_SOURCE_KEY)
+        message.remove(OpenAiChatEphemeralState.ORIGIN_MODEL_KEY)
 
-        val reasoning = (message.opt("reasoning_content") as? String).orEmpty()
+        if (originKnown) {
+            // 原始消息里的思考字段只是上一轮展示内容，不能无条件回放；仅下面按流式观测格式重建。
+            message.remove("reasoning_content")
+            message.remove("reasoning")
+            message.remove("reasoning_details")
+        }
+        if (!sameOrigin || !sameModel) {
+            if (compat.requiresReasoningContentOnAssistantMessages && !message.has("reasoning_content")) {
+                message.put("reasoning_content", "")
+            }
+            return
+        }
+
         val detailsArray = detailsJson
             ?.let { raw -> runCatching { JSONArray(raw) }.getOrNull() }
             ?.takeIf { it.length() > 0 }
@@ -138,13 +177,12 @@ internal object OpenAiRequestMessages {
                 // reasoning_details 是结构化数组，不能用纯文本冒充。
                 val rawField = streamedField
                     ?: reasoningReplayField?.takeIf { it != "reasoning_details" }
-                if (rawField != null && rawField != "reasoning_content") {
+                if (rawField != null) {
                     val field = if (compat.normalizeOpencodeReasoningField && rawField == "reasoning") {
                         "reasoning_content"
                     } else {
                         rawField
                     }
-                    message.remove("reasoning_content")
                     message.put(field, reasoning)
                 }
             }

@@ -51,7 +51,7 @@ class CommanderAutoDispatchTest {
         ))
         AgentModelClient.complete(
             config = modelConfig(),
-            prompt = "看看工作区",
+            prompt = "检查工作区",
             toolExecutor = AgentModelClient.ToolExecutor { call ->
                 executed += call
                 AgentModelClient.ToolResult(

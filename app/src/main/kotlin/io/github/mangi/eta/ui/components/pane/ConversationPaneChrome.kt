@@ -524,6 +524,10 @@ internal fun ConversationPaneBottomDock(
                                     onClick = { setSearchExpanded(false) },
                                     backdrop = activeBackdrop,
                                     size = ConversationPanelMetrics.DockButtonSize,
+                                    // 同设置齿轮：取消键也要把说明与点击合并到同一语义节点。
+                                    modifier = Modifier.semantics(mergeDescendants = true) {
+                                        this.contentDescription = cancelText
+                                    },
                                 ) {
                                     Icon(
                                         imageVector = MiuixIcons.Glass.Close,
@@ -668,7 +672,11 @@ private fun PaneDockCircleButton(
             onClick = { if (enabled) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() } },
             backdrop = backdrop,
             size = ConversationPanelMetrics.DockButtonSize,
-            modifier = Modifier.fillMaxSize(),
+            // GlassIconButton 自身不合并后代语义：显式合并，让齿轮的 contentDescription
+            // 与点击动作落在同一节点（无障碍与测试都按同一节点查找）。
+            modifier = Modifier
+                .fillMaxSize()
+                .semantics(mergeDescendants = true) { this.contentDescription = contentDescription },
         ) {
             Icon(
                 imageVector = icon,

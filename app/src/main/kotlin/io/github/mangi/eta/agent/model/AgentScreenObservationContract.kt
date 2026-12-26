@@ -6,7 +6,7 @@ import org.json.JSONObject
 internal object AgentScreenObservationContract {
     const val DEFAULT_INCLUDE_SCREENSHOT = false
     const val DEFAULT_INCLUDE_UI_TREE = true
-    const val DEFAULT_MAX_NODES = 200
+    const val DEFAULT_MAX_NODES = 60
     const val MIN_MAX_NODES = 1
     const val MAX_MAX_NODES = 120
 
@@ -24,8 +24,8 @@ internal object AgentScreenObservationContract {
     const val MAX_SCREENSHOT_QUALITY = 95
 
     /** 节点树足够丰富时抑制非强制截图的门槛（见 [shouldSuppressScreenshot]）。 */
-    const val SUPPRESS_MIN_NODES = 8
-    const val SUPPRESS_MIN_LABELED_OR_ACTIONABLE = 3
+    const val SUPPRESS_MIN_NODES = 12
+    const val SUPPRESS_MIN_LABELED_OR_ACTIONABLE = 6
 
     /** 放大区域：normalized（0–999 相对整屏）矩形，截图只截该区域并放大回传。 */
     data class ZoomRegion(val x1: Int, val y1: Int, val x2: Int, val y2: Int)

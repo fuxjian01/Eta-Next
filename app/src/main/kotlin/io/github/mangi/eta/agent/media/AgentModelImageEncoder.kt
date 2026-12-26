@@ -21,6 +21,7 @@ import java.io.FileInputStream
 import java.io.FilterInputStream
 import java.io.InputStream
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 internal const val MAX_SCREEN_IMAGE_BYTES = 32 * 1024 * 1024
@@ -519,8 +520,12 @@ internal object AgentModelImageEncoder {
             scale *= sqrt(budget.maxPixels.toDouble() / scaledPixels)
         }
         return TargetSize(
-            width = (width * scale).toInt().coerceIn(1, width),
-            height = (height * scale).toInt().coerceIn(1, height),
+            // 用四舍五入而非截断：1600/2772 这类比例在 double 下会得到
+            // 1599.999…，toInt() 截成 1599 破坏长边合同。
+            width = (width * scale).roundToInt()
+                .coerceIn(1, minOf(width, budget.maxEdgePx.coerceAtLeast(1))),
+            height = (height * scale).roundToInt()
+                .coerceIn(1, minOf(height, budget.maxEdgePx.coerceAtLeast(1))),
         )
     }
 

@@ -138,13 +138,13 @@ class StageResizePolicyTest {
 
     @Test
     fun stageGestureDistinguishesDragTapAndDoubleTapWindow() {
-        // 位移超阈值是拖动（移动舞台），不触发单击/双击。
-        assertTrue(StageGesturePolicy.isDrag(30f, 0f, touchSlopPx = 24f))
+        // 位移超过 2.5 倍 touch slop 才算拖动（移动舞台），不触发单击/双击。
+        assertTrue(StageGesturePolicy.isDrag(70f, 0f, touchSlopPx = 24f))
         assertFalse(StageGesturePolicy.isDrag(10f, 10f, touchSlopPx = 24f))
         // 短按是点按，长按不算单击切大小。
         assertTrue(StageGesturePolicy.isTap(120L))
         assertFalse(StageGesturePolicy.isTap(StageGesturePolicy.TAP_MAX_DURATION_MS + 1))
-        assertEquals(300L, StageGesturePolicy.DOUBLE_TAP_WINDOW_MS)
+        assertEquals(220L, StageGesturePolicy.DOUBLE_TAP_WINDOW_MS)
     }
 
     @Test
@@ -153,7 +153,7 @@ class StageResizePolicyTest {
         // 位移超阈值必为拖动：哪怕很快抬手、紧接着又点一下也不算双击。
         assertEquals(
             StageGesturePolicy.Gesture.DRAG,
-            StageGesturePolicy.classify(80L, 60f, 0f, slop, secondTapWithinWindow = true),
+            StageGesturePolicy.classify(80L, 70f, 0f, slop, secondTapWithinWindow = true),
         )
         // 长按不是点按，双击窗口内有第二击也不静音。
         assertEquals(

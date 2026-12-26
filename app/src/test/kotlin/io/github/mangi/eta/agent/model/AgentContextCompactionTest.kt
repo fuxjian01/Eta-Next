@@ -529,7 +529,8 @@ class AgentContextCompactionTest {
 
         AgentModelClient.complete(
             config = config,
-            prompt = "继续",
+            // 任务型提示词避免命中 Next 闲聊核心工具集裁剪；手动压缩沿用同一全量目录。
+            prompt = "继续修复问题",
             toolExecutor = AgentModelClient.ToolExecutor { error("不应执行工具") },
             history = history(),
             provider = recordingProvider,

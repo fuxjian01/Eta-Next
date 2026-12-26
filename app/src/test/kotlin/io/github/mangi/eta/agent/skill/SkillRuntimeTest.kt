@@ -269,7 +269,7 @@ class SkillRuntimeTest {
         val matrixFile = File(skillsRoot, "next-doctor/references/troubleshooting-matrix.md")
         assertTrue(matrixFile.isFile)
         val originalText = matrixFile.readText()
-        assertTrue(originalText.contains("Flat Purge"))
+        assertTrue(originalText.contains("常见问题速查矩阵"))
 
         // 模拟旧版本参考资料与 user 自定义备注文件共存的场景
         matrixFile.writeText("stale reference content")
@@ -279,7 +279,7 @@ class SkillRuntimeTest {
 
         service.listSkillsForManagement(forceRefresh = true)
 
-        assertTrue(matrixFile.readText().contains("Flat Purge"))
+        assertTrue(matrixFile.readText().contains("常见问题速查矩阵"))
         assertEquals("keep user note", userNote.readText())
     }
 }

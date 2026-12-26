@@ -60,7 +60,7 @@ internal class VerifiedArtifactDownloader(
 
     /**
      * 先试首选镜像，再试官方，最后才尝试其他镜像与兜底，避免慢镜像拖住可用的官方地址；
-     * 两轮都带续传，第二轮给瞬时断网/校验失败一次带进度的重试机会。
+     * 每个地址只尝试一次并带续传，传输中途断开时在同一地址再试一次。
      * 全部失败时返回最后一个地址的真实原因，而不是只给出“下载失败”。
      */
     suspend fun fetch(
@@ -109,14 +109,31 @@ internal class VerifiedArtifactDownloader(
             artifact.preferredUrls.drop(1) + artifact.fallbackUrls).distinct()
         var lastFailure: InstallFailure? = null
         var attempt = 0
-        repeat(MAX_PASSES) {
-            for (url in candidates) {
-                attempt += 1
-                log.line("GET $url")
-                if (part.length() in 1 until artifact.sizeBytes) {
-                    log.line("  resume at ${part.length()} of ${artifact.sizeBytes} bytes")
+        for (url in candidates) {
+            attempt += 1
+            log.line("GET $url")
+            if (part.length() in 1 until artifact.sizeBytes) {
+                log.line("  resume at ${part.length()} of ${artifact.sizeBytes} bytes")
+            }
+            var failure = downloadOnce(artifact, part, url, attempt, onProgress)
+            if (failure == null) {
+                log.line("${artifact.fileName}: ${artifact.sizeBytes} bytes, sha256 verified")
+                return if (promote(artifact, part, target)) {
+                    ArtifactDownloadResult.Verified
+                } else {
+                    ArtifactDownloadResult.Failed(
+                        InstallFailure.Error("cannot activate downloaded ${artifact.fileName}"),
+                    )
                 }
-                var failure = downloadOnce(artifact, part, url, attempt, onProgress)
+            }
+            log.line("  ${failure.failure.logText()}")
+            // 传输中途断开多半是瞬时网络抖动：同一地址再试一次，比直接换到可能更慢的下一个源更快。
+            // 连不上、HTTP 错误或校验不符换源处理，不在同一地址上重复等待。
+            if (failure.interruptedMidTransfer) {
+                delay(retryDelayMillis)
+                log.line("  retrying the same source once")
+                attempt += 1
+                failure = downloadOnce(artifact, part, url, attempt, onProgress)
                 if (failure == null) {
                     log.line("${artifact.fileName}: ${artifact.sizeBytes} bytes, sha256 verified")
                     return if (promote(artifact, part, target)) {
@@ -128,28 +145,9 @@ internal class VerifiedArtifactDownloader(
                     }
                 }
                 log.line("  ${failure.failure.logText()}")
-                // 传输中途断开多半是瞬时网络抖动：同一地址再试一次，比直接换到可能更慢的下一个源更快。
-                // 连不上、HTTP 错误或校验不符换源处理，不在同一地址上重复等待。
-                if (failure.interruptedMidTransfer) {
-                    delay(retryDelayMillis)
-                    log.line("  retrying the same source once")
-                    attempt += 1
-                    failure = downloadOnce(artifact, part, url, attempt, onProgress)
-                    if (failure == null) {
-                        log.line("${artifact.fileName}: ${artifact.sizeBytes} bytes, sha256 verified")
-                        return if (promote(artifact, part, target)) {
-                            ArtifactDownloadResult.Verified
-                        } else {
-                            ArtifactDownloadResult.Failed(
-                                InstallFailure.Error("cannot activate downloaded ${artifact.fileName}"),
-                            )
-                        }
-                    }
-                    log.line("  ${failure.failure.logText()}")
-                }
-                lastFailure = failure.failure
-                coroutineContext.ensureActive()
             }
+            lastFailure = failure.failure
+            coroutineContext.ensureActive()
         }
         // 保留 .part 供下次重试续传；只清理无效的 target 占位。
         if (target.isFile && !verify(artifact, target)) target.delete()
@@ -223,16 +221,28 @@ internal class VerifiedArtifactDownloader(
                     )
                     return@responseUse AttemptFailure(InstallFailure.Http(response.code, url))
                 }
-                val appending = resumeFrom > 0L && response.code == HTTP_PARTIAL_CONTENT &&
-                    contentRangeStart(response.header("Content-Range")) == resumeFrom
-                if (response.code == HTTP_PARTIAL_CONTENT && resumeFrom > 0L && !appending) {
+                val declaredLength = response.body.contentLength()
+                val partial = response.code == HTTP_PARTIAL_CONTENT
+                if (partial && resumeFrom <= 0L) {
+                    // 未请求 Range 却返回 206：这是不完整的响应，不能当成完整制品写入。
+                    part.delete()
+                    return@responseUse AttemptFailure(InstallFailure.Error("unsolicited partial response from $url"))
+                }
+                val appending = partial && resumeFrom > 0L && contentRangeMatches(
+                    response.header("Content-Range"),
+                    resumeFrom,
+                    declaredLength,
+                    artifact.sizeBytes,
+                )
+                if (partial && resumeFrom > 0L && !appending) {
+                    // 无效 Content-Range 的后续不能接在旧 .part 上；丢弃进度，换源从零重下。
+                    part.delete()
                     return@responseUse AttemptFailure(InstallFailure.Error("invalid Content-Range from $url"))
                 }
                 if (resumeFrom > 0L && !appending) {
                     // 服务器忽略 Range 返回全量：从零重写，不能把全量内容接在旧进度后面。
                     resumeFrom = 0L
                 }
-                val declaredLength = response.body.contentLength()
                 if (declaredLength > artifact.sizeBytes - resumeFrom) {
                     return@responseUse AttemptFailure(
                         InstallFailure.SizeMismatch(url, declaredLength, artifact.sizeBytes - resumeFrom),
@@ -354,7 +364,6 @@ internal class VerifiedArtifactDownloader(
         private const val PROGRESS_INTERVAL_NANOS = 250_000_000L
         private const val RETRY_DELAY_MILLIS = 1_500L
         private const val STORAGE_RESERVE_BYTES = 64L * 1024L * 1024L
-        private const val MAX_PASSES = 2
         private const val HTTP_PARTIAL_CONTENT = 206
         private const val HTTP_RANGE_NOT_SATISFIABLE = 416
 
@@ -367,6 +376,30 @@ internal class VerifiedArtifactDownloader(
             if (!value.startsWith("bytes ", ignoreCase = true)) return null
             return value.substring("bytes ".length)
                 .substringBefore('-').trim().toLongOrNull()
+        }
+
+        /** 校验 `Content-Range` 与续传起点、响应长度及完整制品大小一致。 */
+        internal fun contentRangeMatches(
+            header: String?,
+            start: Long,
+            bodyLength: Long,
+            totalLength: Long,
+        ): Boolean {
+            val value = header?.trim() ?: return false
+            if (!value.startsWith("bytes ", ignoreCase = true)) return false
+            val rangeAndTotal = value.substring("bytes ".length).trim()
+            val rangePart = rangeAndTotal.substringBefore('/').trim()
+            val totalPart = rangeAndTotal.substringAfter('/', missingDelimiterValue = "").trim()
+            if (totalPart != "*") {
+                val total = totalPart.toLongOrNull() ?: return false
+                if (total != totalLength) return false
+            }
+            val rangeStart = rangePart.substringBefore('-').trim().toLongOrNull() ?: return false
+            val rangeEnd = rangePart.substringAfter('-', missingDelimiterValue = "").trim().toLongOrNull()
+                ?: return false
+            if (rangeStart != start || rangeEnd < rangeStart) return false
+            if (bodyLength >= 0L && rangeEnd != start + bodyLength - 1L) return false
+            return true
         }
 
         fun defaultHttpClient(context: Context? = null): OkHttpClient =

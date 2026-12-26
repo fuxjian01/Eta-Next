@@ -127,6 +127,10 @@ class GrokResponsesRequestTest {
             if (purpose == ProviderRequestPurpose.COMPACTION) {
                 assertTrue(purpose.name, body.getJSONArray("tools").length() > 1)
                 assertEquals(purpose.name, "none", body.getString("tool_choice"))
+            } else if (purpose == ProviderRequestPurpose.PLANNER) {
+                // 双阶段编排规划态保留工具面（Next ProviderRequestPurpose.allowsTools）。
+                assertTrue(purpose.name, body.getJSONArray("tools").length() > 1)
+                assertEquals(purpose.name, "auto", body.getString("tool_choice"))
             } else {
                 assertFalse(purpose.name, body.has("tools"))
                 assertFalse(purpose.name, body.has("tool_choice"))
@@ -227,8 +231,13 @@ class GrokResponsesRequestTest {
             val after = request(mode)
             assertEquals(before.getValue(mode), after.toString())
             for ((source, tool) in catalog.objects().zip(after.objects())) {
-                assertEquals(source.getJSONObject("function").getJSONObject("parameters").toString(),
-                    tool.getJSONObject("parameters").toString())
+                // Responses 发送边界对所有连接统一归一化根级简写联合，源目录本身保持原样。
+                assertEquals(
+                    OpenAiToolSchema.normalize(
+                        source.getJSONObject("function").getJSONObject("parameters"),
+                    ).toString(),
+                    tool.getJSONObject("parameters").toString(),
+                )
             }
         }
         val fetch = catalog.objects().map { it.getJSONObject("function") }

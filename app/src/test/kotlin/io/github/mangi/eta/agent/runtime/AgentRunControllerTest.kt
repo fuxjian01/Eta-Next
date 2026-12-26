@@ -50,8 +50,8 @@ class AgentRunControllerTest {
         assertTrue(controller.steer("second"))
 
         assertEquals(0, cancellations.get())
-        assertEquals("first", controller.pollSteeringMessage())
-        assertEquals("second", controller.pollSteeringMessage())
+        assertEquals("first", controller.pollSteeringMessage()?.text)
+        assertEquals("second", controller.pollSteeringMessage()?.text)
         assertNull(controller.pollSteeringMessage())
     }
 
@@ -62,12 +62,12 @@ class AgentRunControllerTest {
         controller.steer("第二条")
         controller.steer("第三条")
 
-        assertEquals(listOf("第一条", "第二条", "第三条"), controller.drainSteeringMessages())
+        assertEquals(listOf("第一条", "第二条", "第三条"), controller.drainSteeringMessages().map { it.text })
         assertFalse(controller.hasPendingSteering)
-        assertEquals(emptyList<String>(), controller.drainSteeringMessages())
+        assertEquals(emptyList<String>(), controller.drainSteeringMessages().map { it.text })
         // drain 后仍可继续接收新插话（未封口）。
         assertTrue(controller.steer("第四条"))
-        assertEquals(listOf("第四条"), controller.drainSteeringOrSeal())
+        assertEquals(listOf("第四条"), controller.drainSteeringOrSeal().map { it.text })
     }
 
     @Test
@@ -160,7 +160,7 @@ class AgentRunControllerTest {
             assertTrue(entered.await(1, TimeUnit.SECONDS))
             assertTrue(controller.steer("补充条件"))
             assertFalse(finished.await(100, TimeUnit.MILLISECONDS))
-            assertEquals("补充条件", controller.pollSteeringMessage())
+            assertEquals("补充条件", controller.pollSteeringMessage()?.text)
             controller.resume()
             assertTrue(finished.await(1, TimeUnit.SECONDS))
         } finally {

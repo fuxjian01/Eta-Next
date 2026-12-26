@@ -115,6 +115,13 @@ internal class SpeechPlaybackController(
                     play(fresh, queue = true, null, null)
                 }
             }
+            // 跟播中允许新的 AI 回复续播，但用户新消息/切换会话仍要立即打断；
+            // 判断时把新回复从 id 序列里排除，避免把正常续播当成打断。
+            val answerIds = answers.map { it.messageId }.toHashSet()
+            val messageIdsForInterrupt = messageIds.filter { it !in answerIds || it in queueBaselineIds }
+            if (speechQueueInterrupted(queueBaselineIds, messageIdsForInterrupt)) {
+                stop()
+            }
             return
         }
         if (mutableState.value.queueActive && speechQueueInterrupted(queueBaselineIds, messageIds)) {

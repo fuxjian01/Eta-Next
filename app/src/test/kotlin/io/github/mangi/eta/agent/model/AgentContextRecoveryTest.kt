@@ -204,7 +204,8 @@ class AgentContextRecoveryTest {
             var requests = 0
             val session = AgentContextSession(config, messages, 1, "operation", provider { _, _ ->
                 requests++
-                throw AgentModelFailure(code, true, "fixture")
+                // 生产端 CONTEXT_OVERFLOW 由 413/错误体分类为不可重试；夹具必须保持同一语义。
+                throw AgentModelFailure(code, false, "fixture")
             }, AgentRunController(), { emptySet() }, {}, { fail("失败摘要不能提交") })
             val failure = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
             assertEquals(code, failure.code)

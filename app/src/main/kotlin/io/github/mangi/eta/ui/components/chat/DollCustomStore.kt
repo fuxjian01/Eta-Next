@@ -372,10 +372,10 @@ internal object DollCustomStore {
             "| animations/${stateKey(state)}.mp4 | $label |"
         }
         return """
-        # Next 形象包制作教程
+        # Eta 形象包制作教程
 
-        这是「${name.ifBlank { "Next" }}」的形象包。把里面的图片/动画换成你自己的，
-        重新打包成 zip，再到 Next「设置 → 外观与主题 → 更换形象 → 导入形象包」导入即可。
+        这是「${name.ifBlank { "Eta" }}」的形象包。把里面的图片/动画换成你自己的，
+        重新打包成 zip，再到 Eta「设置 → 外观与主题 → 更换形象 → 导入形象包」导入即可。
 
         ## 包里有什么
 
@@ -414,7 +414,7 @@ internal object DollCustomStore {
 
         1. 保持上面的文件名与 animations 文件夹结构不变，不要多套一层文件夹。
         2. manifest.json 里 name 改成你想要的名字（最多 12 字）。
-        3. 全选文件压成 zip（不要用 rar/7z），在 Next 里导入这个 zip。
+        3. 全选文件压成 zip（不要用 rar/7z），在 Eta 里导入这个 zip。
         4. 导入会先全量校验，坏包不会动现有形象；想留备份先导出一份旧包。
         """.trimIndent() + "\n"
     }
@@ -466,11 +466,11 @@ internal object DollPackCodec {
             while (true) {
                 val entry = zip.nextEntry ?: break
                 entryCount += 1
-                if (entryCount > DollCustomStore.MAX_PACK_ENTRIES) throw DollPackException("这不是 Next 形象包（文件太多）")
+                if (entryCount > DollCustomStore.MAX_PACK_ENTRIES) throw DollPackException("这不是 Eta 形象包（文件太多）")
                 val entryName = entry.name.replace('\\', '/')
                 if (entry.isDirectory) {
                     if (entryName != "animations/") {
-                        throw DollPackException("这不是 Next 形象包（多了不认识的文件夹）")
+                        throw DollPackException("这不是 Eta 形象包（多了不认识的文件夹）")
                     }
                     continue
                 }
@@ -493,7 +493,7 @@ internal object DollPackCodec {
                     animationEntry.matches(entryName) -> {
                         val key = animationEntry.matchEntire(entryName)!!.groupValues[1]
                         if (DollCustomStore.stateFromKey(key) == null) {
-                            throw DollPackException("这不是 Next 形象包（有不认识的动画）")
+                            throw DollPackException("这不是 Eta 形象包（有不认识的动画）")
                         }
                         Triple(
                             File(animations, "$key.mp4"),
@@ -501,7 +501,7 @@ internal object DollPackCodec {
                             "形象包里有动画太大了（超过 24MB）",
                         )
                     }
-                    else -> throw DollPackException("这不是 Next 形象包（多了不认识的文件）")
+                    else -> throw DollPackException("这不是 Eta 形象包（多了不认识的文件）")
                 }
                 target.outputStream().use { sink ->
                     val buffer = ByteArray(64 * 1024)
@@ -523,7 +523,7 @@ internal object DollPackCodec {
         }
         val manifestFile = File(staging, "manifest.json")
         if (!manifestFile.isFile) {
-            throw DollPackException("这不是 Next 形象包（缺说明文件），请导入导出的形象包 zip")
+            throw DollPackException("这不是 Eta 形象包（缺说明文件），请导入导出的形象包 zip")
         }
         val name = parseManifest(manifestFile.readText(Charsets.UTF_8))
         // 文件头校验：扩展名与内容对不上也算坏包。
@@ -551,11 +551,11 @@ internal object DollPackCodec {
     fun parseManifest(json: String): String {
         val format = jsonStringField(json, "format")
         if (format != DollCustomStore.PACK_FORMAT) {
-            throw DollPackException("这不是 Next 形象包，请导入导出的形象包 zip")
+            throw DollPackException("这不是 Eta 形象包，请导入导出的形象包 zip")
         }
         val version = Regex(""""version"\s*:\s*(\d+)""").find(json)?.groupValues?.get(1)?.toIntOrNull()
         if (version == null || version > DollCustomStore.PACK_VERSION) {
-            throw DollPackException("这个形象包版本太新，先升级 Next 再导入")
+            throw DollPackException("这个形象包版本太新，先升级 Eta 再导入")
         }
         return (jsonStringField(json, "name") ?: "").trim().take(12)
     }

@@ -77,7 +77,7 @@ internal fun AllInSettingsScreen(
             ) {
                 SwitchPreference(
                     title = "All-in 网关",
-                    summary = "随 Next 自启",
+                    summary = "随 Eta 自启",
                     startAction = { CouiIconTile(Icons.Rounded.Hub) },
                     checked = enabled,
                     onCheckedChange = { value ->

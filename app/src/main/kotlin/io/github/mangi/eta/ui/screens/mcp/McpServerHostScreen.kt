@@ -175,7 +175,7 @@ internal fun McpServerHostScreen(
     val primaryUrl = urls.first()
     val copied = stringResource(R.string.mcp_host_copied)
     fun copyToClipboard(text: String, sensitive: Boolean) {
-        val clip = ClipData.newPlainText("Next MCP", text)
+        val clip = ClipData.newPlainText("Eta MCP", text)
         if (sensitive) {
             clip.description.extras = PersistableBundle().apply { putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true) }
         }

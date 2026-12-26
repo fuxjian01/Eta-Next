@@ -28,7 +28,7 @@
     <string name="overlay_completion_dwell_immediate">立即消失</string>
     <string name="overlay_live_update_title">改用状态栏流体云显示进度</string>
     <string name="overlay_live_update_summary">进度显示在流体云，不显示胶囊</string>
-    <string name="overlay_return_when_done_title">完成后回到 Next</string>
+    <string name="overlay_return_when_done_title">完成后回到 Eta</string>
     <string name="overlay_return_when_done_summary">任务结束后打开对应对话并发出完成通知</string>
     <string name="overlay_dock_group">停靠位置</string>
     <string name="overlay_dock_title">停靠位置</string>

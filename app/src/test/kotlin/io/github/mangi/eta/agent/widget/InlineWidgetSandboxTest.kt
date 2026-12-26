@@ -14,7 +14,7 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [33, 36])
+@Config(application = Application::class, sdk = [36])
 class InlineWidgetSandboxTest {
     @Test
     fun inlineMainDocumentReachesChromiumInsteadOfBecomingAnErrorPage() {

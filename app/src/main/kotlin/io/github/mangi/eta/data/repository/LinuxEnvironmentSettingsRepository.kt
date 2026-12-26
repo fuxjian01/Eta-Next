@@ -43,11 +43,12 @@ internal object LinuxEnvironmentSettingsRepository {
         rootAvailable = TerminalRuntime.rootAvailable,
     )
 
-    // 2.0.6：构建默认走 root chroot（快一倍）；PRoot 保留日常终端，用户手动选择优先于默认。
+    // 已有环境优先：已装 legacy/PRoot 根文件系统时保持原后端，拿到 Root 权限也不擅自切换，
+    // 否则新授予的 root 会让现成 PRoot 环境失效。只有首次安装才按 root 可用性选 CHROOT。
     internal fun resolveBackend(legacyReady: Boolean, prootReady: Boolean, rootAvailable: Boolean): LinuxExecutionBackend = when {
-        rootAvailable -> LinuxExecutionBackend.CHROOT
         legacyReady -> LinuxExecutionBackend.CHROOT
         prootReady -> LinuxExecutionBackend.PROOT
+        rootAvailable -> LinuxExecutionBackend.CHROOT
         else -> LinuxExecutionBackend.PROOT
     }
 

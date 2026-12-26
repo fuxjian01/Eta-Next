@@ -28,7 +28,7 @@
     <string name="overlay_completion_dwell_immediate">Immediate</string>
     <string name="overlay_live_update_title">Use status-bar Live Update instead of capsule</string>
     <string name="overlay_live_update_summary">Off (default): show the floating capsule while a task runs. On: show background progress in the status-bar Live Update / fluid cloud instead</string>
-    <string name="overlay_return_when_done_title">Return to Next when done</string>
+    <string name="overlay_return_when_done_title">Return to Eta when done</string>
     <string name="overlay_return_when_done_summary">Open the conversation and post a completion notification when a task ends</string>
     <string name="overlay_dock_group">Dock position</string>
     <string name="overlay_dock_title">Dock position</string>

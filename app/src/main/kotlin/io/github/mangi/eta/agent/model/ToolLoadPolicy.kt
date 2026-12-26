@@ -21,6 +21,10 @@ internal object ToolLoadPolicy {
         "memory_get",
         "memory_write",
         "ask_user_question",
+        // Eta：GitHub 技能发现/安装工具不按提示词关键词门控，闲聊也要始终可见。
+        "skills_list_curated",
+        "skills_inspect_github",
+        "skills_install_from_github",
         // 开放式 UI 原版常驻可用：闲聊物理/几何问题也能直接插卡，不必先 load_tools。
         "show_widget",
         // 2.2.0：GUI 基础工具常驻核心集，按需加载判定漏判时也不缺失。

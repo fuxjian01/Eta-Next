@@ -1,16 +1,16 @@
 package io.github.mangi.eta.data.update
 
 /**
- * Next 更新与支持入口配置。
+ * Eta 更新与支持入口配置。
  *
- * Next 默认不绑定任何外部仓库、网盘或反馈渠道：所有链接保持空值，
- * 更新检查在未配置时直接返回明确的“未配置更新渠道”，不会访问外部地址。
+ * Eta 的更新源固定为本仓库的 GitHub Releases；国内镜像与网盘渠道按需另配，
+ * 未配置时更新检查直接回落 GitHub Release / 302 探测，不访问其他外部地址。
  */
 internal object NextLinks {
-    const val REPO_URL = ""
-    const val ISSUES_URL = ""
-    const val LATEST_RELEASE_API_URL = ""
-    const val LATEST_RELEASE_WEB_URL = ""
+    const val REPO_URL = "https://github.com/Mangi-11/Eta"
+    const val ISSUES_URL = "https://github.com/Mangi-11/Eta/issues"
+    const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/Mangi-11/Eta/releases/latest"
+    const val LATEST_RELEASE_WEB_URL = "https://github.com/Mangi-11/Eta/releases/latest"
 
     const val FEEDBACK_FORM_URL = ""
 
@@ -24,7 +24,7 @@ internal object NextLinks {
     const val DEFAULT_BAIDU_URL = ""
     const val DEFAULT_BAIDU_PASSCODE = ""
 
-    const val CHANGELOG_WEB_URL = ""
+    const val CHANGELOG_WEB_URL = "https://github.com/Mangi-11/Eta/blob/main/CHANGELOG.md"
     const val KNOWN_ISSUES_RAW_URL = ""
 
     /** 无缓存实时反代优先，末位直连兜底；未配置时为空列表。 */

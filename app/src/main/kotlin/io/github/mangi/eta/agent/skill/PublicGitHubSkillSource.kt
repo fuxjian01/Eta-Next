@@ -423,7 +423,10 @@ internal class PublicGitHubSkillSource(
         var resolvedCommitSha = repository.ref?.takeIf(COMMIT_SHA_PATTERN::matches)
         return try {
             val ref = resolvedRef ?: resolveDefaultBranch(repository).also { resolvedRef = it }
-            val commit = resolveCommit(repository, ref).also { resolvedCommitSha = it.sha }
+            val commit = resolveCommit(repository, ref).also {
+                verifyPinnedCommit(repository = repository, resolvedSha = it.sha)
+                resolvedCommitSha = it.sha
+            }
             val skillRoots = resolveTreeSkillRoots(repository, commit.treeSha)
             val prefix = repository.path?.takeUnless { it == "." }?.trimEnd('/')
             GitHubSkillInspection(
@@ -486,7 +489,14 @@ internal class PublicGitHubSkillSource(
     private fun resolveDownloadTarget(repository: GitHubSkillRepository): ResolvedGitRef {
         val requestedRef = repository.ref
         if (requestedRef != null && COMMIT_SHA_PATTERN.matches(requestedRef)) {
-            return ResolvedGitRef(ref = requestedRef, commitSha = requestedRef)
+            return try {
+                val resolvedSha = resolveCommit(repository, requestedRef).sha
+                verifyPinnedCommit(repository = repository, resolvedSha = resolvedSha)
+                ResolvedGitRef(ref = requestedRef, commitSha = resolvedSha)
+            } catch (failure: GitHubSkillSourceException) {
+                if (failure.code != "GITHUB_RATE_LIMITED") throw failure
+                resolveRefViaGitHttp(repository)
+            }
         }
         return try {
             val ref = requestedRef ?: resolveDefaultBranch(repository)
@@ -495,6 +505,17 @@ internal class PublicGitHubSkillSource(
         } catch (failure: GitHubSkillSourceException) {
             if (failure.code != "GITHUB_RATE_LIMITED") throw failure
             resolveRefViaGitHttp(repository)
+        }
+    }
+
+    private fun verifyPinnedCommit(repository: GitHubSkillRepository, resolvedSha: String) {
+        val requestedRef = repository.ref ?: return
+        if (!COMMIT_SHA_PATTERN.matches(requestedRef)) return
+        if (!resolvedSha.equals(requestedRef, ignoreCase = true)) {
+            throw GitHubSkillSourceException(
+                "GITHUB_COMMIT_MISMATCH",
+                "GitHub 返回的 commit 与已固定的 SHA 不一致",
+            )
         }
     }
 

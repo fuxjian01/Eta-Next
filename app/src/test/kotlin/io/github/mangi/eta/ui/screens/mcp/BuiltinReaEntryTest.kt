@@ -65,12 +65,17 @@ class BuiltinReaEntryTest {
     @Test
     fun enteringTheSetupRowDoesNotProbeOrReadEnvironmentSettings() {
         val source = sourceFile("BuiltinReaEntry.kt").readText()
-        assertFalse(source.contains("LaunchedEffect"))
+        // 进入页面（组合）只读已有状态；探针只挂在展开回调上，折叠时立即返回。
+        assertFalse(source.contains("LaunchedEffect(Unit)"))
+        val lazyProbe = source.indexOf("LaunchedEffect(expanded)")
+        assertTrue(lazyProbe > 0)
+        assertTrue(source.substring(lazyProbe, lazyProbe + 120).contains("if (!expanded) return@LaunchedEffect"))
         val action = source.substring(source.indexOf("fun prepare("), source.indexOf("MapleCrossfade(state = preparation != null)"))
         assertTrue(action.contains("store.refreshNow(required)"))
         assertTrue(action.contains("LinuxEnvironmentSettingsRepository.selectedFlow"))
-        assertEquals(1, Regex("store\\.refreshNow").findAll(source).count())
-        assertEquals(1, Regex("LinuxEnvironmentSettingsRepository\\.selectedFlow").findAll(source).count())
+        // prepare() + 展开时刷新各一次。
+        assertEquals(2, Regex("store\\.refreshNow").findAll(source).count())
+        assertEquals(2, Regex("LinuxEnvironmentSettingsRepository\\.selectedFlow").findAll(source).count())
     }
 
     private fun sourceFile(name: String): File = listOf(

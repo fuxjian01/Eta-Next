@@ -113,12 +113,12 @@
     <string name="next_dependencies_reason_io">安裝檔案無法讀寫</string>
     <string name="next_dependencies_reason_network">無法連線 %1$s：%2$s</string>
     <string name="next_dependencies_reason_not_ready">%1$s 未通過安裝就緒檢查</string>
-    <string name="next_dependencies_reason_proot_missing">目前安裝的 Next 缺少 PRoot 執行檔案</string>
+    <string name="next_dependencies_reason_proot_missing">目前安裝的 Eta 缺少 PRoot 執行檔案</string>
     <string name="next_dependencies_reason_proot_start">PRoot 無法啟動新環境</string>
     <string name="next_dependencies_reason_requires_failed">%1$s 安裝失敗，這個元件未安裝。請先重試 %1$s</string>
     <string name="next_dependencies_reason_size">下載大小不符：收到 %1$s，應為 %2$s</string>
     <string name="next_dependencies_reason_stage_failed">%1$s失敗</string>
-    <string name="next_dependencies_reason_staging">未完成的安裝無法清理，重新啟動 Next 後重試</string>
+    <string name="next_dependencies_reason_staging">未完成的安裝無法清理，重新啟動 Eta 後重試</string>
     <string name="next_dependencies_reason_start">安裝程序無法啟動</string>
     <string name="next_dependencies_reason_stopped">安裝已停止</string>
     <string name="next_dependencies_reason_timeout">指令未在 %1$d 秒內完成</string>

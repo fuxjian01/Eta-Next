@@ -116,7 +116,8 @@ class AgentRuntimeRunExecutorCompactionTest {
 
             val chatRequest = AgentRuntimeWire.RunRequest(
                 runId = "run-chat",
-                prompt = "继续",
+                // 任务型提示词保持全量工具目录，验证手动压缩与聊天发送完全一致的前缀。
+                prompt = "继续修复问题",
                 config = config,
                 images = emptyList(),
                 history = history,

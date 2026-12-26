@@ -167,11 +167,11 @@ class GeminiProviderConfigurationTest {
         ProviderRepository.ensureBuiltInsMerged()
         val providers = ProviderRepository.allProviders()
         assertEquals(source, providers.first())
-        assertTrue(providers.last() is GeminiProviderSetting)
-        assertEquals(BuiltinProviders.GEMINI_ID, providers.last().id)
+        // Eta 在 Gemini 之后追加了内置 Muse（Meta）连接，Gemini 不再固定是最后一个。
+        val gemini = providers.first { it.id == BuiltinProviders.GEMINI_ID }
+        assertTrue(gemini is GeminiProviderSetting)
         assertEquals(source.id, SettingsDataStore.settings().selectedProviderId)
         assertEquals(source.models.single().id, SettingsDataStore.settings().selectedModelId)
-        val gemini = providers.last()
         assertEquals(5, gemini.models.size)
         assertTrue(gemini.models.any { it.modelId == "gemini-helium" })
         assertTrue(gemini.models.any { it.modelId == "gemini-4-neon" })
@@ -278,7 +278,8 @@ class GeminiProviderConfigurationTest {
         EtaBackupRepository.export(context, output)
         val raw = output.toString(Charsets.UTF_8.name())
         val document = Json.decodeFromString<EtaBackupDocument>(raw)
-        assertEquals(4, document.schemaVersion)
+        // Eta 备份新增设置/MCP/技能范围后 schemaVersion 升到 5。
+        assertEquals(EtaBackupDocument.SCHEMA_VERSION, document.schemaVersion)
         assertTrue(document.schemaVersion > 3)
         assertEquals(ProviderTypes.GEMINI, document.providers.single { it.provider.id == source.id }.provider.type)
         ProviderRepository.deleteProvider(source.id)

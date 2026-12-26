@@ -418,8 +418,8 @@ internal fun QuarkDriveScreen(onBack: () -> Unit, modifier: Modifier = Modifier)
                             Text(
                                 text = when {
                                     loginExpired -> "点重新登录，登录态只加密存在本机"
-                                    loggedIn -> capacityText.ifBlank { "已登录，文件直接在 Next 里管理" }
-                                    else -> "手动登录一次，之后文件直接在 Next 里显示"
+                                    loggedIn -> capacityText.ifBlank { "已登录，文件直接在 Eta 里管理" }
+                                    else -> "手动登录一次，之后文件直接在 Eta 里显示"
                                 },
                                 style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.sp),
                                 color = palette.textSecondary,

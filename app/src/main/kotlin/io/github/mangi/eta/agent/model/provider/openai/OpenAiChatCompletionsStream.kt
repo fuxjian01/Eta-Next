@@ -189,12 +189,10 @@ internal object OpenAiChatCompletionsStream {
         return JSONObject()
             .put("role", "assistant")
             .put("content", content.toString())
+            // 空白思考只过滤流式事件与展示，消息字段保持稳定（空白归一化为 ""），与 Next 协议一致。
+            .put("reasoning_content", reasoningContent.toString().takeIf { it.isNotBlank() }.orEmpty())
             .put("finish_reason", rawReason)
             .also { message ->
-                // 空白思考块不下发：避免把纯空白的 reasoning 当成有效思考回放或展示。
-                if (reasoningContent.isNotBlank()) {
-                    message.put("reasoning_content", reasoningContent.toString())
-                }
                 usage?.let { message.put("usage", it.toJson()) }
                 if (orderedCalls.isNotEmpty()) {
                     message.put(
@@ -508,12 +506,14 @@ internal object OpenAiChatCompletionsStream {
 
 /**
  * Chat Completions 同轮思考回放状态（Eta ProviderReplayState.OpenAiChatReasoning 的 Next 适配）。
- * 只记录同源流式观测到的线协议格式，请求投影时按原字段回放并清除这些内部键。
+ * 只记录同轮流式观测到的线协议格式与来源，请求投影时按原字段回放并清除这些内部键。
  */
 internal object OpenAiChatEphemeralState {
     const val REASONING_FIELD_KEY = "_eta_chat_reasoning_field"
     const val REASONING_DETAILS_KEY = "_eta_chat_reasoning_details"
     const val CONTENT_THINKING_CHUNKS_KEY = "_eta_chat_content_thinking_chunks"
+    const val ORIGIN_SOURCE_KEY = "_eta_chat_origin_source"
+    const val ORIGIN_MODEL_KEY = "_eta_chat_origin_model"
 
     fun attach(
         message: JSONObject,
@@ -524,5 +524,30 @@ internal object OpenAiChatEphemeralState {
         reasoningField?.let { message.put(REASONING_FIELD_KEY, it) }
         reasoningDetailsJson?.let { message.put(REASONING_DETAILS_KEY, it) }
         if (contentThinkingChunks) message.put(CONTENT_THINKING_CHUNKS_KEY, true)
+    }
+
+    fun hasReplayState(message: JSONObject): Boolean =
+        message.has(REASONING_FIELD_KEY) ||
+            message.has(REASONING_DETAILS_KEY) ||
+            message.has(CONTENT_THINKING_CHUNKS_KEY)
+
+    /** 记录流式思考的原始终点，供请求投影剥离跨服务商/跨模型回放（对应 Eta ProviderReplayOrigin）。 */
+    fun attachOrigin(message: JSONObject, sourceType: String, model: String) {
+        if (sourceType.isBlank() && model.isBlank()) return
+        message.put(ORIGIN_SOURCE_KEY, sourceType)
+        message.put(ORIGIN_MODEL_KEY, model)
+    }
+
+    /** 同轮历史消息需要保留回放状态与来源，下一轮请求才能按原协议重建思考。 */
+    fun copyAssistantState(source: JSONObject, target: JSONObject) {
+        source.optString(REASONING_FIELD_KEY).takeIf(String::isNotBlank)
+            ?.let { target.put(REASONING_FIELD_KEY, it) }
+        source.optString(REASONING_DETAILS_KEY).takeIf(String::isNotBlank)
+            ?.let { target.put(REASONING_DETAILS_KEY, it) }
+        if (source.optBoolean(CONTENT_THINKING_CHUNKS_KEY)) target.put(CONTENT_THINKING_CHUNKS_KEY, true)
+        source.optString(ORIGIN_SOURCE_KEY).takeIf(String::isNotBlank)
+            ?.let { target.put(ORIGIN_SOURCE_KEY, it) }
+        source.optString(ORIGIN_MODEL_KEY).takeIf(String::isNotBlank)
+            ?.let { target.put(ORIGIN_MODEL_KEY, it) }
     }
 }

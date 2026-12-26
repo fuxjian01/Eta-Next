@@ -26,7 +26,7 @@ class ConnectorTemplatesTest {
     @Test
     fun allBuiltinConnectorsPassValidatorAndDeclareAuth() {
         val validator = PluginValidator(staticJsEngine)
-        assertEquals(4, BuiltinConnectors.all.size)
+        assertEquals(31, BuiltinConnectors.all.size)
 
         BuiltinConnectors.all.forEach { template ->
             val dir = tempFolder.newFolder(template.id)
@@ -40,9 +40,13 @@ class ConnectorTemplatesTest {
             val manifest = result.manifest!!
             assertEquals("connector", manifest.category)
             assertTrue(manifest.builtin)
-            assertTrue(PluginPermission.AUTH in manifest.permissions)
             assertTrue(PluginPermission.TOOLS_REGISTER in manifest.permissions)
-            assertEquals(template.authType, manifest.auth?.type)
+            if (template.authType == PluginAuthType.NONE) {
+                assertEquals(null, manifest.auth)
+            } else {
+                assertTrue(PluginPermission.AUTH in manifest.permissions)
+                assertEquals(template.authType, manifest.auth?.type)
+            }
             if (template.id == "com.eta.connector.xiaohongshu") {
                 assertEquals("1.1.0", manifest.version)
                 assertTrue(manifest.auth?.desktopMode == true)

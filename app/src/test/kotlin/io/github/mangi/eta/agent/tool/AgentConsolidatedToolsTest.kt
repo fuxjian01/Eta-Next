@@ -327,7 +327,7 @@ class AgentConsolidatedToolsTest {
         )
         val names = full.toolNames()
         // Eta HEAD 的 app_functions + Next 新增工具（tasklist/deliverable/quark/cloud_link/question/plugin/app_knowledge 等）并集。
-        assertEquals(62, names.size)
+        assertEquals(71, names.size)
         assertTrue(
             setOf(
                 "app_functions",
@@ -337,6 +337,9 @@ class AgentConsolidatedToolsTest {
                 "read_personal_item", "summarize_bills",
                 "image_search", "update_task_list", "ask_user_question",
                 "plugin_list", "plugin_validate", "plugin_stage_install",
+                "quark_drive", "cloud_link", "create_deliverable",
+                "skills_generate", "skills_delete",
+                "app_knowledge", "app_direct", "app_knowledge_record",
             ).all { it in names },
         )
         assertTrue(AgentConsolidatedTools.legacyToolNames.none { it in names })

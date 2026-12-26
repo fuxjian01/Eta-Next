@@ -315,7 +315,7 @@ internal fun SelfHelpDoctorScreen(
                             onClick = {
                                 val text = CrashReportStore.buildDiagnosticBundleText(context)
                                 val cm = context.getSystemService(ClipboardManager::class.java)
-                                cm?.setPrimaryClip(ClipData.newPlainText("Next Diagnostic", text))
+                                cm?.setPrimaryClip(ClipData.newPlainText("Eta Diagnostic", text))
                                 Toast.makeText(
                                     context,
                                     context.getString(R.string.crash_copied_toast),

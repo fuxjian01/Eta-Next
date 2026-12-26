@@ -676,7 +676,8 @@ internal class AgentTraceFormatter {
         val code = json?.optString("code")?.takeIf { it.isNotBlank() }
         // 工具行摘要同样过滤不透明代号（如 li0），不让代号上界面。
         val reason = json?.optString("message")
-            ?.let { readableErrorMessage(it, "执行异常，请重试") }
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?.let { readableErrorMessage(it, "") }
             ?.let(::sanitizeSummaryValue)
             ?.takeIf { it.isNotBlank() }
         return buildList {

@@ -113,7 +113,10 @@ class AgentWebToolsTest {
         AgentWebTools(WebHttpTransport(client)).use { tools ->
             val result = call(tools, "web_search", JSONObject().put("query", "example"))
             assertFalse(result.getBoolean("ok"))
-            assertEquals("SEARCH_CHALLENGE", result.getString("code"))
+            // 多源兜底：每个搜索源都返回 202 挑战后聚合为 ALL_SOURCES_FAILED，
+            // 仍必须把“人工验证”原因带给模型，不能伪装成空搜索。
+            assertEquals("SEARCH_ALL_SOURCES_FAILED", result.getString("code"))
+            assertTrue(result.getString("message").contains("人工验证"))
         }
     }
 

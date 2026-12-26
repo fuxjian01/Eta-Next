@@ -304,6 +304,26 @@ class AgentLocalToolsPermissionTest {
     }
 
     @Test
+    fun forcedVirtualDisplayGuardStopsMainScreenMutationBeforeArguments() {
+        val tools = tools(forceVirtualDisplayLaunch = { true })
+        try {
+            // 死命令优先：主屏变更一律先拦，模型应先在虚拟屏 launch_app 再操作。
+            val result = JSONObject(
+                tools.execute(
+                    AgentModelClient.ToolCall(
+                        id = "guard",
+                        name = "tap",
+                        argumentsJson = "{\"x\":100,\"y\":200,\"coordinate_space\":\"screen\"}",
+                    ),
+                ).content,
+            )
+            assertEquals("VIRTUAL_DISPLAY_REQUIRED", result.getString("code"))
+        } finally {
+            tools.close()
+        }
+    }
+
+    @Test
     fun missingAndNonTextInputDoNotChangeClipboardOrReachDeviceActions() {
         val context = RuntimeEnvironment.getApplication() as Context
         val clipboard = context.getSystemService(ClipboardManager::class.java)
@@ -475,6 +495,7 @@ class AgentLocalToolsPermissionTest {
             ToolExecutionDecision.Allow
         },
         guiControl: GuiControlCoordinator.RunControl? = null,
+        forceVirtualDisplayLaunch: () -> Boolean = { false },
     ): AgentLocalTools =
         AgentLocalTools(
             context = RuntimeEnvironment.getApplication() as Context,
@@ -489,6 +510,7 @@ class AgentLocalToolsPermissionTest {
             screenObservationProvider = screenObservationProvider,
             beforeToolExecution = beforeToolExecution,
             guiControl = guiControl,
+            forceVirtualDisplayLaunch = forceVirtualDisplayLaunch,
         )
 
     private fun observation(

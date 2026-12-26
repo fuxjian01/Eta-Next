@@ -87,7 +87,7 @@ internal enum class UserBubbleStyle(
     QQ_BLUE(
         id = "qq_blue",
         label = "QQ 蓝",
-        lightBackground = Color(0xFF0099FF),
+        lightBackground = Color(0xFF0098FA),
         lightForeground = Color(0xFFFFFFFF),
         darkBackground = Color(0xFF0088E6),
         darkForeground = Color(0xFFFFFFFF),

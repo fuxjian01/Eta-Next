@@ -206,8 +206,8 @@ internal object AgentConversationStore {
                             }
                         }
                         phase = "write_selection"
+                        // null = 用户主动新建空白草稿：清空选区记录，不回落到最近会话（v4.0.2 契约）。
                         val selected = selectedConversationId?.takeIf { it in current }
-                            ?: current.maxByOrNull { it.value.updatedAt }?.key
                         if (selected == null) dao.deleteState()
                         else dao.insertState(ConversationStateEntity(selectedConversationId = selected))
                     }

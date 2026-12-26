@@ -376,7 +376,7 @@ internal fun AgentPluginsScreen(
                                 MiniTag("原生管理")
                             }
                             Text(
-                                text = "手动登录后文件直接在 Next 里显示，支持转存与分片高速下载",
+                                text = "手动登录后文件直接在 Eta 里显示，支持转存与分片高速下载",
                                 style = MiuixTheme.textStyles.footnote1.copy(fontSize = 12.5.sp),
                                 color = palette.textSecondary,
                                 maxLines = 2,

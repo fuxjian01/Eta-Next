@@ -125,9 +125,7 @@ class ConversationPanePanelTest {
         var selectedConversation: String? = null
         var modelsClicks = 0
         var charactersClicks = 0
-        var toolsClicks = 0
         var skillsClicks = 0
-        var permissionsClicks = 0
         var settingsClicks = 0
 
         try {
@@ -153,10 +151,10 @@ class ConversationPanePanelTest {
                             onConversationDelete = {},
                             onOpenSettings = { settingsClicks++ },
                             onOpenModelProviders = { modelsClicks++ },
-                            onOpenTools = { toolsClicks++ },
+                            onOpenTools = {},
                             onOpenSkills = { skillsClicks++ },
                             onOpenCharacters = { charactersClicks++ },
-                            onOpenPermissions = { permissionsClicks++ },
+                            onOpenPermissions = {},
                             activeModelLabel = "claude-sonnet-4",
                             hasPermissionAttention = hasPermissionAttention,
                         ) {
@@ -166,6 +164,7 @@ class ConversationPanePanelTest {
                 }
             }
 
+            val modelsLabel = activity.getString(R.string.conversation_dock_models)
             for (theme in listOf(AppearanceThemeMode.LIGHT, AppearanceThemeMode.DARK)) {
                 appearance = AppearanceSettings(themeMode = theme)
                 pumpFrames(activity, frameClock)
@@ -173,7 +172,7 @@ class ConversationPanePanelTest {
                 val allTexts = collectAllTexts(activity)
                 assertTrue(
                     "Expected workbench models entry for $theme",
-                    allTexts.any { it.contains("claude-sonnet-4") },
+                    allTexts.any { it == modelsLabel },
                 )
                 assertTrue(
                     "Expected conversation title for $theme",
@@ -188,18 +187,14 @@ class ConversationPanePanelTest {
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
-            clickByLabel(activity, activity.getString(R.string.route_tools))
             clickByLabel(activity, activity.getString(R.string.route_skills))
-            clickByLabel(activity, activity.getString(R.string.conversation_permission_attention))
             clickByLabel(activity, activity.getString(R.string.route_settings))
             clickByLabel(activity, "置顶系统调试")
 
             assertEquals(1, newChatCount)
             assertEquals(1, modelsClicks)
             assertEquals(1, charactersClicks)
-            assertEquals(1, toolsClicks)
             assertEquals(1, skillsClicks)
-            assertEquals(1, permissionsClicks)
             assertEquals(1, settingsClicks)
             assertEquals("conv-pinned", selectedConversation)
 
@@ -214,11 +209,11 @@ class ConversationPanePanelTest {
             val searchTexts = collectAllTexts(activity)
             assertFalse(
                 "Workbench should hide while searching: $searchTexts",
-                searchTexts.any { it == "claude-sonnet-4" },
+                searchTexts.any { it == modelsLabel },
             )
             assertTrue(
-                "Healthy permission button should use default label",
-                searchTexts.any { it == activity.getString(R.string.route_permissions) },
+                "Settings button should use default label",
+                searchTexts.any { it == activity.getString(R.string.route_settings) },
             )
 
             // 点击清空按钮恢复工作台展示
@@ -228,7 +223,7 @@ class ConversationPanePanelTest {
             val restoredTexts = collectAllTexts(activity)
             assertTrue(
                 "Workbench should reappear after clearing search",
-                restoredTexts.any { it == "claude-sonnet-4" },
+                restoredTexts.any { it == modelsLabel },
             )
 
             // 深色模式下同样验证新建对话、工作台入口与底栏圆形按钮点击
@@ -237,16 +232,12 @@ class ConversationPanePanelTest {
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
-            clickByLabel(activity, activity.getString(R.string.route_tools))
             clickByLabel(activity, activity.getString(R.string.route_skills))
-            clickByLabel(activity, activity.getString(R.string.route_permissions))
             clickByLabel(activity, activity.getString(R.string.route_settings))
             assertEquals(2, newChatCount)
             assertEquals(2, modelsClicks)
             assertEquals(2, charactersClicks)
-            assertEquals(2, toolsClicks)
             assertEquals(2, skillsClicks)
-            assertEquals(2, permissionsClicks)
             assertEquals(2, settingsClicks)
         } finally {
             recomposer.cancel()
@@ -484,19 +475,17 @@ class ConversationPanePanelTest {
             }
             controller.windowFocusChanged(true)
 
-            val permissionsLabel = activity.getString(R.string.route_permissions)
             val settingsLabel = activity.getString(R.string.route_settings)
             val cancelLabel = activity.getString(R.string.action_cancel)
 
             repeat(8) { pumpFrames(activity, frameClock) }
 
-            // 收起态：权限、设置按钮可见可点，取消按钮不展示
+            // 收起态：设置按钮可见可点，取消按钮不展示
             val collapsedTexts = collectAllTexts(activity)
-            assertTrue("Expected permissions button collapsed", collapsedTexts.any { it == permissionsLabel })
             assertTrue("Expected settings button collapsed", collapsedTexts.any { it == settingsLabel })
             assertFalse("Cancel button should stay hidden when collapsed", collapsedTexts.any { it == cancelLabel })
 
-            // 点击搜索输入框展开搜索：取消按钮出现，权限/设置按钮退出语义与交互范围
+            // 点击搜索输入框展开搜索：取消按钮出现，设置按钮退出语义与交互范围
             val searchInput = collectSemanticsNodes(activity.window.decorView).first { node ->
                 node.config.contains(SemanticsActions.SetText)
             }
@@ -505,7 +494,6 @@ class ConversationPanePanelTest {
 
             val expandedTexts = collectAllTexts(activity)
             assertTrue("Expected cancel button when search expanded: $expandedTexts", expandedTexts.any { it == cancelLabel })
-            assertFalse("Permissions button should hide when search expanded", expandedTexts.any { it == permissionsLabel })
             assertFalse("Settings button should hide when search expanded", expandedTexts.any { it == settingsLabel })
 
             // 输入查询后点击取消：清空查询并恢复权限/设置按钮
@@ -516,7 +504,6 @@ class ConversationPanePanelTest {
 
             assertEquals("Query should clear on cancel", "", paneState.searchQuery)
             val restoredTexts = collectAllTexts(activity)
-            assertTrue("Permissions button should return after cancel", restoredTexts.any { it == permissionsLabel })
             assertTrue("Settings button should return after cancel", restoredTexts.any { it == settingsLabel })
 
             // 再次展开并用系统返回收起：返回优先关闭搜索，不关闭侧栏
@@ -531,7 +518,6 @@ class ConversationPanePanelTest {
 
             assertEquals("Back while searching should not dismiss side pane", previousDismiss, paneDismissCount)
             val afterBackTexts = collectAllTexts(activity)
-            assertTrue("Permissions button should return after back", afterBackTexts.any { it == permissionsLabel })
             assertTrue("Settings button should return after back", afterBackTexts.any { it == settingsLabel })
 
             assertEquals(0, permissionsClicks)
@@ -574,9 +560,7 @@ class ConversationPanePanelTest {
         var selectedConversation: String? = null
         var modelsClicks = 0
         var charactersClicks = 0
-        var toolsClicks = 0
         var skillsClicks = 0
-        var permissionsClicks = 0
         var settingsClicks = 0
 
         try {
@@ -597,10 +581,10 @@ class ConversationPanePanelTest {
                         onConversationDelete = {},
                         onOpenSettings = { settingsClicks++ },
                         onOpenModelProviders = { modelsClicks++ },
-                        onOpenTools = { toolsClicks++ },
+                        onOpenTools = {},
                         onOpenSkills = { skillsClicks++ },
                         onOpenCharacters = { charactersClicks++ },
-                        onOpenPermissions = { permissionsClicks++ },
+                        onOpenPermissions = {},
                         activeModelLabel = "Deepseek-V4.1",
                         hasPermissionAttention = hasPermissionAttention,
                     ) {
@@ -612,17 +596,13 @@ class ConversationPanePanelTest {
 
             clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
-            clickByLabel(activity, activity.getString(R.string.route_tools))
             clickByLabel(activity, activity.getString(R.string.route_skills))
-            clickByLabel(activity, activity.getString(R.string.conversation_permission_attention))
             clickByLabel(activity, activity.getString(R.string.route_settings))
             clickByLabel(activity, "置顶系统调试")
 
             assertEquals(1, modelsClicks)
             assertEquals(1, charactersClicks)
-            assertEquals(1, toolsClicks)
             assertEquals(1, skillsClicks)
-            assertEquals(1, permissionsClicks)
             assertEquals(1, settingsClicks)
             assertEquals("conv-pinned", selectedConversation)
 
@@ -631,7 +611,7 @@ class ConversationPanePanelTest {
             pumpFrames(activity, frameClock)
 
             val searchTexts = collectAllTexts(activity)
-            assertTrue(searchTexts.any { it == activity.getString(R.string.route_permissions) })
+            assertTrue(searchTexts.any { it == activity.getString(R.string.route_settings) })
             clickByLabel(activity, activity.getString(R.string.page_clear_84fcd7))
             pumpFrames(activity, frameClock)
             assertEquals("", paneState.searchQuery)

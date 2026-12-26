@@ -592,6 +592,8 @@ class OpenAiChatCompletionsProviderTest {
         val foreignAssistant = JSONObject().put("role", "assistant").put("content", "其他模型回答")
             .put("reasoning_content", "其他模型的思考")
             .put("_eta_chat_reasoning_field", "reasoning_content")
+            .put("_eta_chat_origin_source", "deepseek")
+            .put("_eta_chat_origin_model", "deepseek-reasoner")
 
         val request = OpenAiChatCompletionsProvider.buildRequestJson(
             config = AgentModelClient.ModelConfig(
@@ -646,6 +648,11 @@ class OpenAiChatCompletionsProviderTest {
                     JSONObject().put(
                         "content",
                         JSONArray()
+                            .put(
+                                JSONObject()
+                                    .put("type", "thinking")
+                                    .put("thinking", JSONArray().put(JSONObject().put("type", "text").put("text", "再调用工具"))),
+                            )
                             .put(JSONObject().put("type", "text").put("text", "马上查询")),
                     ),
                 ),

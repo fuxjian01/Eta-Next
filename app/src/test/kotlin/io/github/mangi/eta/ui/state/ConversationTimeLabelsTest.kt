@@ -22,16 +22,16 @@ class ConversationTimeLabelsTest {
     fun labelUsesRelativeDayForRecentHistory() {
         val now = millis(2026, Calendar.JULY, 4, 19, 32)
 
-        assertEquals("昨天", label(millis(2026, Calendar.JULY, 3, 23, 59), now))
-        assertEquals("周一", label(millis(2026, Calendar.JUNE, 29, 8, 0), now))
+        assertEquals("昨天 23:59", label(millis(2026, Calendar.JULY, 3, 23, 59), now))
+        assertEquals("6月29日 08:00", label(millis(2026, Calendar.JUNE, 29, 8, 0), now))
     }
 
     @Test
     fun labelUsesDateForOlderHistory() {
         val now = millis(2026, Calendar.JULY, 4, 19, 32)
 
-        assertEquals("6月20日", label(millis(2026, Calendar.JUNE, 20, 8, 0), now))
-        assertEquals("2025年12月31日", label(millis(2025, Calendar.DECEMBER, 31, 8, 0), now))
+        assertEquals("6月20日 08:00", label(millis(2026, Calendar.JUNE, 20, 8, 0), now))
+        assertEquals("2025年12月31日 08:00", label(millis(2025, Calendar.DECEMBER, 31, 8, 0), now))
     }
 
     @Test
@@ -54,7 +54,7 @@ class ConversationTimeLabelsTest {
             ),
         )
         assertEquals(
-            "Yesterday",
+            "Yesterday 11:59 PM",
             ConversationTimeLabels.label(
                 timestampMillis = millis(2026, Calendar.JULY, 3, 23, 59),
                 nowMillis = now,
@@ -72,7 +72,7 @@ class ConversationTimeLabelsTest {
         val yesterday = millis(2026, Calendar.MARCH, 8, 0, 30, losAngeles, Locale.US)
 
         assertEquals(
-            "Yesterday",
+            "Yesterday 00:30",
             ConversationTimeLabels.label(
                 timestampMillis = yesterday,
                 nowMillis = now,

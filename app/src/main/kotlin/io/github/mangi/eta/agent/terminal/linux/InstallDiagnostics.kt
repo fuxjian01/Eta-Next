@@ -59,8 +59,16 @@ internal fun InstallerCommandResult.failure(timeoutSeconds: Long): InstallFailur
     else -> InstallFailure.Exit(exitCode, outputTail())
 }
 
-internal fun InstallerCommandResult.outputTail(lines: Int = OUTPUT_TAIL_LINES): List<String> =
-    output.lineSequence().map(String::trim).filter(String::isNotEmpty).toList().takeLast(lines)
+internal fun InstallerCommandResult.outputTail(lines: Int = OUTPUT_TAIL_LINES): List<String> {
+    val tail = output.lineSequence().map(String::trim).filter(String::isNotEmpty).toList().takeLast(lines)
+    val firstError = tail.indexOfFirst { line ->
+        line.startsWith("ERROR", ignoreCase = true) ||
+            line.startsWith("E:", ignoreCase = true) ||
+            line.startsWith("FATAL", ignoreCase = true) ||
+            line.contains(": error:", ignoreCase = true)
+    }
+    return if (firstError > 0) tail.drop(firstError) else tail
+}
 
 private const val OUTPUT_TAIL_LINES = 4
 

@@ -408,7 +408,7 @@ internal class DebianEnvironmentInstaller(
                 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
                 eta_apt() {
                   # Timeout 限制单连接无响应时长：慢到无响应的镜像要尽快失败并切换，而不是拖到整体安装超时。
-                  apt-get -o Acquire::Retries=2 -o Acquire::http::Pipeline-Depth=0 -o Acquire::http::Timeout=30 -o Acquire::https::Timeout=30 "${'$'}@"
+                  apt-get -o Acquire::Retries=2 -o Acquire::http::Pipeline-Depth=0 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 "${'$'}@"
                 }
                 eta_apt_write_sources() {
                   case "${'$'}1" in

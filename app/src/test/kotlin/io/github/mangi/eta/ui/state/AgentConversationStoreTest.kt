@@ -520,6 +520,8 @@ class AgentConversationStoreTest {
                     )
                 )
             )
+            // 默认 Persisted 选区：没有 conversation_state 时按空白新对话启动，不会加载历史会话。
+            dao.insertState(ConversationStateEntity(selectedConversationId = "conv-legacy-large"))
         }
 
         val restored = AgentConversationStore.load(context)

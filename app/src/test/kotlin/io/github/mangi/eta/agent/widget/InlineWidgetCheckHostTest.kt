@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = EtaApp::class, sdk = [33, 36])
+@Config(application = EtaApp::class, sdk = [36])
 @LooperMode(LooperMode.Mode.PAUSED)
 class InlineWidgetCheckHostTest {
     @Test

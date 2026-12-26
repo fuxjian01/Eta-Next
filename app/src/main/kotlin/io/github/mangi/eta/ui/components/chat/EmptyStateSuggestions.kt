@@ -92,9 +92,9 @@ internal object EmptyStateSuggestionCatalog {
         listOf(
             EmptySuggestionEntry(
                 id = "self_doctor",
-                title = "一键自检 Next 环境与配置",
+                title = "一键自检 Eta 环境与配置",
                 icon = Icons.Rounded.Tune,
-                prompt = "请使用 \$next-doctor 只读检查我的 Next 当前环境、权限与配置状态，并给出精简排查建议。",
+                prompt = "请使用 \$next-doctor 只读检查我的 Eta 当前环境、权限与配置状态，并给出精简排查建议。",
                 sendImmediately = true,
             ),
             EmptySuggestionEntry(
@@ -127,7 +127,7 @@ internal object EmptyStateSuggestionCatalog {
             ),
             EmptySuggestionEntry(
                 id = "plugin_builder_template",
-                title = "制作或修复 Next 插件：",
+                title = "制作或修复 Eta 插件：",
                 icon = Icons.Rounded.Extension,
                 prompt = "使用 \$plugin-builder 帮我创建或移植一个 .etaplugin 插件：",
                 sendImmediately = false,
@@ -180,9 +180,9 @@ internal object EmptyStateSuggestionCatalog {
         listOf(
             EmptySuggestionEntry(
                 id = "self_doctor",
-                title = "Run Next environment diagnostics",
+                title = "Run Eta environment diagnostics",
                 icon = Icons.Rounded.Tune,
-                prompt = "Please run \$next-doctor to inspect my Next setup, permissions, and configs (read-only).",
+                prompt = "Please run \$next-doctor to inspect my Eta setup, permissions, and configs (read-only).",
                 sendImmediately = true,
             ),
             EmptySuggestionEntry(
@@ -215,7 +215,7 @@ internal object EmptyStateSuggestionCatalog {
             ),
             EmptySuggestionEntry(
                 id = "plugin_builder_template",
-                title = "Build or port a Next plugin: ",
+                title = "Build or port an Eta plugin: ",
                 icon = Icons.Rounded.Extension,
                 prompt = "Use \$plugin-builder to create or port an .etaplugin package for: ",
                 sendImmediately = false,

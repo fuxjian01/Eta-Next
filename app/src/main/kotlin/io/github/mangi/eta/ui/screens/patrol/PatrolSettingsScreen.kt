@@ -186,7 +186,7 @@ internal fun PatrolSettingsScreen(
                             Toast.makeText(context, "暂无巡检日志，先巡检一次", Toast.LENGTH_SHORT).show()
                         } else {
                             context.getSystemService(ClipboardManager::class.java)
-                                ?.setPrimaryClip(ClipData.newPlainText("Next 巡检日志", text))
+                                ?.setPrimaryClip(ClipData.newPlainText("Eta 巡检日志", text))
                             Toast.makeText(context, "巡检日志已复制", Toast.LENGTH_SHORT).show()
                         }
                     },
@@ -202,7 +202,7 @@ internal fun PatrolSettingsScreen(
                         } else {
                             val intent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(Intent.EXTRA_SUBJECT, "Next 主动巡检日志")
+                                putExtra(Intent.EXTRA_SUBJECT, "Eta 主动巡检日志")
                                 putExtra(Intent.EXTRA_TEXT, text)
                             }
                             context.startActivity(Intent.createChooser(intent, "分享巡检日志"))

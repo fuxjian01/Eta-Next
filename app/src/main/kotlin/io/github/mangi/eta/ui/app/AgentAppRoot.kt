@@ -1471,7 +1471,7 @@ fun AgentAppRoot(
                     onClick = {
                         val message = retainedCopyableMessage ?: return@TextButton
                         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                            ClipData.newPlainText("Next Message", message),
+                            ClipData.newPlainText("Eta Message", message),
                         )
                         Toast.makeText(
                             context.applicationContext,
@@ -1661,7 +1661,7 @@ fun AgentAppRoot(
                     onClick = {
                         val report = activeCrash ?: return@TextButton
                         context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(
-                            ClipData.newPlainText("Next Crash Report", report.reportText),
+                            ClipData.newPlainText("Eta Crash Report", report.reportText),
                         )
                         Toast.makeText(
                             context.applicationContext,

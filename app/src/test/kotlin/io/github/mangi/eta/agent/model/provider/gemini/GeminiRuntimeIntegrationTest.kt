@@ -120,7 +120,8 @@ class GeminiRuntimeIntegrationTest {
         for (model in listOf("gemini-3.8-flash", "gemini-unknown")) {
             val configured = config.copy(model = model, hostedWebSearchEnabled = true)
             val expected = model == "gemini-3.8-flash"
-            AgentModelClient.complete(configured, "查询", AgentModelClient.ToolExecutor { error("不应执行") },
+            // 任务型提示词避免命中 Next 的闲聊核心工具集裁剪，本测试关注托管搜索替换。
+            AgentModelClient.complete(configured, "帮我查询公开信息", AgentModelClient.ToolExecutor { error("不应执行") },
                 provider = provider { request, _ ->
                     val names = (0 until request.tools.length()).map {
                         request.tools.getJSONObject(it).getJSONObject("function").getString("name")

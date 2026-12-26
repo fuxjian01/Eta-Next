@@ -160,7 +160,8 @@ class DeliverableGeneratorTest {
     @Test
     fun fileNameSanitizationAndPayloadRoundTrip() {
         assertEquals("报告.docx", DeliverableToolExecutor.resolveFileName("报告.pdf", "标题", "docx"))
-        assertEquals("a b.xlsx", DeliverableToolExecutor.resolveFileName("a/b:c", "标题", "xlsx"))
+        // 非法文件名字符逐个替换为空格（/ → 空格、: → 空格）。
+        assertEquals("a b c.xlsx", DeliverableToolExecutor.resolveFileName("a/b:c", "标题", "xlsx"))
         assertEquals("2026.12 报告.pdf", DeliverableToolExecutor.resolveFileName("", "2026.12 报告", "pdf"))
         assertEquals("交付文件.md", DeliverableToolExecutor.resolveFileName("", "", "md"))
 

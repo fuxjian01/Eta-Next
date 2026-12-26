@@ -3,10 +3,10 @@
     <string name="execution_channel">任务运行</string>
     <string name="execution_completion_channel">任务完成</string>
     <string name="execution_completion_title">任务已完成</string>
-    <string name="execution_completion_text">点按在 Next 中查看对应对话</string>
-    <string name="execution_title">Next 正在运行</string>
+    <string name="execution_completion_text">点按在 Eta 中查看对应对话</string>
+    <string name="execution_title">Eta 正在运行</string>
     <plurals name="execution_summary">
-        <item quantity="other">%1$d 项任务正在运行，可返回 Next 查看进度</item>
+        <item quantity="other">%1$d 项任务正在运行，可返回 Eta 查看进度</item>
     </plurals>
     <plurals name="execution_title_tasks">
         <item quantity="other">%1$d 项任务进行中</item>
