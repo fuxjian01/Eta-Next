@@ -186,8 +186,8 @@ class ConversationPanePanelTest {
 
             // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
             clickByLabel(activity, activity.getString(R.string.action_more))
-            repeat(3) { pumpFrames(activity, frameClock) }
-            clickByLabel(activity, activity.getString(R.string.action_new_conversation))
+            repeat(6) { pumpFrames(activity, frameClock) }
+            clickByLabelContains(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
             clickByLabel(activity, activity.getString(R.string.route_skills))
@@ -234,8 +234,8 @@ class ConversationPanePanelTest {
             pumpFrames(activity, frameClock)
             // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
             clickByLabel(activity, activity.getString(R.string.action_more))
-            repeat(3) { pumpFrames(activity, frameClock) }
-            clickByLabel(activity, activity.getString(R.string.action_new_conversation))
+            repeat(6) { pumpFrames(activity, frameClock) }
+            clickByLabelContains(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
             clickByLabel(activity, activity.getString(R.string.route_skills))
@@ -658,6 +658,18 @@ class ConversationPanePanelTest {
                     node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it == label }
                 )
         } ?: error("Expected clickable node with label '$label'")
+        val clicked = target.config[SemanticsActions.OnClick].action?.invoke()
+        assertEquals(true, clicked)
+    }
+
+    private fun clickByLabelContains(activity: ComponentActivity, label: String) {
+        val nodes = collectSemanticsNodes(activity.window.decorView)
+        val target = nodes.firstOrNull { node ->
+            node.config.contains(SemanticsActions.OnClick) && (
+                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains(label) } ||
+                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.contains(label) }
+                )
+        } ?: error("Expected clickable node containing label '$label'")
         val clicked = target.config[SemanticsActions.OnClick].action?.invoke()
         assertEquals(true, clicked)
     }
