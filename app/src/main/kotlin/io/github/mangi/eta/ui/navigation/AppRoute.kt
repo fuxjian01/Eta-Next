@@ -131,11 +131,7 @@ sealed interface AppRoute : NavKey {
     @Serializable
     data object OverlaySettings : AppRoute
 
-    @Serializable
-
     /** 破甲插件 1.0.8（dsh.purge）提示词库与技能包。 */
-    @Serializable
-
     @Serializable
     data object CommanderMode : AppRoute
 

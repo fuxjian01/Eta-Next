@@ -984,7 +984,6 @@ private fun ModelEditDialog(
     val vertexGemini = effectiveModelProtocol.isVertexAi
     val nativeGemini = effectiveModelProtocol == ApiProtocol.GEMINI_INTERACTIONS || vertexGemini
     val initialCapabilities = when {
-        vertexGemini -> GeminiModelCapabilities.resolveVertexReasoning(model)
         nativeGemini -> GeminiModelCapabilities.resolveReasoning(model)
         effectiveModelProtocol == ApiProtocol.GEMINI_GENERATE_CONTENT ->
             GeminiModelCapabilities.resolveGenerateContentReasoning(model)

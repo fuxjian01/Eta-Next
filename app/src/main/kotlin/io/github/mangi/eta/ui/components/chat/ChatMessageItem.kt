@@ -161,6 +161,15 @@ import io.github.mangi.eta.ui.components.DialogActions
 import kotlinx.coroutines.launch
 import android.widget.Toast
 import top.yukonga.miuix.kmp.glass.GlassDialog
+import android.content.ContentUris
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
+import android.net.Uri
+import android.provider.MediaStore
+import android.util.Base64
+import android.util.LruCache
+import androidx.compose.animation.AnimatedVisibility
 
 private val chatImageBitmapCache = object : LruCache<String, ImageBitmap>(48 * 1024 * 1024) {
     override fun sizeOf(key: String, value: ImageBitmap): Int =
@@ -925,53 +934,8 @@ private fun UserMessageBubble(
         }
     }
 
-    if (canSelectText) {
-        SelectMessageTextSheet(
-            show = showSelectTextSheet,
-            text = visiblePrompt.request,
-            onDismiss = { showSelectTextSheet = false },
-        )
-    }
 }
 
-@Composable
-private fun SelectMessageTextSheet(
-    show: Boolean,
-    text: String,
-    onDismiss: () -> Unit,
-) {
-    val density = LocalDensity.current
-    val maxSheetHeight = with(density) { LocalWindowInfo.current.containerSize.height.toDp() } * 0.72f
-    GlassBottomSheet(
-        show = show,
-        backdrop = currentGlassOverlayBackdrop(),
-        progressiveBlur = LocalAppearanceSettings.current.progressiveBlurEnabled,
-        title = stringResource(R.string.chat_select_text),
-        onDismissRequest = onDismiss,
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = maxSheetHeight)
-                .verticalScroll(rememberScrollState())
-                .padding(innerPadding)
-                .navigationBarsPadding()
-                .padding(top = 4.dp, bottom = 24.dp),
-        ) {
-            SelectionContainer {
-                Text(
-                    text = text,
-                    style = MiuixTheme.textStyles.body1.copy(
-                        lineHeight = 25.sp,
-                        lineHeightStyle = EditorialLineHeightStyle,
-                    ),
-                    color = MiuixTheme.colorScheme.onSurface,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-    }
-}
 
 @Composable
 private fun UserMessageActionRow(

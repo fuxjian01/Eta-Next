@@ -185,7 +185,7 @@ internal object PatrolRunner {
                 .map { file ->
                     PatrolCrashInput(
                         fileName = file.name,
-                        headline = if (unread?.fileName == file.name) unread.headline else "",
+                        headline = if (unread?.fileName == file.name) unread?.headline ?: "" else "",
                         createdAtMs = file.lastModified(),
                     )
                 }
