@@ -174,7 +174,7 @@ class AgentRuntimeRunExecutorCompactionTest {
             assertTrue(chatOnlyTools.all { it in chatToolNames })
             assertTrue(chatOnlyTools.none { it in compactToolNames })
             assertTrue(compactToolNames.all { it in chatToolNames })
-            assertEquals(chatTools.length, compactTools.length + chatOnlyTools.size)
+            assertEquals(chatTools.length(), compactTools.length() + chatOnlyTools.size)
             assertEquals(chatToolNames.filter { it !in chatOnlyTools }, compactToolNames)
             assertEquals("none", compactBody.getString("tool_choice"))
         } finally {
