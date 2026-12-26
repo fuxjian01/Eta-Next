@@ -510,7 +510,7 @@ public class MainActivity extends Activity {
 
     /** ETA 的主 Activity（显式启动用） */
     private static final String ETA_PKG = "com.Next";
-    private static final String ETA_ACTIVITY = "com.next.agent.apps.ui.MainActivity";
+    private static final String ETA_ACTIVITY = "io.github.mangi.eta.ui.MainActivity";
 
     /**
      * 拉起 ETA。
@@ -723,7 +723,7 @@ public class MainActivity extends Activity {
         @android.webkit.JavascriptInterface
         public String importToNext(String baseUrl, String apiKey, String modelId) {
             if (!bridgeAllowed()) return "导入失败：非面板页面";
-            return com.next.agent.apps.agent.allin.EmbeddedGateway.INSTANCE.importToNext(
+            return io.github.mangi.eta.agent.allin.EmbeddedGateway.INSTANCE.importToNext(
                     MainActivity.this,
                     baseUrl == null ? "" : baseUrl,
                     apiKey == null ? "" : apiKey,

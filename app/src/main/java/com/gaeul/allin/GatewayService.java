@@ -1,6 +1,6 @@
 package com.gaeul.allin;
 
-import com.next.agent.apps.R; // All-in embedded in Next
+import io.github.mangi.eta.R; // All-in embedded in Next
 
 import android.app.*;
 import android.content.Context;
