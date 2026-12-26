@@ -206,7 +206,8 @@ class AgentContextRecoveryTest {
                 requests++
                 // 生产端 CONTEXT_OVERFLOW 由 413/错误体分类为不可重试；夹具必须保持同一语义。
                 throw AgentModelFailure(code, false, "fixture")
-            }, AgentRunController(), { emptySet() }, {}, { fail("失败摘要不能提交") })
+            }, AgentRunController(), { emptySet() }, {}, { fail("失败摘要不能提交") },
+                enableCacheReuse = true)
             val failure = assertThrows(AgentModelFailure::class.java) { session.compact(force = true) }
             assertEquals(code, failure.code)
             // CONTEXT_OVERFLOW 不重试，但会按合并后的摘要语义追加一次无工具隔离摘要回退。

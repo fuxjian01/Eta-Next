@@ -1590,6 +1590,12 @@ internal class GuiInteractionTools(
                 ?: deviceController.screenDimensions(displayId)
         return when (requestedSpace) {
             "normalized" -> {
+                // 坐标范围校验必须在取屏幕尺寸之前：参数错误优先于设备能力缺失。
+                if (x !in 0..GuiCoordinatePolicy.NORMALIZED_MAX || y !in 0..GuiCoordinatePolicy.NORMALIZED_MAX) {
+                    throw InvalidToolArgumentException(
+                        "normalized 坐标必须在 0–${GuiCoordinatePolicy.NORMALIZED_MAX} 之间：($x,$y)"
+                    )
+                }
                 val (width, height) = screenDimensions()
                 val point = runCatching {
                     GuiCoordinatePolicy.normalizedToScreen(x, y, width, height)

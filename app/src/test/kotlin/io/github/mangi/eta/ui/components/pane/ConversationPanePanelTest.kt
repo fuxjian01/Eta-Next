@@ -164,7 +164,9 @@ class ConversationPanePanelTest {
                 }
             }
 
-            val modelsLabel = activity.getString(R.string.conversation_dock_models)
+            // PaneWorkbenchSection 固定用「模型供应商」作为模型卡标题（非字符串资源），
+            // 与资源里的 conversation_dock_models 文案不同，故直接按实际渲染文案断言。
+            val modelsLabel = "模型供应商"
             for (theme in listOf(AppearanceThemeMode.LIGHT, AppearanceThemeMode.DARK)) {
                 appearance = AppearanceSettings(themeMode = theme)
                 pumpFrames(activity, frameClock)
@@ -184,8 +186,10 @@ class ConversationPanePanelTest {
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)
             pumpFrames(activity, frameClock)
 
+            // 新建对话入口收在「更多」弹出菜单中：先展开菜单再点击。
+            clickByLabel(activity, activity.getString(R.string.action_more))
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
+            clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
             clickByLabel(activity, activity.getString(R.string.route_skills))
             clickByLabel(activity, activity.getString(R.string.route_settings))
@@ -229,8 +233,10 @@ class ConversationPanePanelTest {
             // 深色模式下同样验证新建对话、工作台入口与底栏圆形按钮点击
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.DARK)
             pumpFrames(activity, frameClock)
+            // 新建对话入口收在「更多」弹出菜单中：先展开菜单再点击。
+            clickByLabel(activity, activity.getString(R.string.action_more))
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
-            clickByLabel(activity, activity.getString(R.string.conversation_dock_models))
+            clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
             clickByLabel(activity, activity.getString(R.string.route_skills))
             clickByLabel(activity, activity.getString(R.string.route_settings))

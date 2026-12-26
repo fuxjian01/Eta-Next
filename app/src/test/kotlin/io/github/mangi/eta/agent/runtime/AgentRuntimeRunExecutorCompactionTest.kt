@@ -2,8 +2,11 @@ package io.github.mangi.eta.agent.runtime
 
 import com.sun.net.httpserver.HttpServer
 import io.github.mangi.eta.agent.model.catalog.AgentConversationToolCatalog
+import io.github.mangi.eta.agent.imagegen.ImageGenToolCatalog
 import io.github.mangi.eta.agent.model.provider.AgentModelClient
 import io.github.mangi.eta.agent.terminal.TerminalRuntime
+import io.github.mangi.eta.agent.videogen.VideoGenToolCatalog
+import io.github.mangi.eta.agent.widget.InlineWidget
 import io.github.mangi.eta.config.Prefs
 import io.github.mangi.eta.data.datastore.SettingsDataStore
 import io.github.mangi.eta.data.db.EtaDatabase
@@ -153,13 +156,26 @@ class AgentRuntimeRunExecutorCompactionTest {
             val compactBody = capturedBodies[1]
             val chatTools = chatBody.getJSONArray("tools")
             val compactTools = compactBody.getJSONArray("tools")
+            val chatToolNames = (0 until chatTools.length()).map { index ->
+                chatTools.getJSONObject(index).getJSONObject("function").getString("name")
+            }
             val compactToolNames = (0 until compactTools.length()).map { index ->
                 compactTools.getJSONObject(index).getJSONObject("function").getString("name")
             }
 
             assertTrue(AgentConversationToolCatalog.READ_HISTORY in compactToolNames)
-            assertEquals(chatTools.length(), compactTools.length())
-            assertEquals(chatTools.toString(), compactTools.toString())
+            // 手动压缩复用主会话工具目录以保持 Provider 前缀缓存，但生图/生视频/内嵌控件
+            // 三个工具仅在 OP_CHAT 注入，压缩不需要，故 compact 目录等于 chat 目录减去这三项。
+            val chatOnlyTools = listOf(
+                ImageGenToolCatalog.TOOL_NAME,
+                VideoGenToolCatalog.TOOL_NAME,
+                InlineWidget.TOOL_NAME,
+            )
+            assertTrue(chatOnlyTools.all { it in chatToolNames })
+            assertTrue(chatOnlyTools.none { it in compactToolNames })
+            assertTrue(compactToolNames.all { it in chatToolNames })
+            assertEquals(chatTools.length, compactTools.length + chatOnlyTools.size)
+            assertEquals(chatToolNames.filter { it !in chatOnlyTools }, compactToolNames)
             assertEquals("none", compactBody.getString("tool_choice"))
         } finally {
             server.stop(0)

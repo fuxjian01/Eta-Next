@@ -137,8 +137,8 @@ class SpeechDictationGestureTest {
         val session = harness.sessions.last()
         assertTrue(harness.controller.state.value.holdToTalk)
 
-        // 向上滑动 120dp（超过 72dp 取消阈值）进入取消区
-        val cancelY = center.y - harness.dp(120f)
+        // 向上滑出取消区：局部坐标需越过 72dp 阈值，从中心上滑 200dp 稳入取消区
+        val cancelY = center.y - harness.dp(200f)
         harness.dispatchTouch(MotionEvent.ACTION_MOVE, downTime, center.x, cancelY)
         harness.advance(6)
         assertTrue(harness.holdCancelling)
@@ -162,7 +162,7 @@ class SpeechDictationGestureTest {
         harness.advance(14)
         val session = harness.sessions.last()
 
-        val cancelY = center.y - harness.dp(120f)
+        val cancelY = center.y - harness.dp(200f)
         harness.dispatchTouch(MotionEvent.ACTION_MOVE, downTime, center.x, cancelY)
         harness.advance(4)
         assertTrue(harness.holdCancelling)

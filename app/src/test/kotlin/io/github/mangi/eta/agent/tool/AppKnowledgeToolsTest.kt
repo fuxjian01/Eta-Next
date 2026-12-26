@@ -91,7 +91,23 @@ class AppKnowledgeToolsTest {
         assertTrue(result.toString(), result.optBoolean("success_recorded"))
         // 真走搜索路径：点搜索→输入人民日报→点用户→点人民日报卡片。
         assertEquals(
-            listOf("tap:搜索", "type:人民日报", "tap:用户", "tap:人民日报"),
+            listOf(
+                // 1.6.9 搜索深链探测（三种形态均未落搜索页，回退 path_search）
+                "openuri:snssdk1128://search?keyword=%E4%BA%BA%E6%B0%91%E6%97%A5%E6%8A%A5",
+                "openuri:snssdk1128://search/tabs?keyword=%E4%BA%BA%E6%B0%91%E6%97%A5%E6%8A%A5",
+                "openuri:snssdk1128://search/result?keyword=%E4%BA%BA%E6%B0%91%E6%97%A5%E6%8A%A5",
+                "tap:搜索",
+                // 输入前读搜索框验证为空（透视读框）
+                "inspect:com.ss.android.ugc.aweme",
+                "type:人民日报",
+                // 写入后读框核对一致再提交
+                "inspect:com.ss.android.ugc.aweme",
+                "key:ENTER",
+                "tap:用户",
+                // 透视选卡不可用时读透视树判定，退回节点点卡片
+                "inspect:com.ss.android.ugc.aweme",
+                "tap:人民日报",
+            ),
             device.actions,
         )
         // 成功路径已落盘且下次可读回复用（用户知识覆盖内置）。
@@ -242,7 +258,20 @@ class AppKnowledgeToolsTest {
         assertEquals("path_search", result.optString("method"))
         assertTrue(result.toString(), result.optBoolean("self_healed"))
         assertEquals(
-            listOf("tap:搜索", "type:人民日报", "tap:用户", "tap:人民日报"),
+            listOf(
+                // 直达启动抛 LinkageError 前，已先走搜索深链探测（三种形态均失败）
+                "openuri:snssdk1128://search?keyword=%E4%BA%BA%E6%B0%91%E6%97%A5%E6%8A%A5",
+                "openuri:snssdk1128://search/tabs?keyword=%E4%BA%BA%E6%B0%91%E6%97%A5%E6%8A%A5",
+                "openuri:snssdk1128://search/result?keyword=%E4%BA%BA%E6%B0%91%E6%97%A5%E6%8A%A5",
+                "tap:搜索",
+                "inspect:com.ss.android.ugc.aweme",
+                "type:人民日报",
+                "inspect:com.ss.android.ugc.aweme",
+                "key:ENTER",
+                "tap:用户",
+                "inspect:com.ss.android.ugc.aweme",
+                "tap:人民日报",
+            ),
             device.actions,
         )
         assertFalse(result.toString(), result.toString().contains("li0"))
@@ -266,7 +295,18 @@ class AppKnowledgeToolsTest {
         assertTrue(result.toString(), result.optBoolean("self_healed"))
         assertEquals("virtual", result.optString("canvas"))
         assertEquals(
-            listOf("tap:搜索", "type:人民日报", "tap:用户", "tap:人民日报"),
+            listOf(
+                // 深链 user/profile/123456 抛 LinkageError 前无搜索深链探测
+                // （uid 已解析，直接走主页深链，未进入 1.5 搜索深链分支）
+                "tap:搜索",
+                "inspect:com.ss.android.ugc.aweme",
+                "type:人民日报",
+                "inspect:com.ss.android.ugc.aweme",
+                "key:ENTER",
+                "tap:用户",
+                "inspect:com.ss.android.ugc.aweme",
+                "tap:人民日报",
+            ),
             device.actions,
         )
         assertFalse(result.toString(), result.toString().contains("li0"))
@@ -468,7 +508,7 @@ class AppKnowledgeToolsTest {
         )
         assertTrue(result.toString(), result.optBoolean("ok"))
         val diag = diagnosticsText(result)
-        assertTrue(diag, diag.contains("搜索框与 query 不一致，清空重输"))
+        assertTrue(diag, diag.contains("搜索框与 query 不一致，清空重写原文"))
         assertTrue(diag, diag.contains("候选昵称"))
         assertTrue(diag, diag.contains("人民日报曲阜王声相声"))
         assertFalse(device.actions.toString(), device.actions.contains("tap:work"))
