@@ -46,6 +46,7 @@ internal class AgentContextCompactor(
     fun compact(
         messages: JSONArray,
         systemCount: Int,
+        sensitiveIds: Set<String>,
         retainRecentTail: Boolean = true,
     ): JSONArray = compactWithOutcome(messages, systemCount, sensitiveIds, retainRecentTail).messages
 
