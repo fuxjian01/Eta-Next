@@ -186,7 +186,7 @@ class ConversationPanePanelTest {
 
             // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
             clickByLabel(activity, activity.getString(R.string.action_more))
-            pumpFrames(activity, frameClock)
+            repeat(3) { pumpFrames(activity, frameClock) }
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
@@ -234,7 +234,7 @@ class ConversationPanePanelTest {
             pumpFrames(activity, frameClock)
             // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
             clickByLabel(activity, activity.getString(R.string.action_more))
-            pumpFrames(activity, frameClock)
+            repeat(3) { pumpFrames(activity, frameClock) }
             clickByLabel(activity, activity.getString(R.string.action_new_conversation))
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
