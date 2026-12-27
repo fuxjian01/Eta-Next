@@ -714,24 +714,28 @@ class ConversationPanePanelTest {
 
     private fun collectSemanticsNodes(root: View, unmerged: Boolean = false): List<SemanticsNode> {
         val result = mutableListOf<SemanticsNode>()
-        fun visitView(view: View) {
-            if (view is AbstractComposeView) {
-                val child = view.getChildAt(0)
-                if (child != null) {
-                    runCatching {
-                        val ownerField = child.javaClass.getMethod("getSemanticsOwner")
-                        val semanticsOwner = ownerField.invoke(child)
-                        val rootMethod = if (unmerged) "getUnmergedRootSemanticsNode" else "getRootSemanticsNode"
-                        val rootNode = semanticsOwner.javaClass
-                            .getMethod(rootMethod)
-                            .invoke(semanticsOwner) as SemanticsNode
-                        fun collect(node: SemanticsNode) {
-                            result.add(node)
-                            node.children.forEach(::collect)
-                        }
-                        collect(rootNode)
-                    }
+        fun collectFrom(target: Any) {
+            runCatching {
+                val owner = runCatching {
+                    target.javaClass.getMethod("getSemanticsOwner").invoke(target)
+                }.getOrElse {
+                    target.javaClass.getDeclaredMethod("getSemanticsOwner").apply { isAccessible = true }.invoke(target)
                 }
+                val rootMethod = if (unmerged) "getUnmergedRootSemanticsNode" else "getRootSemanticsNode"
+                val rootNode = owner.javaClass.getMethod(rootMethod).invoke(owner) as SemanticsNode
+                fun collect(node: SemanticsNode) {
+                    result.add(node)
+                    node.children.forEach(::collect)
+                }
+                collect(rootNode)
+            }
+        }
+        fun visitView(view: View) {
+            // Compose Popup 的 contentView 可能是 AndroidComposeView（非 AbstractComposeView），
+            // 直接对 view 自身反射，避免跳过浮层语义树。
+            collectFrom(view)
+            if (view is AbstractComposeView && view.childCount > 0) {
+                collectFrom(view.getChildAt(0))
             }
             if (view is ViewGroup) {
                 for (i in 0 until view.childCount) {
