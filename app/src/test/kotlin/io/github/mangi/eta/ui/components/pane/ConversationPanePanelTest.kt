@@ -47,7 +47,6 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
-import org.robolectric.shadows.ShadowPopupWindow
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.LooperMode
@@ -664,12 +663,11 @@ class ConversationPanePanelTest {
     }
 
     private fun clickByLabelContains(activity: ComponentActivity, label: String) {
+        val popupView = runCatching {
+            shadowOf(activity.application).latestPopupWindow?.contentView
+        }.getOrNull()
         val nodes = collectSemanticsNodes(activity.window.decorView) +
-            runCatching {
-                ShadowPopupWindow.getLatestPopupWindow()?.decorView
-                    ?.let { collectSemanticsNodes(it) }
-                    .orEmpty()
-            }.getOrDefault(emptyList())
+            (popupView?.let { collectSemanticsNodes(it) }.orEmpty())
         val matched = nodes.firstOrNull { node ->
             node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains(label) } ||
                 node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.contains(label) }
