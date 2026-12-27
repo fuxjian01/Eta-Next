@@ -664,12 +664,16 @@ class ConversationPanePanelTest {
 
     private fun clickByLabelContains(activity: ComponentActivity, label: String) {
         val nodes = collectSemanticsNodes(activity.window.decorView)
-        val target = nodes.firstOrNull { node ->
-            node.config.contains(SemanticsActions.OnClick) && (
-                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains(label) } ||
-                    node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.contains(label) }
-                )
-        } ?: error("Expected clickable node containing label '$label'")
+        val matched = nodes.firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains(label) } ||
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.contains(label) }
+        } ?: error("Expected node containing label '$label'")
+        // 弹层项可能不直接暴露 OnClick：先找本节点，再沿祖先找可点击节点。
+        fun clickableIn(node: SemanticsNode): SemanticsNode? =
+            if (node.config.contains(SemanticsActions.OnClick)) node
+            else node.parent?.let { clickableIn(it) }
+        val target = clickableIn(matched)
+            ?: error("Expected clickable node containing label '$label'")
         val clicked = target.config[SemanticsActions.OnClick].action?.invoke()
         assertEquals(true, clicked)
     }
