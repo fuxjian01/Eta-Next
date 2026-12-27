@@ -184,10 +184,12 @@ class ConversationPanePanelTest {
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.LIGHT)
             pumpFrames(activity, frameClock)
 
-            // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
-            clickByLabel(activity, activity.getString(R.string.action_more))
-            repeat(6) { pumpFrames(activity, frameClock) }
-            clickByLabelContains(activity, activity.getString(R.string.action_new_conversation))
+            // 新建对话入口收在顶栏「更多」弹出菜单中；逐个展开候选 More 按钮直到出现该菜单项。
+            openMoreMenuAndClick(
+                activity, frameClock,
+                activity.getString(R.string.action_more),
+                activity.getString(R.string.action_new_conversation),
+            )
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
             clickByLabel(activity, activity.getString(R.string.route_skills))
@@ -232,10 +234,12 @@ class ConversationPanePanelTest {
             // 深色模式下同样验证新建对话、工作台入口与底栏圆形按钮点击
             appearance = AppearanceSettings(themeMode = AppearanceThemeMode.DARK)
             pumpFrames(activity, frameClock)
-            // 新建对话入口收在「更多」弹出菜单中：先展开菜单，泵帧等弹层挂载后再点击。
-            clickByLabel(activity, activity.getString(R.string.action_more))
-            repeat(6) { pumpFrames(activity, frameClock) }
-            clickByLabelContains(activity, activity.getString(R.string.action_new_conversation))
+            // 新建对话入口收在顶栏「更多」弹出菜单中；逐个展开候选 More 按钮直到出现该菜单项。
+            openMoreMenuAndClick(
+                activity, frameClock,
+                activity.getString(R.string.action_more),
+                activity.getString(R.string.action_new_conversation),
+            )
             clickByLabel(activity, modelsLabel)
             clickByLabel(activity, activity.getString(R.string.conversation_dock_characters))
             clickByLabel(activity, activity.getString(R.string.route_skills))
@@ -660,6 +664,43 @@ class ConversationPanePanelTest {
         } ?: error("Expected clickable node with label '$label'")
         val clicked = target.config[SemanticsActions.OnClick].action?.invoke()
         assertEquals(true, clicked)
+    }
+
+    private fun allSemantics(activity: ComponentActivity): List<SemanticsNode> {
+        val popupView = runCatching {
+            shadowOf(activity.application).latestPopupWindow?.contentView
+        }.getOrNull()
+        return collectSemanticsNodes(activity.window.decorView) +
+            (popupView?.let { collectSemanticsNodes(it) }.orEmpty())
+    }
+
+    /** 侧栏存在多个「更多」按钮（顶栏/会话项/项目项）；逐个展开直到出现目标菜单项并点击。 */
+    private fun openMoreMenuAndClick(
+        activity: ComponentActivity,
+        frameClock: BroadcastFrameClock,
+        moreLabel: String,
+        itemLabel: String,
+    ) {
+        val moreNodes = collectSemanticsNodes(activity.window.decorView).filter { node ->
+            node.config.contains(SemanticsActions.OnClick) &&
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains(moreLabel)
+        }
+        fun findItem(): SemanticsNode? = allSemantics(activity).firstOrNull { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.contains(itemLabel) } ||
+                node.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.contains(itemLabel) }
+        }
+        for (more in moreNodes) {
+            assertEquals(true, more.config[SemanticsActions.OnClick].action?.invoke())
+            repeat(3) { pumpFrames(activity, frameClock) }
+            val item = findItem() ?: continue
+            fun clickableIn(node: SemanticsNode): SemanticsNode? =
+                if (node.config.contains(SemanticsActions.OnClick)) node
+                else node.parent?.let(::clickableIn)
+            val target = checkNotNull(clickableIn(item)) { "Expected clickable menu item '$itemLabel'" }
+            assertEquals(true, target.config[SemanticsActions.OnClick].action?.invoke())
+            return
+        }
+        error("Expected menu item '$itemLabel' after opening '$moreLabel'")
     }
 
     private fun clickByLabelContains(activity: ComponentActivity, label: String) {
