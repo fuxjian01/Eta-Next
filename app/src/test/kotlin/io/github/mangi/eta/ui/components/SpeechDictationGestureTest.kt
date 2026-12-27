@@ -144,7 +144,9 @@ class SpeechDictationGestureTest {
         harness.dispatchTouch(MotionEvent.ACTION_MOVE, downTime, center.x, cancelY)
         harness.advance(6)
         assertTrue(harness.holdCancelling)
-        assertTrue(harness.hasText(harness.activity.getString(R.string.speech_hold_release_to_cancel)))
+        // 取消提示文案在 Popup 浮层里（独立窗口，主语义树不可见）；
+        // 麦克风按钮的 contentDescription 同步切为「松手取消」，据此断言取消态文案。
+        assertTrue(harness.hasDescription(harness.activity.getString(R.string.speech_hold_release_to_cancel)))
 
         harness.dispatchTouch(MotionEvent.ACTION_UP, downTime, center.x, cancelY)
         harness.advance(6)
@@ -302,6 +304,8 @@ class SpeechDictationGestureTest {
             }
             return find(root().semanticsOwner.unmergedRootSemanticsNode)
         }
+
+        fun hasDescription(desc: String): Boolean = findByDescription(desc) != null
 
         private fun findByDescription(desc: String): SemanticsNode? {
             fun find(node: SemanticsNode): SemanticsNode? {
